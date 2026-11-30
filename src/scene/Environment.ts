@@ -3,21 +3,24 @@ import { BoundingBox2D } from './PlayerCharacter';
 import { CrimeSceneDecorators } from './CrimeSceneDecorators';
 import { TownEnvironment } from './TownEnvironment';
 import { ModelLoader } from './ModelLoader';
+import { Textures } from './Textures';
 
 /**
- * LAYER 2: STEP 3 & STEP 7 - CHUNKY LOW-POLY INCIDENT DIORAMA
- * Walls, baseboards, door, smashed window, furniture, and procedural crime-scene decorators.
- * Integrated with Kenney-style TownEnvironment (roads, surrounding buildings, fences, driveways, trees).
+ * LAYER 2: STEP 3 & STEP 7 - TEXTURED BAKER'S INCIDENT DIORAMA
+ * Textured walls with fire-soot gradient, chequered bakery floor, commercial deck oven,
+ * pastry display counter, storefront awning & sign, caution tape, and town integration.
  */
 export class Environment {
   private scene: THREE.Scene;
   public colliders: BoundingBox2D[] = [];
   public interactiveProps: THREE.Object3D[] = [];
   public southWallMat!: THREE.MeshStandardMaterial;
+  public roofGroup: THREE.Group = new THREE.Group();
   public town: TownEnvironment;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
+    this.scene.add(this.roofGroup);
     this.buildGrayboxWorld();
     this.town = new TownEnvironment(this.scene, ModelLoader.getInstance());
     this.colliders.push(...this.town.colliders);
@@ -91,22 +94,40 @@ export class Environment {
   }
 
   /**
-   * Toggles dynamic cutaway view for front (South) walls when viewing room interior.
+   * Toggles dynamic cutaway view for front (South) walls and roof when viewing room interior in 2.5D mode.
    */
   public setCutaway(isCutaway: boolean) {
     if (this.southWallMat) {
-      this.southWallMat.opacity = isCutaway ? 0.12 : 0.95;
+      this.southWallMat.opacity = isCutaway ? 0.14 : 0.96;
       this.southWallMat.depthWrite = !isCutaway;
     }
+    this.roofGroup.visible = !isCutaway;
   }
 
   private buildGrayboxWorld() {
-    // Neutral Graybox Materials
-    const groundMat = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.85 }); // Neutral asphalt/ground
-    const floorMat = new THREE.MeshStandardMaterial({ color: 0xE2E8F0, roughness: 0.7 });  // House interior floor
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x64748B, roughness: 0.8 });   // Solid graybox walls
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6 });   // Door/window frames & table
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x38BDF8, roughness: 0.2, transparent: true, opacity: 0.6 });
+    // Stylized Textured Materials
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.85 });
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createKitchenTile(5, 4),
+      roughness: 0.62
+    });
+    const porchMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createCobbleTexture(),
+      roughness: 0.78
+    });
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createSootWallTexture('#E2E8F0', 2, 1),
+      roughness: 0.82
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createWoodPlankTexture('#5C3A21', 2, 1),
+      roughness: 0.65
+    });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x7DD3FC, roughness: 0.15, transparent: true, opacity: 0.58 });
 
     // 1. House Concrete Foundation Slab
     const foundation = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.2, 8.6), groundMat);
@@ -114,14 +135,14 @@ export class Environment {
     foundation.receiveShadow = true;
     this.scene.add(foundation);
 
-    // 2. House Interior Floor (10m wide x 8m deep, centered around z = 5.0)
+    // 2. House Interior Floor (Chequered Kitchen Tile, top surface y = 0.10m)
     const floor = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.1, 8.0), floorMat);
     floor.position.set(0, 0.05, 5.0);
     floor.receiveShadow = true;
     this.scene.add(floor);
 
-    // Front Entrance Walkway / Porch (aligned at y = 0.10 to match interior floor)
-    const porch = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.10, 4.2), floorMat);
+    // Front Entrance Walkway / Porch (Cobblestone texture, aligned at y = 0.10)
+    const porch = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.10, 4.2), porchMat);
     porch.position.set(0, 0.05, -1.1);
     porch.receiveShadow = true;
     this.scene.add(porch);
@@ -201,13 +222,14 @@ export class Environment {
     // Window collider (blocks walking through the wall/window)
     this.colliders.push({ minX: 4.8, maxX: 5.2, minZ: 4.0, maxZ: 6.0, maxY: 2.8 });
 
-    // D. South Wall (Front, with Open Doorway at center x: -1.0 to 1.0)
+    // D. South Wall (Front Facade, Brick Texture with Open Doorway at center x: -1.0 to 1.0)
     // Front walls use dynamic cutaway material so they fade when viewing inside
     this.southWallMat = new THREE.MeshStandardMaterial({
-      color: 0x64748B,
-      roughness: 0.8,
+      color: 0xFFFFFF,
+      map: Textures.createBrickTexture('#991B1B', '#E7E5E4', 2, 2),
+      roughness: 0.82,
       transparent: true,
-      opacity: 0.95
+      opacity: 0.96
     });
 
     // South Wall Left Segment (x: -5.0 to -1.0, length 4.0m)
@@ -231,6 +253,45 @@ export class Environment {
     doorHeader.position.set(0, 2.7, 1.0);
     doorHeader.castShadow = true;
     this.scene.add(doorHeader);
+
+    // Front Bakery Storefront Awning & Painted Signboard ("LE CROISSANT DORÉ")
+    const frontAwningMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createAwningStripeTexture('#B91C1C', '#FEF3C7', 5, 1),
+      roughness: 0.55
+    });
+    const frontAwning = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.08, 1.45), frontAwningMat);
+    frontAwning.position.set(0, 2.48, 0.25);
+    frontAwning.rotation.x = -0.35;
+    frontAwning.castShadow = true;
+    this.scene.add(frontAwning);
+
+    const bakerySignMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createStorefrontSignTexture('LE CROISSANT DORÉ', 'ARTISAN BOULANGERIE • EST. 1998', '#1E293B', '#FDE68A'),
+      roughness: 0.45
+    });
+    const bakerySign = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.72, 0.12), bakerySignMat);
+    bakerySign.position.set(0, 3.25, 0.78);
+    bakerySign.castShadow = true;
+    this.scene.add(bakerySign);
+
+    // Yellow Caution Investigation Tape Stake near front corner
+    const tapeMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createCautionTapeTexture(),
+      roughness: 0.4,
+      side: THREE.DoubleSide
+    });
+    const tapeStrip = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.14), tapeMat);
+    tapeStrip.position.set(-2.9, 1.02, 0.45);
+    this.scene.add(tapeStrip);
+    [-4.4, -1.4].forEach(px => {
+      const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 1.15, 8), new THREE.MeshStandardMaterial({ color: 0xFACC15, roughness: 0.5 }));
+      stake.position.set(px, 0.58, 0.45);
+      stake.castShadow = true;
+      this.scene.add(stake);
+    });
 
     // Door Frame & Open Door Slab (Ajar at ~45° angle)
     const doorFrameMat = trimMat;
@@ -308,14 +369,21 @@ export class Environment {
     this.scene.add(chair);
 
     // Clue Prop: Accelerant V-Pattern & Puddle Sheen on Floor (clue_burn_pour_pattern)
+    const burnTex = Textures.createBurnMarkTexture();
     const burnMat = new THREE.MeshStandardMaterial({
-      color: 0x18181B,
-      roughness: 0.95,
-      metalness: 0.15
+      color: 0xFFFFFF,
+      map: burnTex,
+      roughness: 0.92,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0.95
     });
-    const burnPuddle = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.95, 0.015, 14), burnMat);
-    burnPuddle.position.set(0.0, 0.06, 4.8);
-    burnPuddle.scale.set(1.3, 1.0, 0.75);
+    const burnPuddle = new THREE.Mesh(
+      burnTex ? new THREE.PlaneGeometry(2.6, 2.2) : new THREE.CylinderGeometry(0.85, 0.95, 0.015, 14),
+      burnTex ? burnMat : new THREE.MeshStandardMaterial({ color: 0x18181B, roughness: 0.95 })
+    );
+    if (burnTex) burnPuddle.rotation.x = -Math.PI / 2;
+    burnPuddle.position.set(0.0, 0.105, 4.8);
     burnPuddle.receiveShadow = true;
     burnPuddle.userData = {
       clueId: 'clue_burn_pour_pattern',
@@ -324,6 +392,86 @@ export class Environment {
     };
     this.scene.add(burnPuddle);
     this.interactiveProps.push(burnPuddle);
+
+    // 5b. Commercial Deck Oven (Back-Left Kitchen Wall: x: -3.4, z: 8.1)
+    const ovenGroup = new THREE.Group();
+    ovenGroup.position.set(-3.4, 0.10, 8.1);
+
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0xCBD5E1, roughness: 0.35, metalness: 0.65 });
+    const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.5 });
+
+    // Main Stainless Steel Oven Chassis
+    const ovenBody = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.85, 1.15), steelMat);
+    ovenBody.position.y = 0.925;
+    ovenBody.castShadow = true;
+    ovenBody.receiveShadow = true;
+    ovenGroup.add(ovenBody);
+
+    // Vent Exhaust Hood & Flue Pipe up into ceiling
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.32, 1.25), darkSteelMat);
+    hood.position.y = 2.05;
+    ovenGroup.add(hood);
+    const fluePipe = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.85, 12), darkSteelMat);
+    fluePipe.position.y = 2.6;
+    ovenGroup.add(fluePipe);
+
+    // Dual Pristine Glass Baking Doors & Stone Hearths (Visible undamaged interior!)
+    [0.52, 1.22].forEach(dy => {
+      const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.42, 0.08), darkSteelMat);
+      doorFrame.position.set(-0.2, dy, -0.58);
+      ovenGroup.add(doorFrame);
+
+      const hearthGlow = new THREE.Mesh(
+        new THREE.BoxGeometry(1.3, 0.28, 0.10),
+        new THREE.MeshStandardMaterial({ color: 0xE7E5E4, roughness: 0.4 }) // Clean pristine baking stone
+      );
+      hearthGlow.position.set(-0.2, dy, -0.59);
+      ovenGroup.add(hearthGlow);
+
+      const doorHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.2, 8), steelMat);
+      doorHandle.rotation.z = Math.PI / 2;
+      doorHandle.position.set(-0.2, dy + 0.16, -0.65);
+      ovenGroup.add(doorHandle);
+    });
+
+    // Dead Thermostat Control Panel (Right column of oven front)
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.38, 1.2, 0.06), new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.4 }));
+    panel.position.set(0.82, 0.95, -0.58);
+    ovenGroup.add(panel);
+
+    ovenGroup.userData = {
+      clueId: 'clue_intact_oven_interior',
+      name: 'Commercial Deck Oven Chamber (Pristine)',
+      interactive: true
+    };
+    this.scene.add(ovenGroup);
+    this.interactiveProps.push(ovenGroup);
+    this.colliders.push({ minX: -4.6, maxX: -2.2, minZ: 7.4, maxZ: 8.8, maxY: 2.5 });
+
+    // 5c. Bakery Pastry Display Counter (Front-Right: x: 3.1, z: 2.6)
+    const counterGroup = new THREE.Group();
+    counterGroup.position.set(3.1, 0.10, 2.6);
+
+    const counterBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.85, 0.85), trimMat);
+    counterBase.position.y = 0.425;
+    counterBase.castShadow = true;
+    counterGroup.add(counterBase);
+
+    const glassCase = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.48, 0.78), glassMat);
+    glassCase.position.y = 1.09;
+    counterGroup.add(glassCase);
+
+    // Golden Croissants & Baguettes on display tray
+    const pastryMat = new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.65 });
+    [-0.65, -0.2, 0.25, 0.7].forEach(px => {
+      const loaf = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.24, 4, 8), pastryMat);
+      loaf.rotation.z = Math.PI / 2;
+      loaf.rotation.y = 0.25;
+      loaf.position.set(px, 0.92, 0);
+      counterGroup.add(loaf);
+    });
+    this.scene.add(counterGroup);
+    this.colliders.push({ minX: 1.9, maxX: 4.3, minZ: 2.1, maxZ: 3.1, maxY: 2.0 });
 
     // Clue Prop: Unplugged Industrial 240V Cable (clue_unplugged_oven)
     const cableGroup = new THREE.Group();
@@ -531,12 +679,25 @@ export class Environment {
    * Red Brick Chimney, Industrial HVAC Compressor, and Attic Skylight.
    */
   private buildRoof() {
-    const roofDeckMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85, metalness: 0.1 });
+    const roofDeckMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createRoofShingleTexture('#334155', 4, 3),
+      roughness: 0.85,
+      metalness: 0.1
+    });
     const ceilingMat = new THREE.MeshStandardMaterial({ color: 0xF1F5F9, roughness: 0.8 });
-    const beamMat = new THREE.MeshStandardMaterial({ color: 0x451A03, roughness: 0.75 });
+    const beamMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createWoodPlankTexture('#5C3A21', 3, 1),
+      roughness: 0.75
+    });
     const parapetMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 });
     const parapetCapMat = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.5 });
-    const brickMat = new THREE.MeshStandardMaterial({ color: 0x991B1B, roughness: 0.85 });
+    const brickMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createBrickTexture('#991B1B', '#E7E5E4', 2, 2),
+      roughness: 0.85
+    });
     const capstoneMat = new THREE.MeshStandardMaterial({ color: 0xCBD5E1, roughness: 0.6 });
     const flueMat = new THREE.MeshStandardMaterial({ color: 0xEA580C, roughness: 0.65 });
     const hvacMat = new THREE.MeshStandardMaterial({ color: 0x64748B, roughness: 0.4, metalness: 0.6 });
@@ -549,38 +710,34 @@ export class Environment {
     });
 
     // 1. Roof Deck Slabs (Walking surface at y = 3.10m, thickness 0.12m, center at y = 3.04m)
-    // A. Main Slab: covers x in [-3.8, 5.0], z in [1.0, 9.0]
     const slabMain = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.12, 8.0), roofDeckMat);
     slabMain.position.set(0.6, 3.04, 5.0);
     slabMain.receiveShadow = true;
     slabMain.castShadow = true;
-    this.scene.add(slabMain);
+    this.roofGroup.add(slabMain);
 
-    // B. West South Slab: covers x in [-5.0, -3.8], z in [1.0, 6.8]
     const slabWestS = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.12, 5.8), roofDeckMat);
     slabWestS.position.set(-4.4, 3.04, 3.9);
     slabWestS.receiveShadow = true;
     slabWestS.castShadow = true;
-    this.scene.add(slabWestS);
+    this.roofGroup.add(slabWestS);
 
-    // C. West North Slab: covers x in [-5.0, -3.8], z in [8.4, 9.0]
     const slabWestN = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.12, 0.6), roofDeckMat);
     slabWestN.position.set(-4.4, 3.04, 8.7);
     slabWestN.receiveShadow = true;
     slabWestN.castShadow = true;
-    this.scene.add(slabWestN);
-    // (Note: x in [-5.0, -3.8], z in [6.8, 8.4] is open for walk-in from stair landing!)
+    this.roofGroup.add(slabWestN);
 
     // 2. Interior Ceiling & Wooden Timber Beams (Visible from inside room in FPP)
     const ceiling = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.02, 7.6), ceilingMat);
     ceiling.position.set(0, 2.97, 5.0);
-    this.scene.add(ceiling);
+    this.roofGroup.add(ceiling);
 
     [2.4, 4.4, 6.4, 8.2].forEach(beamZ => {
       const beam = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.16, 0.22), beamMat);
       beam.position.set(0, 2.89, beamZ);
       beam.castShadow = true;
-      this.scene.add(beam);
+      this.roofGroup.add(beam);
     });
 
     // Hanging Pendant Inspection Lamp over Evidence Table (x: -1.8, z: 5.2)
@@ -613,57 +770,52 @@ export class Environment {
     lampLight.position.y = 2.10;
     lampGroup.add(lampLight);
 
-    this.scene.add(lampGroup);
+    this.roofGroup.add(lampGroup);
 
     // 3. Parapet Safety Walls on Roof (Height 0.45m, center y = 3.325)
-    // North Parapet
     const pNorth = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.45, 0.25), parapetMat);
     pNorth.position.set(0, 3.325, 9.0);
     pNorth.castShadow = true;
-    this.scene.add(pNorth);
+    this.roofGroup.add(pNorth);
     const pNorthCap = new THREE.Mesh(new THREE.BoxGeometry(10.05, 0.06, 0.32), parapetCapMat);
     pNorthCap.position.set(0, 3.58, 9.0);
-    this.scene.add(pNorthCap);
+    this.roofGroup.add(pNorthCap);
     this.colliders.push({ minX: -5.2, maxX: 5.2, minZ: 8.85, maxZ: 9.3, minY: 2.8 });
 
-    // East Parapet
     const pEast = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.45, 8.0), parapetMat);
     pEast.position.set(5.0, 3.325, 5.0);
     pEast.castShadow = true;
-    this.scene.add(pEast);
+    this.roofGroup.add(pEast);
     const pEastCap = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 8.05), parapetCapMat);
     pEastCap.position.set(5.0, 3.58, 5.0);
-    this.scene.add(pEastCap);
+    this.roofGroup.add(pEastCap);
     this.colliders.push({ minX: 4.85, maxX: 5.3, minZ: 0.8, maxZ: 9.2, minY: 2.8 });
 
-    // South Parapet
     const pSouth = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.45, 0.25), parapetMat);
     pSouth.position.set(0, 3.325, 1.0);
     pSouth.castShadow = true;
-    this.scene.add(pSouth);
+    this.roofGroup.add(pSouth);
     const pSouthCap = new THREE.Mesh(new THREE.BoxGeometry(10.05, 0.06, 0.32), parapetCapMat);
     pSouthCap.position.set(0, 3.58, 1.0);
-    this.scene.add(pSouthCap);
+    this.roofGroup.add(pSouthCap);
     this.colliders.push({ minX: -5.2, maxX: 5.2, minZ: 0.7, maxZ: 1.15, minY: 2.8 });
 
-    // West Parapet South Section (z: 1.0 to 6.8, length 5.8m)
     const pWestS = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.45, 5.8), parapetMat);
     pWestS.position.set(-5.0, 3.325, 3.9);
     pWestS.castShadow = true;
-    this.scene.add(pWestS);
+    this.roofGroup.add(pWestS);
     const pWestSCap = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 5.85), parapetCapMat);
     pWestSCap.position.set(-5.0, 3.58, 3.9);
-    this.scene.add(pWestSCap);
+    this.roofGroup.add(pWestSCap);
     this.colliders.push({ minX: -5.3, maxX: -4.85, minZ: 0.8, maxZ: 6.8, minY: 2.8 });
 
-    // West Parapet North Section (z: 8.4 to 9.0, length 0.6m)
     const pWestN = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.45, 0.6), parapetMat);
     pWestN.position.set(-5.0, 3.325, 8.7);
     pWestN.castShadow = true;
-    this.scene.add(pWestN);
+    this.roofGroup.add(pWestN);
     const pWestNCap = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.65), parapetCapMat);
     pWestNCap.position.set(-5.0, 3.58, 8.7);
-    this.scene.add(pWestNCap);
+    this.roofGroup.add(pWestNCap);
     this.colliders.push({ minX: -5.3, maxX: -4.85, minZ: 8.4, maxZ: 9.2, minY: 2.8 });
 
     // 4. Rooftop Diorama Props
@@ -687,7 +839,7 @@ export class Environment {
       flue.castShadow = true;
       chimneyGroup.add(flue);
     });
-    this.scene.add(chimneyGroup);
+    this.roofGroup.add(chimneyGroup);
     this.colliders.push({ minX: 2.2, maxX: 3.4, minZ: 6.9, maxZ: 8.1, minY: 2.8 });
 
     // B. Industrial HVAC Compressor Unit (x: -1.2, z: 3.2)
@@ -717,7 +869,7 @@ export class Environment {
     pipe.position.set(-0.8, 0.25, 0);
     hvacGroup.add(pipe);
 
-    this.scene.add(hvacGroup);
+    this.roofGroup.add(hvacGroup);
     this.colliders.push({ minX: -2.0, maxX: -0.4, minZ: 2.6, maxZ: 3.8, minY: 2.8 });
 
     // C. Attic Skylight Hatch (x: 1.2, z: 4.0)
@@ -740,7 +892,7 @@ export class Environment {
     paneEast.rotation.z = -0.32;
     skylightGroup.add(paneEast);
 
-    this.scene.add(skylightGroup);
+    this.roofGroup.add(skylightGroup);
     this.colliders.push({ minX: 0.3, maxX: 2.1, minZ: 3.2, maxZ: 4.8, minY: 2.8 });
   }
 

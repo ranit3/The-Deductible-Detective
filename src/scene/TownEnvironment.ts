@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ModelLoader } from './ModelLoader';
 import { BoundingBox2D } from './PlayerCharacter';
+import { Textures } from './Textures';
 
 /**
  * LAYER 2: TOWN ENVIRONMENT (KENNEY CITY KITS LAYOUT)
@@ -42,9 +43,10 @@ export class TownEnvironment {
    */
   private buildLandscape() {
     const grassMat = new THREE.MeshStandardMaterial({
-      color: 0x4D7C0F, // Vibrant low-poly lawn green
-      roughness: 0.9,
-      metalness: 0.05
+      color: 0xFFFFFF,
+      map: Textures.createGrassTexture(24, 22),
+      roughness: 0.92,
+      metalness: 0.02
     });
 
     const townGround = new THREE.Mesh(new THREE.BoxGeometry(100, 0.4, 90), grassMat);
@@ -61,9 +63,17 @@ export class TownEnvironment {
    *  - North road bend on Boulevard de l'Étoile
    */
   private buildRoadNetwork() {
-    const roadMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
-    const curbMat = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.7 });
-    const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xCBD5E1, roughness: 0.75 });
+    const roadMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createAsphaltTexture(12, 3),
+      roughness: 0.88
+    });
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.72 });
+    const sidewalkMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createSidewalkTexture(16, 1),
+      roughness: 0.78
+    });
     const whiteStripeMat = new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.5 });
 
     // A. Main Street: Runs along z in [-9.5, -3.5] (width 6m, centered at z = -6.5)
@@ -438,3 +448,4 @@ export class TownEnvironment {
     this.scene.add(signGroup);
   }
 }
+

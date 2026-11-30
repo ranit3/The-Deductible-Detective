@@ -102,6 +102,7 @@ class App {
       const clue = this.caseManager.discoverClue(clueId);
       if (clue) {
         this.sound.playClueDiscovered();
+        this.ui.showClueCard(clue, (c) => this.ui.cameraView.open(c));
         this.ui.showToast(`🔍 Discovered: ${clue.name}! Logged in notebook.`);
         this.ui.updateHUD();
         if (this.ui.notebookView.isOpen) {
@@ -112,10 +113,28 @@ class App {
 
     // Dynamic FPP / TPP View Transition Feedback
     this.sceneManager.onModeChange = (isFPP) => {
+      this.ui.setFppReticleVisible(isFPP);
       if (isFPP) {
-        this.ui.showToast('👁️ Room Interior: First-Person Mode (FPP) • Drag / Arrows to Look');
+        this.ui.showToast('👁️ Interior First-Person Mode • Drag/Arrows to Look • [V] for 2.5D Cutaway');
       } else {
-        this.ui.showToast('🏃 Porch & Exterior: Third-Person Mode (TPP)');
+        this.ui.showToast('🏃 Exterior 2.5D View');
+      }
+    };
+
+    this.ui.onToggleView = () => {
+      const mode = this.sceneManager.toggleCameraMode();
+      this.ui.setViewModeLabel(mode);
+      this.ui.showToast(
+        mode === 'tpp_cutaway'
+          ? '📐 Switched to 2.5D Top-Down Cutaway View'
+          : '👁️ Switched to Auto First-Person Interior View'
+      );
+    };
+
+    // Live camera viewfinder center reticle lock
+    this.sceneManager.onCameraAimUpdate = (aimClue) => {
+      if (this.ui.cameraView.isOpen) {
+        this.ui.cameraView.setTargetClue(aimClue);
       }
     };
 
@@ -157,12 +176,19 @@ class App {
       this.ui.scoreView.show(evalResult);
     };
 
+    this.ui.onOpenCameraClick = () => {
+      const aimClue = this.sceneManager.findClueInViewfinder() || this.currentNearClue;
+      this.ui.hideClueCard();
+      this.ui.cameraView.open(aimClue);
+    };
+
     // City Map Dispatch Event (Treat City as a Menu)
     this.ui.cityMapView.onDispatchCase = (selectedCase) => {
       this.sound.playPageFlip();
+      this.ui.hideClueCard();
       this.caseManager.selectCaseById(selectedCase.id);
       this.sceneManager.setupCaseScene(selectedCase.claimantName, selectedCase.clues);
-      this.sceneManager.player.setPosition(0, 0, -4);
+      this.sceneManager.player.setPosition(0, 0.10, -2.5);
       this.ui.briefingView.show(selectedCase, () => {
         this.caseManager.setPhase('investigation');
         this.ui.showToast(`Arrived at ${selectedCase.propertyAddress}. Inspect the scene for clues.`);
@@ -176,10 +202,11 @@ class App {
     };
 
     this.ui.scoreView.onRetryCase = () => {
+      this.ui.hideClueCard();
       this.caseManager.restartCurrentCase();
       const current = this.caseManager.getCurrentCase();
       this.sceneManager.setupCaseScene(current.claimantName, current.clues);
-      this.sceneManager.player.setPosition(0, 0, -4);
+      this.sceneManager.player.setPosition(0, 0.10, -2.5);
     };
   }
 
@@ -214,6 +241,7 @@ class App {
     window.addEventListener('keydown', (e) => {
       // If modal is open, ESC closes it
       if (e.code === 'Escape') {
+        this.ui.hideClueCard();
         if (this.ui.cityMapView.isOpen) this.ui.cityMapView.hide();
         if (this.ui.cameraView.isOpen) this.ui.cameraView.close();
         if (this.ui.notebookView.isOpen) this.ui.notebookView.hide();
@@ -234,34 +262,43 @@ class App {
       // 1. Inspect Clue or Talk to NPC (E)
       if (e.code === 'KeyE') {
         if (this.isNearNPC) {
+          this.ui.hideClueCard();
           this.ui.dialogueView.open();
         } else if (this.currentNearClue) {
           const clue = this.caseManager.discoverClue(this.currentNearClue.id);
           if (clue) {
             this.sound.playClueDiscovered();
+            this.ui.showClueCard(clue, (c) => this.ui.cameraView.open(c));
             this.ui.showToast(`🔍 Inspected: ${clue.name}. Logged in notebook.`);
             this.ui.updateHUD();
           }
         }
       }
 
-      // 2. Open Camera Viewfinder (C)
+      // 2. Open Camera Viewfinder (C) - use center-framed clue or nearby clue
       else if (e.code === 'KeyC') {
-        this.ui.cameraView.open(this.currentNearClue);
+        const aimClue = this.sceneManager.findClueInViewfinder() || this.currentNearClue;
+        this.ui.hideClueCard();
+        this.ui.cameraView.open(aimClue);
       }
 
-      // 3. Open Notebook (N)
+      // 3. Toggle Camera Perspective (V)
+      else if (e.code === 'KeyV') {
+        this.ui.onToggleView?.();
+      }
+
+      // 4. Open Notebook (N)
       else if (e.code === 'KeyN') {
         this.sound.playPageFlip();
         this.ui.notebookView.toggle();
       }
 
-      // 4. File Report (R)
+      // 5. File Report (R)
       else if (e.code === 'KeyR') {
         this.ui.reportView.show();
       }
 
-      // 5. Open City Map (M)
+      // 6. Open City Map (M)
       else if (e.code === 'KeyM') {
         this.sound.playPageFlip();
         this.ui.cityMapView.toggle();

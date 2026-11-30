@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { Textures } from './Textures';
 
 export interface ModelInstanceOptions {
   position?: THREE.Vector3 | [number, number, number];
@@ -26,38 +27,39 @@ export class ModelLoader {
   private cache: Map<string, THREE.Group> = new Map();
   private loadingPromises: Map<string, Promise<THREE.Group>> = new Map();
 
-  // Shared stylized material palette (Kenney aesthetic)
+  // Shared stylized textured material palette (Kenney aesthetic + procedural canvas PBR)
   private palette = {
-    asphalt: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 }),
-    curb: new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.7 }),
-    sidewalk: new THREE.MeshStandardMaterial({ color: 0xCBD5E1, roughness: 0.75 }),
+    asphalt: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createAsphaltTexture(2, 2), roughness: 0.88 }),
+    curb: new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.72 }),
+    sidewalk: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createSidewalkTexture(4, 1), roughness: 0.78 }),
     roadMarkingWhite: new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.5 }),
     roadMarkingYellow: new THREE.MeshStandardMaterial({ color: 0xFBBF24, roughness: 0.5 }),
-    grass: new THREE.MeshStandardMaterial({ color: 0x4D7C0F, roughness: 0.9 }),
-    woodFence: new THREE.MeshStandardMaterial({ color: 0xF1F5F9, roughness: 0.7 }),
-    woodTrim: new THREE.MeshStandardMaterial({ color: 0x78350F, roughness: 0.65 }),
-    brickRed: new THREE.MeshStandardMaterial({ color: 0x991B1B, roughness: 0.8 }),
-    wallSage: new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.75 }),
-    wallCream: new THREE.MeshStandardMaterial({ color: 0xFEF3C7, roughness: 0.7 }),
-    wallBlue: new THREE.MeshStandardMaterial({ color: 0x1E3A8A, roughness: 0.75 }),
-    wallWhite: new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.7 }),
-    roofRed: new THREE.MeshStandardMaterial({ color: 0xB91C1C, roughness: 0.7 }),
-    roofSlate: new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.65 }),
-    roofBrown: new THREE.MeshStandardMaterial({ color: 0x5C3A21, roughness: 0.7 }),
-    awningBlue: new THREE.MeshStandardMaterial({ color: 0x2563EB, roughness: 0.5 }),
-    awningRed: new THREE.MeshStandardMaterial({ color: 0xDC2626, roughness: 0.5 }),
-    glass: new THREE.MeshStandardMaterial({ color: 0x38BDF8, roughness: 0.2, transparent: true, opacity: 0.6 }),
-    doorBrown: new THREE.MeshStandardMaterial({ color: 0x92400E, roughness: 0.6 }),
-    metalIron: new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.4, metalness: 0.8 }),
-    metalChrome: new THREE.MeshStandardMaterial({ color: 0xE2E8F0, roughness: 0.2, metalness: 0.9 }),
-    treeTrunk: new THREE.MeshStandardMaterial({ color: 0x5C3A21, roughness: 0.8 }),
-    treeLeaves1: new THREE.MeshStandardMaterial({ color: 0x15803D, roughness: 0.75 }),
-    treeLeaves2: new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.75 }),
-    treeLeavesPine: new THREE.MeshStandardMaterial({ color: 0x064E3B, roughness: 0.8 }),
-    hydrantRed: new THREE.MeshStandardMaterial({ color: 0xDC2626, roughness: 0.4, metalness: 0.2 }),
-    brass: new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.3, metalness: 0.8 }),
-    carBodyRed: new THREE.MeshStandardMaterial({ color: 0xB91C1C, roughness: 0.3, metalness: 0.4 }),
-    carTire: new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.8 }),
+    grass: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createGrassTexture(8, 8), roughness: 0.92 }),
+    woodFence: new THREE.MeshStandardMaterial({ color: 0xF8FAFC, map: Textures.createWoodPlankTexture('#F1F5F9', 2, 1), roughness: 0.7 }),
+    woodTrim: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createWoodPlankTexture('#78350F', 1, 1), roughness: 0.65 }),
+    brickRed: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createBrickTexture('#991B1B', '#D6D3D1', 3, 3), roughness: 0.82 }),
+    wallSage: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createClapboardTexture('#4E6E58', 3, 2), roughness: 0.75 }),
+    wallCream: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createClapboardTexture('#FEF3C7', 3, 2), roughness: 0.72 }),
+    wallBlue: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createClapboardTexture('#1E3A8A', 3, 2), roughness: 0.75 }),
+    wallWhite: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createClapboardTexture('#F8FAFC', 2, 2), roughness: 0.72 }),
+    roofRed: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createRoofShingleTexture('#991B1B', 4, 3), roughness: 0.72 }),
+    roofSlate: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createRoofShingleTexture('#1E293B', 4, 3), roughness: 0.68 }),
+    roofBrown: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createRoofShingleTexture('#5C3A21', 4, 3), roughness: 0.72 }),
+    awningBlue: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createAwningStripeTexture('#2563EB', '#F8FAFC', 4, 1), roughness: 0.55 }),
+    awningRed: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createAwningStripeTexture('#B91C1C', '#FEF3C7', 4, 1), roughness: 0.55 }),
+    glass: new THREE.MeshStandardMaterial({ color: 0x7DD3FC, roughness: 0.12, metalness: 0.25, transparent: true, opacity: 0.72 }),
+    warmWindowGlow: new THREE.MeshStandardMaterial({ color: 0xFEF08A, emissive: 0xF59E0B, emissiveIntensity: 0.35, roughness: 0.2 }),
+    doorBrown: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createWoodPlankTexture('#78350F', 1, 2), roughness: 0.6 }),
+    metalIron: new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.4, metalness: 0.75 }),
+    metalChrome: new THREE.MeshStandardMaterial({ color: 0xE2E8F0, roughness: 0.2, metalness: 0.85 }),
+    treeTrunk: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createWoodPlankTexture('#5C3A21', 1, 2), roughness: 0.85 }),
+    treeLeaves1: new THREE.MeshStandardMaterial({ color: 0x15803D, roughness: 0.78 }),
+    treeLeaves2: new THREE.MeshStandardMaterial({ color: 0x22C55E, roughness: 0.75 }),
+    treeLeavesPine: new THREE.MeshStandardMaterial({ color: 0x14532D, roughness: 0.8 }),
+    hydrantRed: new THREE.MeshStandardMaterial({ color: 0xDC2626, roughness: 0.38, metalness: 0.25 }),
+    brass: new THREE.MeshStandardMaterial({ color: 0xF59E0B, roughness: 0.3, metalness: 0.8 }),
+    carBodyRed: new THREE.MeshStandardMaterial({ color: 0xDC2626, roughness: 0.25, metalness: 0.45 }),
+    carTire: new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.85 }),
     lampGlow: new THREE.MeshStandardMaterial({ color: 0xFEF08A, emissive: 0xFDE047, emissiveIntensity: 1.5 })
   };
 
@@ -368,7 +370,92 @@ export class ModelLoader {
   }
 
   /**
-   * Suburban House (Charming low-poly exterior shell with front porch, gabled roof, chimney)
+   * Helper: Builds an extruded triangular gabled prism roof with overhanging eaves
+   */
+  private buildGabledRoof(width: number, depth: number, ridgeHeight: number, roofMat: THREE.Material, gableWallMat: THREE.Material): THREE.Group {
+    const grp = new THREE.Group();
+    const halfW = width / 2;
+
+    // Gable wall prism matching building wall material
+    const wallShape = new THREE.Shape();
+    wallShape.moveTo(-halfW + 0.15, 0);
+    wallShape.lineTo(halfW - 0.15, 0);
+    wallShape.lineTo(0, ridgeHeight - 0.12);
+    wallShape.closePath();
+
+    const wallPrism = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(wallShape, { depth: depth - 0.3, bevelEnabled: false }),
+      gableWallMat
+    );
+    wallPrism.position.set(0, 0, -(depth - 0.3) / 2);
+    wallPrism.castShadow = true;
+    grp.add(wallPrism);
+
+    // Overhanging pitched roof slabs (Left & Right slopes)
+    const slopeLen = Math.sqrt(halfW * halfW + ridgeHeight * ridgeHeight) + 0.45;
+    const slopeAngle = Math.atan2(ridgeHeight, halfW);
+
+    const leftSlope = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.18, depth + 0.6), roofMat);
+    leftSlope.position.set(-halfW / 2 - 0.12, ridgeHeight / 2 + 0.04, 0);
+    leftSlope.rotation.z = slopeAngle;
+    leftSlope.castShadow = true;
+    leftSlope.receiveShadow = true;
+    grp.add(leftSlope);
+
+    const rightSlope = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.18, depth + 0.6), roofMat);
+    rightSlope.position.set(halfW / 2 + 0.12, ridgeHeight / 2 + 0.04, 0);
+    rightSlope.rotation.z = -slopeAngle;
+    rightSlope.castShadow = true;
+    rightSlope.receiveShadow = true;
+    grp.add(rightSlope);
+
+    // Ridge beam cap
+    const ridgeCap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.20, depth + 0.65), this.palette.woodFence);
+    ridgeCap.position.set(0, ridgeHeight + 0.06, 0);
+    grp.add(ridgeCap);
+
+    return grp;
+  }
+
+  /**
+   * Helper: Builds a framed window with sill, mullions, glass, and warm interior backing
+   */
+  private buildFramedWindow(w: number, h: number, withShutters: boolean = false): THREE.Group {
+    const grp = new THREE.Group();
+
+    // Outer white frame
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, h + 0.16, 0.08), this.palette.woodFence);
+    grp.add(frame);
+
+    // Warm glowing glass pane
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.10), this.palette.warmWindowGlow);
+    grp.add(pane);
+
+    // Cross mullions
+    const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.05, h, 0.12), this.palette.woodFence);
+    grp.add(vBar);
+    const hBar = new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, 0.12), this.palette.woodFence);
+    grp.add(hBar);
+
+    // Stone window sill
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(w + 0.28, 0.08, 0.20), this.palette.curb);
+    sill.position.set(0, -h / 2 - 0.08, 0.06);
+    grp.add(sill);
+
+    if (withShutters) {
+      [-w / 2 - 0.22, w / 2 + 0.22].forEach(sx => {
+        const shutter = new THREE.Mesh(new THREE.BoxGeometry(0.26, h + 0.08, 0.06), this.palette.woodTrim);
+        shutter.position.set(sx, 0, 0.02);
+        shutter.castShadow = true;
+        grp.add(shutter);
+      });
+    }
+
+    return grp;
+  }
+
+  /**
+   * Suburban House (Charming low-poly exterior shell with gabled pitched roof, porch steps, dormer, chimney)
    */
   private createSuburbanHouse(variant: 'green' | 'cream'): THREE.Group {
     const root = new THREE.Group();
@@ -389,154 +476,197 @@ export class ModelLoader {
     body.receiveShadow = true;
     root.add(body);
 
-    // Gabled Roof
-    const roofGeo = new THREE.ConeGeometry(5.2, 2.2, 4);
-    const roof = new THREE.Mesh(roofGeo, roofMat);
-    roof.position.set(0, 0.4 + 4.2 + 1.1, 0);
-    roof.rotation.y = Math.PI / 4;
-    roof.scale.set(1.0, 1.0, 1.15);
-    roof.castShadow = true;
+    // Horizontal Cornice Trim Belt
+    const belt = new THREE.Mesh(new THREE.BoxGeometry(6.95, 0.14, 5.95), this.palette.woodFence);
+    belt.position.y = 2.65;
+    root.add(belt);
+
+    // Extruded Pitched Gabled Roof
+    const roof = this.buildGabledRoof(7.0, 6.0, 2.2, roofMat, wallMat);
+    roof.position.y = 4.6;
     root.add(roof);
 
-    // Chimney
-    const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.7, 2.4, 0.7), this.palette.brickRed);
-    chimney.position.set(2.0, 5.8, 1.2);
+    // Brick Chimney with Cap
+    const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.6, 0.75), this.palette.brickRed);
+    chimney.position.set(2.0, 5.8, -1.0);
     chimney.castShadow = true;
     root.add(chimney);
+    const chimCap = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.12, 0.92), this.palette.curb);
+    chimCap.position.set(2.0, 7.12, -1.0);
+    root.add(chimCap);
 
-    // Front Porch & Overhang (Facing +Z)
-    const porch = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.25, 1.8), this.palette.woodFence);
-    porch.position.set(0, 0.35, 3.8);
+    // Front Porch & Steps (Facing +Z)
+    const porch = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.30, 1.8), this.palette.woodFence);
+    porch.position.set(0, 0.25, 3.8);
     porch.castShadow = true;
     porch.receiveShadow = true;
     root.add(porch);
 
-    const porchRoof = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.15, 2.0), roofMat);
-    porchRoof.position.set(0, 2.6, 3.8);
+    const step = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.15, 0.6), this.palette.curb);
+    step.position.set(0, 0.08, 4.95);
+    root.add(step);
+
+    const porchRoof = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.16, 2.1), roofMat);
+    porchRoof.position.set(0, 2.65, 3.85);
+    porchRoof.rotation.x = 0.18;
     porchRoof.castShadow = true;
     root.add(porchRoof);
 
-    // Porch posts
+    // Porch posts & railing
     [-1.5, 1.5].forEach(px => {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.2, 0.12), this.palette.woodFence);
-      post.position.set(px, 1.45, 4.6);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.25, 0.14), this.palette.woodFence);
+      post.position.set(px, 1.48, 4.55);
       post.castShadow = true;
       root.add(post);
     });
 
-    // Front Entrance Door
-    const door = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.1, 0.08), this.palette.doorBrown);
-    door.position.set(0, 1.45, 2.92);
+    // Front Entrance Door with Frame & Brass Knob
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.18, 2.22, 0.10), this.palette.woodFence);
+    doorFrame.position.set(0, 1.48, 2.92);
+    root.add(doorFrame);
+
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.96, 2.08, 0.12), this.palette.doorBrown);
+    door.position.set(0, 1.44, 2.93);
     door.castShadow = true;
     root.add(door);
 
-    // Windows with Shutters (Lower & Upper floors)
-    const addWindow = (wx: number, wy: number) => {
-      const win = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.1, 0.06), this.palette.glass);
-      win.position.set(wx, wy, 2.92);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), this.palette.brass);
+    knob.position.set(0.32, 1.38, 3.01);
+    root.add(knob);
+
+    // Framed Windows with Shutters
+    [
+      [-2.0, 1.65, true],
+      [2.0, 1.65, true],
+      [-1.8, 3.65, false],
+      [0.0, 3.65, false],
+      [1.8, 3.65, false]
+    ].forEach(([wx, wy, shut]) => {
+      const win = this.buildFramedWindow(0.85, 1.05, Boolean(shut));
+      win.position.set(Number(wx), Number(wy), 2.92);
       root.add(win);
-
-      // Shutters
-      [-0.55, 0.55].forEach(sx => {
-        const shutter = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.1, 0.04), this.palette.woodTrim);
-        shutter.position.set(wx + sx, wy, 2.93);
-        root.add(shutter);
-      });
-    };
-
-    addWindow(-2.0, 1.8);
-    addWindow(2.0, 1.8);
-    addWindow(-1.8, 3.6);
-    addWindow(0.0, 3.6);
-    addWindow(1.8, 3.6);
+    });
 
     return root;
   }
 
   /**
-   * Suburban Single-Car Garage (Facing street with white roll-up panel door)
+   * Suburban Single-Car Garage (Pitched gabled roof + paneled roll-up door + side sconce)
    */
   private createGarage(): THREE.Group {
     const root = new THREE.Group();
 
-    // Garage Body (Width 4.4m, Height 3.2m, Depth 5.6m)
-    const body = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3.0, 5.6), this.palette.wallWhite);
-    body.position.y = 1.5;
+    // Concrete Foundation
+    const base = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.2, 5.8), this.palette.curb);
+    base.position.y = 0.1;
+    root.add(base);
+
+    // Garage Body
+    const body = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.9, 5.6), this.palette.wallWhite);
+    body.position.y = 1.65;
     body.castShadow = true;
     body.receiveShadow = true;
     root.add(body);
 
-    // Gabled Roof
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.2, 6.0), this.palette.roofSlate);
-    roof.position.set(0, 3.1, 0);
-    roof.castShadow = true;
+    // Extruded Gabled Roof
+    const roof = this.buildGabledRoof(4.6, 5.8, 1.45, this.palette.roofSlate, this.palette.wallWhite);
+    roof.position.y = 3.1;
     root.add(roof);
 
     // White Roll-up Garage Door (Facing +Z)
-    const garageDoor = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.4, 0.08), this.palette.woodFence);
-    garageDoor.position.set(0, 1.2, 2.82);
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(3.45, 2.52, 0.10), this.palette.woodTrim);
+    doorFrame.position.set(0, 1.35, 2.81);
+    root.add(doorFrame);
+
+    const garageDoor = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.38, 0.12), this.palette.woodFence);
+    garageDoor.position.set(0, 1.3, 2.83);
     garageDoor.castShadow = true;
     root.add(garageDoor);
 
-    // Horizontal grooves on door
-    for (let y = 0.4; y <= 2.2; y += 0.45) {
-      const groove = new THREE.Mesh(new THREE.BoxGeometry(3.22, 0.02, 0.09), this.palette.curb);
-      groove.position.set(0, y, 2.82);
+    for (let y = 0.55; y <= 2.25; y += 0.45) {
+      const groove = new THREE.Mesh(new THREE.BoxGeometry(3.22, 0.03, 0.14), this.palette.curb);
+      groove.position.set(0, y, 2.83);
       root.add(groove);
     }
+
+    // Small Coach Lantern Sconce above garage door
+    const sconce = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 0.18), this.palette.lampGlow);
+    sconce.position.set(1.85, 2.45, 2.90);
+    root.add(sconce);
 
     return root;
   }
 
   /**
-   * Commercial Shop / Storefront (Exterior shell with canvas awning, shop sign, display windows)
+   * Commercial Shop / Storefront (Striped fabric awning, painted signboard, warm glowing display window)
    */
   private createCommercialShop(variant: 'cafe' | 'bookstore'): THREE.Group {
     const root = new THREE.Group();
     const wallMat = variant === 'cafe' ? this.palette.wallCream : this.palette.brickRed;
     const awningMat = variant === 'cafe' ? this.palette.awningBlue : this.palette.awningRed;
 
-    // 2-Story Commercial Building Shell (Width 6.4m, Height 5.4m, Depth 7.0m)
+    // 2-Story Commercial Building Shell
     const body = new THREE.Mesh(new THREE.BoxGeometry(6.4, 5.4, 7.0), wallMat);
     body.position.y = 2.7;
     body.castShadow = true;
     body.receiveShadow = true;
     root.add(body);
 
-    // Parapet Roof Rim
-    const rim = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.35, 7.2), this.palette.curb);
-    rim.position.y = 5.45;
+    // Stone Cornice & Parapet Cap
+    const rim = new THREE.Mesh(new THREE.BoxGeometry(6.7, 0.35, 7.3), this.palette.curb);
+    rim.position.y = 5.48;
     rim.castShadow = true;
     root.add(rim);
 
-    // Storefront Display Window (Large Glass Panel)
-    const windowGlass = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.0, 0.08), this.palette.glass);
-    windowGlass.position.set(-0.8, 1.4, 3.52);
+    // Storefront Display Window Frame & Warm Interior Glow
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.2, 0.12), this.palette.woodTrim);
+    frame.position.set(-0.8, 1.4, 3.52);
+    root.add(frame);
+
+    const windowGlass = new THREE.Mesh(new THREE.BoxGeometry(3.35, 1.95, 0.14), this.palette.warmWindowGlow);
+    windowGlass.position.set(-0.8, 1.4, 3.53);
     root.add(windowGlass);
 
-    // Shop Doorway
-    const door = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.3, 0.08), this.palette.doorBrown);
+    // Vertical display window divider
+    const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.95, 0.16), this.palette.woodTrim);
+    mullion.position.set(-0.8, 1.4, 3.54);
+    root.add(mullion);
+
+    // Shop Entrance Door with Brass Handle
+    const door = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.3, 0.10), this.palette.doorBrown);
     door.position.set(2.0, 1.15, 3.52);
     door.castShadow = true;
     root.add(door);
 
-    // Striped Canvas Awning (Sloped 30 deg above window & door)
-    const awning = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.06, 1.6), awningMat);
-    awning.position.set(0.2, 2.7, 4.15);
-    awning.rotation.x = 0.38;
+    const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.0, 0.12), this.palette.warmWindowGlow);
+    doorGlass.position.set(2.0, 1.5, 3.53);
+    root.add(doorGlass);
+
+    // Striped Canvas Awning (Sloped)
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.08, 1.65), awningMat);
+    awning.position.set(0.2, 2.75, 4.18);
+    awning.rotation.x = 0.36;
     awning.castShadow = true;
     root.add(awning);
 
-    // Shop Signboard above awning
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.6, 0.12), this.palette.woodTrim);
-    sign.position.set(0.2, 3.5, 3.55);
+    // Painted Shop Signboard above awning
+    const signTex = variant === 'cafe'
+      ? Textures.createStorefrontSignTexture('CAFÉ DU COIN', 'ESPRESSO & PASTRIES', '#1E3A8A', '#FDE68A')
+      : Textures.createStorefrontSignTexture('LIBRAIRIE ANCIENNE', 'RARE BOOKS & LEDGERS', '#450A0A', '#FEF3C7');
+    const signMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: signTex,
+      roughness: 0.45
+    });
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.72, 0.14), signMat);
+    sign.position.set(0.2, 3.45, 3.56);
     sign.castShadow = true;
     root.add(sign);
 
-    // Upper Floor Windows
+    // Upper Floor Framed Windows
     [-1.8, 0.2, 2.0].forEach(ux => {
-      const uwin = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.2, 0.06), this.palette.glass);
-      uwin.position.set(ux, 4.3, 3.52);
+      const uwin = this.buildFramedWindow(0.95, 1.15, false);
+      uwin.position.set(ux, 4.45, 3.52);
       root.add(uwin);
     });
 
@@ -734,41 +864,73 @@ export class ModelLoader {
   }
 
   /**
-   * Low-Poly Sedan Car (Parked in driveway / street)
+   * Low-Poly Stylized Sedan Car (Sculpted hood, bumpers, headlights, taillights, hubcaps)
    */
   private createCarSedan(): THREE.Group {
     const root = new THREE.Group();
 
-    // Car Lower Chassis (Length 3.8m, Width 1.8m, Height 0.6m)
-    const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.55, 3.8), this.palette.carBodyRed);
-    lowerBody.position.y = 0.55;
+    // Lower Chassis
+    const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.50, 3.85), this.palette.carBodyRed);
+    lowerBody.position.y = 0.52;
     lowerBody.castShadow = true;
     root.add(lowerBody);
 
-    // Cabin / Roof (Length 2.2m, Width 1.5m, Height 0.65m)
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.62, 2.1), this.palette.roofSlate);
-    cabin.position.set(0, 1.1, -0.2);
+    // Chrome Front & Rear Bumpers
+    [-1.95, 1.95].forEach(bz => {
+      const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.16, 0.14), this.palette.metalChrome);
+      bumper.position.set(0, 0.34, bz);
+      root.add(bumper);
+    });
+
+    // Cabin / Greenhouse (slightly tapered look)
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.58, 1.95), this.palette.carBodyRed);
+    cabin.position.set(0, 1.04, -0.22);
     cabin.castShadow = true;
     root.add(cabin);
 
-    // Cabin Windows
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.5, 0.08), this.palette.glass);
-    windshield.position.set(0, 1.05, 0.88);
-    windshield.rotation.x = 0.35;
+    // Side & Rear Glass Band
+    const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.38, 1.72), this.palette.glass);
+    sideGlass.position.set(0, 1.04, -0.22);
+    root.add(sideGlass);
+
+    // Sloped Front Windshield
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.52, 0.10), this.palette.glass);
+    windshield.position.set(0, 1.00, 0.80);
+    windshield.rotation.x = 0.45;
     root.add(windshield);
 
-    // 4 Wheels / Tires
+    // Front Headlights & Grille (+Z front)
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.22, 0.06), this.palette.metalIron);
+    grille.position.set(0, 0.52, 1.94);
+    root.add(grille);
+
+    [-0.64, 0.64].forEach(lx => {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.06), this.palette.lampGlow);
+      hl.position.set(lx, 0.56, 1.94);
+      root.add(hl);
+
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.06), this.palette.hydrantRed);
+      tl.position.set(lx, 0.58, -1.94);
+      root.add(tl);
+    });
+
+    // 4 Wheels with Silver Alloy Hubcaps
     [
-      [-0.95, 0.32, -1.1],
-      [0.95, 0.32, -1.1],
-      [-0.95, 0.32, 1.1],
-      [0.95, 0.32, 1.1]
+      [-0.95, 0.32, -1.15],
+      [0.95, 0.32, -1.15],
+      [-0.95, 0.32, 1.15],
+      [0.95, 0.32, 1.15]
     ].forEach(([tx, ty, tz]) => {
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 12), this.palette.carTire);
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 14), this.palette.carTire);
       tire.rotation.z = Math.PI / 2;
       tire.position.set(tx, ty, tz);
       tire.castShadow = true;
       root.add(tire);
+
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.24, 12), this.palette.metalChrome);
+      hub.rotation.z = Math.PI / 2;
+      hub.position.set(tx, ty, tz);
+      root.add(hub);
     });
 
     return root;

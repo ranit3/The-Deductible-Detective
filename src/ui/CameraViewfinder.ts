@@ -63,14 +63,30 @@ export class CameraViewfinder {
 
   public open(clue: Clue | null = null) {
     this.isOpen = true;
-    this.currentClue = clue;
     this.el.classList.add('active');
+    this.setTargetClue(clue);
+  }
 
-    const targetText = this.el.querySelector('#camTargetText');
+  public setTargetClue(clue: Clue | null) {
+    if (!this.isOpen) return;
+    this.currentClue = clue;
+    const targetText = this.el.querySelector('#camTargetText') as HTMLElement | null;
+    const focusRing = this.el.querySelector('.center-focus-ring') as HTMLElement | null;
+
     if (targetText) {
-      targetText.textContent = clue 
-        ? `TARGET: ${clue.name.toUpperCase()}` 
-        : 'TARGET: GENERAL SCENE OVERVIEW';
+      if (clue) {
+        targetText.textContent = clue.photographed
+          ? `ALREADY CAPTURED: ${clue.name.toUpperCase()}`
+          : `TARGET LOCKED: ${clue.name.toUpperCase()}`;
+        targetText.style.color = clue.photographed ? '#FBBF24' : '#34D399';
+      } else {
+        targetText.textContent = 'AIM RETICLE AT A CLUE • OR SNAP OVERVIEW';
+        targetText.style.color = '#E2E8F0';
+      }
+    }
+    if (focusRing) {
+      focusRing.style.borderColor = clue ? (clue.photographed ? '#FBBF24' : '#34D399') : 'rgba(255,255,255,0.6)';
+      focusRing.style.transform = clue ? 'translate(-50%, -50%) scale(1.12)' : 'translate(-50%, -50%) scale(1.0)';
     }
   }
 

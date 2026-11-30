@@ -652,3 +652,169 @@ body {
   to { transform: rotate(360deg); }
 }
 
+/* LIVE INVESTIGATION CHECKLIST HUD */
+.objective-checklist {
+  position: absolute;
+  top: 86px;
+  left: 16px;
+  width: 248px;
+  background: rgba(253, 251, 247, 0.90);
+  backdrop-filter: blur(8px);
+  border: 2.5px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: var(--shadow-ink-sm);
+  padding: 10px 12px;
+  z-index: 9;
+  font-size: 12px;
+}
+
+.checklist-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 900;
+  color: #64748B;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin-bottom: 8px;
+  padding-bottom: 5px;
+  border-bottom: 1.5px dashed #CBD5E1;
+}
+
+.checklist-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-bottom: 6px;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.checklist-step:last-child {
+  margin-bottom: 0;
+}
+
+.checklist-step.done {
+  color: #059669;
+  text-decoration: line-through;
+  opacity: 0.85;
+}
+
+.checklist-step.ready {
+  color: #B45309;
+}
+
+.check-box {
+  flex-shrink: 0;
+  font-size: 13px;
+}
+
+/* FPP CENTER RETICLE */
+.fpp-reticle {
+  display: none;
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+  border: 2px solid rgba(15, 23, 42, 0.75);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 8;
+}
+
+.fpp-reticle.visible {
+  display: block;
+}
+
+/* CLUE INSPECTION POPUP CARD */
+.clue-inspect-card {
+  display: none;
+  position: absolute;
+  top: 86px;
+  right: 16px;
+  width: 310px;
+  background: var(--paper);
+  border: 3px solid var(--ink);
+  border-radius: 16px;
+  box-shadow: var(--shadow-ink);
+  padding: 14px 16px;
+  z-index: 12;
+  animation: popSlideIn 0.2s ease-out;
+}
+
+.clue-inspect-card.open {
+  display: block;
+}
+
+@keyframes popSlideIn {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.clue-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.clue-cat-pill {
+  background: #FEF3C7;
+  color: #92400E;
+  border: 1.5px solid #F59E0B;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 8px;
+  border-radius: 99px;
+  text-transform: uppercase;
+}
+
+.clue-card-close {
+  background: transparent;
+  border: none;
+  font-weight: 900;
+  font-size: 15px;
+  cursor: pointer;
+  color: #64748B;
+}
+
+.clue-card-title {
+  font-size: 15px;
+  font-weight: 900;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+
+.clue-card-desc {
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+  line-height: 1.38;
+  margin-bottom: 8px;
+}
+
+.clue-card-note {
+  background: #FFFBEB;
+  border-left: 3.5px solid #F59E0B;
+  padding: 7px 9px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #78350F;
+  border-radius: 6px;
+  margin-bottom: 10px;
+  line-height: 1.3;
+}
+
+.clue-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+

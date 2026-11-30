@@ -30,19 +30,25 @@ export class SceneManager {
   private isRunning: boolean = true;
   private lastTime: number = performance.now();
 
-  // Dynamic Camera Mode: FPP inside room, TPP outside on porch/street
+  // Dynamic Camera Mode: 'auto' (FPP inside room, TPP outside) or 'tpp_cutaway' (2.5D top-down with roof cutaway)
   public isFPP: boolean = false;
+  public cameraModePreference: 'auto' | 'tpp_cutaway' = 'auto';
   public fppYaw: number = Math.PI;
   public fppPitch: number = -0.05;
   private isDraggingFPP: boolean = false;
   private lastPointerPos = { x: 0, y: 0 };
   public onModeChange?: (isFPP: boolean) => void;
 
+  private activeClues: Clue[] = [];
+  private dustPoints: THREE.Points | null = null;
+  private centerRaycaster = new THREE.Raycaster();
+
   // Callbacks for spatial game events
   public onNearClue: ((clue: Clue | null) => void) | null = null;
   public onNearNPC: ((isNear: boolean, npcName: string) => void) | null = null;
   public onClueHovered: ((hit: RaycastHitInfo | null, screenX: number, screenY: number) => void) | null = null;
   public onClueClicked: ((clueId: string, hit: RaycastHitInfo) => void) | null = null;
+  public onCameraAimUpdate: ((clue: Clue | null) => void) | null = null;
 
   constructor(container: HTMLElement, onReady?: () => void) {
     // 1. Scene & Sky
@@ -109,17 +115,17 @@ export class SceneManager {
     const hemiLight = new THREE.HemisphereLight(0xF0F9FF, 0x94A3B8, 0.85);
     this.scene.add(hemiLight);
 
-    // 2. Warm Key Sunlight with Soft PCF Shadows
-    const dirLight = new THREE.DirectionalLight(0xFFFBEB, 1.4);
-    dirLight.position.set(16, 35, -14);
+    // 2. Warm Key Sunlight with Soft PCF Shadows across town
+    const dirLight = new THREE.DirectionalLight(0xFFFBEB, 1.45);
+    dirLight.position.set(18, 38, -16);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(2048, 2048);
     dirLight.shadow.camera.near = 0.5;
-    dirLight.shadow.camera.far = 80;
-    dirLight.shadow.camera.left = -20;
-    dirLight.shadow.camera.right = 20;
-    dirLight.shadow.camera.top = 20;
-    dirLight.shadow.camera.bottom = -20;
+    dirLight.shadow.camera.far = 95;
+    dirLight.shadow.camera.left = -34;
+    dirLight.shadow.camera.right = 34;
+    dirLight.shadow.camera.top = 34;
+    dirLight.shadow.camera.bottom = -34;
     dirLight.shadow.radius = 2.0;
     dirLight.shadow.bias = -0.0004;
     this.scene.add(dirLight);
@@ -133,13 +139,90 @@ export class SceneManager {
     const interiorLight = new THREE.PointLight(0xFFFBEB, 0.95, 14, 1.8);
     interiorLight.position.set(0, 2.8, 5.0);
     this.scene.add(interiorLight);
+
+    // 5. Atmospheric Floating Soot / Dust Motes inside Incident Room
+    this.setupAtmosphereParticles();
+  }
+
+  private setupAtmosphereParticles() {
+    const count = 90;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = (Math.random() - 0.5) * 9.0;
+      positions[i * 3 + 1] = 0.3 + Math.random() * 2.4;
+      positions[i * 3 + 2] = 1.4 + Math.random() * 7.2;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0xFDE68A,
+      size: 0.045,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false
+    });
+    this.dustPoints = new THREE.Points(geo, mat);
+    this.scene.add(this.dustPoints);
   }
 
   public setupCaseScene(claimantName: string, clues: Clue[]) {
+    this.activeClues = clues;
     // Position Claimant NPC near porch entrance
     this.claimantNPC.setup(claimantName, { x: 1.8, y: 0, z: -1.8 });
     this.clueMarkers.setClues(clues);
     this.updateRaycasterTargets();
+  }
+
+  /**
+   * Toggles camera inspection perspective between Auto (FPP inside room) and 2.5D Cutaway Overhead.
+   */
+  public toggleCameraMode(): 'auto' | 'tpp_cutaway' {
+    this.cameraModePreference = this.cameraModePreference === 'auto' ? 'tpp_cutaway' : 'auto';
+    return this.cameraModePreference;
+  }
+
+  /**
+   * Raycasts and projects screen center (0, 0) to identify any clue framed in the camera viewfinder.
+   */
+  public findClueInViewfinder(): Clue | null {
+    if (!this.activeClues.length) return null;
+
+    // 1. Direct raycast from camera center reticle
+    this.centerRaycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+    const targets: THREE.Object3D[] = [
+      ...this.environment.getInteractiveObjects(),
+      ...this.clueMarkers.getInteractiveObjects()
+    ];
+    const hits = this.centerRaycaster.intersectObjects(targets, true);
+    for (const h of hits) {
+      if (h.distance > 12) continue;
+      let curr: THREE.Object3D | null = h.object;
+      while (curr) {
+        if (curr.userData?.clueId) {
+          const match = this.activeClues.find(c => c.id === curr!.userData.clueId);
+          if (match) return match;
+        }
+        curr = curr.parent;
+      }
+    }
+
+    // 2. Fallback: find closest clue projecting near the center focus ring
+    let best: Clue | null = null;
+    let bestScore = Infinity;
+    const proj = new THREE.Vector3();
+    for (const clue of this.activeClues) {
+      proj.set(clue.scenePosition.x, clue.scenePosition.y + 0.25, clue.scenePosition.z);
+      const worldDist = proj.distanceTo(this.camera.position);
+      if (worldDist > 12) continue;
+      proj.project(this.camera);
+      if (proj.z >= 1) continue; // Behind camera
+      const ndcDist = Math.hypot(proj.x, proj.y);
+      if (ndcDist < 0.36 && ndcDist < bestScore) {
+        bestScore = ndcDist;
+        best = clue;
+      }
+    }
+    return best;
   }
 
   public updateRaycasterTargets() {
@@ -191,11 +274,24 @@ export class SceneManager {
     // 5. Update Decorative Rapier Physics (Step 8)
     this.physics.update(delta, this.player.position);
 
+    // 5b. Drift atmospheric dust motes gently
+    if (this.dustPoints) {
+      this.dustPoints.rotation.y = now * 0.00004;
+      this.dustPoints.position.y = Math.sin(now * 0.001) * 0.08;
+    }
+
+    // 5c. Notify Camera Viewfinder aim target if subscribed
+    if (this.onCameraAimUpdate) {
+      this.onCameraAimUpdate(this.findClueInViewfinder());
+    }
+
     // 6. Render
     this.renderer.render(this.scene, this.camera);
   }
 
   private bindFPPEvents() {
+    this.renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+
     this.renderer.domElement.addEventListener('pointerdown', (e: PointerEvent) => {
       if (this.isFPP) {
         this.isDraggingFPP = true;
@@ -209,7 +305,7 @@ export class SceneManager {
         const dy = e.clientY - this.lastPointerPos.y;
         this.lastPointerPos = { x: e.clientX, y: e.clientY };
 
-        const sensitivity = 0.003;
+        const sensitivity = 0.0035;
         this.fppYaw -= dx * sensitivity;
         this.fppPitch = Math.max(-1.25, Math.min(1.25, this.fppPitch - dy * sensitivity));
       }
@@ -231,23 +327,28 @@ export class SceneManager {
 
   /**
    * Dynamically transitions camera between:
-   *  - First-Person Perspective (FPP) when inside ground floor casualty room (eye-level inspection view, y < 2.0m)
-   *  - Third-Person Perspective (TPP) when outside on porch/street or elevated on the rooftop deck / stairs (2.5D angled diorama view)
+   *  - First-Person Perspective (FPP) when inside ground floor room & cameraModePreference === 'auto'
+   *  - 2.5D Cutaway Overhead when inside room & cameraModePreference === 'tpp_cutaway' (reveals roof & front wall cutaway)
+   *  - Third-Person Perspective (TPP) when outside on street/porch/stairs/rooftop
    */
   private updateDynamicCamera(delta: number) {
     const isInsideRoom = this.player.position.z > 0.8 && Math.abs(this.player.position.x) < 5.0 && this.player.position.y < 2.0;
+    const shouldBeFPP = isInsideRoom && this.cameraModePreference === 'auto';
+
+    // Enable roof/front-wall cutaway whenever inspecting inside in 2.5D mode
+    this.environment.setCutaway(isInsideRoom && this.cameraModePreference === 'tpp_cutaway');
 
     // Check FPP/TPP Mode Transition
-    if (isInsideRoom && !this.isFPP) {
-      // Transition from Exterior/Rooftop (TPP) to Interior Room (FPP)
+    if (shouldBeFPP && !this.isFPP) {
+      // Transition to Interior Room (FPP)
       this.isFPP = true;
       this.player.setFirstPerson(true);
       this.orbitControls.enabled = false;
       this.fppYaw = Math.PI; // Face forward (+Z) into the room
       this.fppPitch = -0.05;
       if (this.onModeChange) this.onModeChange(true);
-    } else if (!isInsideRoom && this.isFPP) {
-      // Transition from Interior Room (FPP) to Exterior/Rooftop (TPP)
+    } else if (!shouldBeFPP && this.isFPP) {
+      // Transition to Exterior / Cutaway (TPP)
       this.isFPP = false;
       this.player.setFirstPerson(false);
       this.orbitControls.enabled = true;

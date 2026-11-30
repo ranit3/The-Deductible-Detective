@@ -48,6 +48,7 @@ export class PlayerCharacter {
   public gravity: number = -18.0;
 
   private keys = { w: false, s: false, a: false, d: false, shift: false, space: false };
+  private ignoreArrows: boolean = false;
   public isReady: boolean = false;
 
   constructor(scene: THREE.Scene, onLoaded?: () => void) {
@@ -190,17 +191,17 @@ export class PlayerCharacter {
     headGroup.add(hatGroup);
     root.add(headGroup);
 
-    // --- Left Arm & Yellow Inspection Clipboard ---
+    // Rounded Capsule Limbs & Shoes (Smooth stylized proportions)
     this.leftArmPivot = new THREE.Group();
-    this.leftArmPivot.position.set(-0.32, 1.22, 0);
+    this.leftArmPivot.position.set(-0.34, 1.22, 0);
 
-    const leftArmMesh = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.14), matCoat);
+    const leftArmMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.28, 4, 8), matCoat);
     leftArmMesh.position.y = -0.18;
     leftArmMesh.castShadow = true;
     this.leftArmPivot.add(leftArmMesh);
 
-    const leftHand = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.12), matSkin);
-    leftHand.position.set(0, -0.42, 0.06);
+    const leftHand = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 8), matSkin);
+    leftHand.position.set(0, -0.40, 0.04);
     this.leftArmPivot.add(leftHand);
 
     // Forensic Clipboard
@@ -230,31 +231,44 @@ export class PlayerCharacter {
     this.leftArmPivot.add(clipGroup);
     root.add(this.leftArmPivot);
 
-    // --- Right Arm (Swinging locomotion limb) ---
+    // --- Right Arm (Swinging limb + Detective Magnifying Glass) ---
     this.rightArmPivot = new THREE.Group();
-    this.rightArmPivot.position.set(0.32, 1.22, 0);
+    this.rightArmPivot.position.set(0.34, 1.22, 0);
 
-    const rightArmMesh = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.14), matCoat);
+    const rightArmMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.28, 4, 8), matCoat);
     rightArmMesh.position.y = -0.18;
     rightArmMesh.castShadow = true;
     this.rightArmPivot.add(rightArmMesh);
 
-    const rightHand = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.12), matSkin);
-    rightHand.position.set(0, -0.42, 0);
+    const rightHand = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 8), matSkin);
+    rightHand.position.set(0, -0.40, 0);
     this.rightArmPivot.add(rightHand);
+
+    // Subtle Magnifying Glass in right hand
+    const magHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.16, 8), matHat);
+    magHandle.rotation.x = Math.PI / 2;
+    magHandle.position.set(0, -0.42, 0.08);
+    this.rightArmPivot.add(magHandle);
+    const magRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.07, 0.015, 8, 16),
+      new THREE.MeshStandardMaterial({ color: 0xD97706, metalness: 0.8, roughness: 0.25 })
+    );
+    magRim.position.set(0, -0.42, 0.21);
+    this.rightArmPivot.add(magRim);
     root.add(this.rightArmPivot);
 
-    // --- Legs & Shoes (Walking pivots) ---
+    // --- Legs & Rounded Oxford Shoes ---
     this.leftLegPivot = new THREE.Group();
     this.leftLegPivot.position.set(-0.14, 0.58, 0);
 
-    const leftLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.52, 0.18), matPants);
+    const leftLegMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.32, 4, 8), matPants);
     leftLegMesh.position.y = -0.22;
     leftLegMesh.castShadow = true;
     this.leftLegPivot.add(leftLegMesh);
 
-    const leftShoe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.28), matShoes);
-    leftShoe.position.set(0, -0.46, 0.05);
+    const leftShoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.12, 4, 8), matShoes);
+    leftShoe.rotation.x = Math.PI / 2;
+    leftShoe.position.set(0, -0.48, 0.05);
     leftShoe.castShadow = true;
     this.leftLegPivot.add(leftShoe);
     root.add(this.leftLegPivot);
@@ -262,16 +276,26 @@ export class PlayerCharacter {
     this.rightLegPivot = new THREE.Group();
     this.rightLegPivot.position.set(0.14, 0.58, 0);
 
-    const rightLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.52, 0.18), matPants);
+    const rightLegMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.32, 4, 8), matPants);
     rightLegMesh.position.y = -0.22;
     rightLegMesh.castShadow = true;
     this.rightLegPivot.add(rightLegMesh);
 
-    const rightShoe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.28), matShoes);
-    rightShoe.position.set(0, -0.46, 0.05);
+    const rightShoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.12, 4, 8), matShoes);
+    rightShoe.rotation.x = Math.PI / 2;
+    rightShoe.position.set(0, -0.48, 0.05);
     rightShoe.castShadow = true;
     this.rightLegPivot.add(rightShoe);
     root.add(this.rightLegPivot);
+
+    // Contact Ground Shadow Disc (anchors character visually to floor)
+    const shadowDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.36, 16),
+      new THREE.MeshBasicMaterial({ color: 0x0F172A, transparent: true, opacity: 0.28, depthWrite: false })
+    );
+    shadowDisc.rotation.x = -Math.PI / 2;
+    shadowDisc.position.y = 0.015;
+    root.add(shadowDisc);
 
     return root;
   }
@@ -286,10 +310,14 @@ export class PlayerCharacter {
   private bindInput() {
     window.addEventListener('keydown', (e) => {
       switch (e.code) {
-        case 'KeyW': case 'ArrowUp': this.keys.w = true; break;
-        case 'KeyS': case 'ArrowDown': this.keys.s = true; break;
-        case 'KeyA': case 'ArrowLeft': this.keys.a = true; break;
-        case 'KeyD': case 'ArrowRight': this.keys.d = true; break;
+        case 'KeyW': this.keys.w = true; break;
+        case 'KeyS': this.keys.s = true; break;
+        case 'KeyA': this.keys.a = true; break;
+        case 'KeyD': this.keys.d = true; break;
+        case 'ArrowUp': if (!this.ignoreArrows) this.keys.w = true; break;
+        case 'ArrowDown': if (!this.ignoreArrows) this.keys.s = true; break;
+        case 'ArrowLeft': if (!this.ignoreArrows) this.keys.a = true; break;
+        case 'ArrowRight': if (!this.ignoreArrows) this.keys.d = true; break;
         case 'ShiftLeft': case 'ShiftRight': this.keys.shift = true; break;
         case 'Space':
           if (!this.keys.space && this.isGrounded) {
@@ -302,10 +330,14 @@ export class PlayerCharacter {
 
     window.addEventListener('keyup', (e) => {
       switch (e.code) {
-        case 'KeyW': case 'ArrowUp': this.keys.w = false; break;
-        case 'KeyS': case 'ArrowDown': this.keys.s = false; break;
-        case 'KeyA': case 'ArrowLeft': this.keys.a = false; break;
-        case 'KeyD': case 'ArrowRight': this.keys.d = false; break;
+        case 'KeyW': this.keys.w = false; break;
+        case 'KeyS': this.keys.s = false; break;
+        case 'KeyA': this.keys.a = false; break;
+        case 'KeyD': this.keys.d = false; break;
+        case 'ArrowUp': this.keys.w = false; break;
+        case 'ArrowDown': this.keys.s = false; break;
+        case 'ArrowLeft': this.keys.a = false; break;
+        case 'ArrowRight': this.keys.d = false; break;
         case 'ShiftLeft': case 'ShiftRight': this.keys.shift = false; break;
         case 'Space': this.keys.space = false; break;
       }
@@ -425,30 +457,16 @@ export class PlayerCharacter {
       if (onLoaded) onLoaded();
     };
 
-    // Candidate model paths: user drop-in 'detective.glb', bundled 'Soldier.glb', or preloaded Base64
+    // Candidate model paths: ONLY load thematic drop-in 'detective.glb'
+    // (Never override with unrelated military Soldier.glb; retain stylized Detective otherwise)
     const tryLoadPaths = [
       'models/detective.glb',
-      '/models/detective.glb',
-      'models/Soldier.glb',
-      '/models/Soldier.glb'
+      '/models/detective.glb'
     ];
 
     const tryNext = (index: number) => {
       if (index >= tryLoadPaths.length) {
-        // Fallback to preloaded Base64 if available
-        if ((window as any).SOLDIER_GLB_B64) {
-          try {
-            const bin = atob((window as any).SOLDIER_GLB_B64);
-            const bytes = new Uint8Array(bin.length);
-            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-            loader.parse(bytes.buffer, '', onModelReady, () => {
-              this.isReady = true;
-              if (onLoaded) onLoaded();
-            });
-            return;
-          } catch (e) {}
-        }
-        // Retain procedural detective fallback
+        // Retain stylized Detective character
         this.isReady = true;
         if (onLoaded) onLoaded();
         return;
@@ -628,7 +646,9 @@ export class PlayerCharacter {
    * Toggles First-Person Perspective (hides character mesh when inside room)
    */
   public setFirstPerson(isFPP: boolean) {
+    this.ignoreArrows = isFPP;
     if (isFPP) {
+      this.keys.w = false; this.keys.s = false; this.keys.a = false; this.keys.d = false;
       if (this.model) this.model.visible = false;
       this.proceduralRoot.visible = false;
     } else {

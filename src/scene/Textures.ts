@@ -1,129 +1,292 @@
 import * as THREE from 'three';
 
 /**
- * LAYER 2: PROCEDURAL TEXTURES
- * Generates high-resolution textures for the 3D investigation scenes.
+ * LAYER 2: PROCEDURAL PBR TEXTURES
+ * Generates cached canvas textures for buildings, roads, roofs, signs, and forensic damage.
+ * Safely returns null in headless Node/tsx test environments without a DOM.
  */
 export class Textures {
-  // Kitchen Floor Tile (Chequered Cream & Slate)
-  public static createKitchenTile(): THREE.CanvasTexture {
+  private static cache: Map<string, THREE.CanvasTexture> = new Map();
+
+  private static makeCanvas(
+    key: string,
+    width: number,
+    height: number,
+    draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+    repeatX: number = 1,
+    repeatY: number = 1
+  ): THREE.CanvasTexture | null {
+    if (typeof document === 'undefined') return null;
+
+    const fullKey = `${key}_${repeatX}_${repeatY}`;
+    if (this.cache.has(fullKey)) {
+      return this.cache.get(fullKey)!;
+    }
+
     const cvs = document.createElement('canvas');
-    cvs.width = 512; cvs.height = 512;
-    const ctx = cvs.getContext('2d')!;
+    cvs.width = width;
+    cvs.height = height;
+    const ctx = cvs.getContext('2d');
+    if (!ctx) return null;
 
-    ctx.fillStyle = '#E2E8F0';
-    ctx.fillRect(0, 0, 512, 512);
+    draw(ctx, width, height);
 
-    const tileSize = 64;
-    for (let r = 0; r < 8; r++) {
-      for (let c = 0; c < 8; c++) {
-        if ((r + c) % 2 === 1) {
-          ctx.fillStyle = '#94A3B8';
-          ctx.fillRect(c * tileSize, r * tileSize, tileSize, tileSize);
+    const tex = new THREE.CanvasTexture(cvs);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+
+    this.cache.set(fullKey, tex);
+    return tex;
+  }
+
+  public static createKitchenTile(rx: number = 4, ry: number = 3): THREE.CanvasTexture | null {
+    return this.makeCanvas('kitchen_tile', 512, 512, (ctx) => {
+      ctx.fillStyle = '#E2E8F0';
+      ctx.fillRect(0, 0, 512, 512);
+
+      const tileSize = 64;
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if ((r + c) % 2 === 1) {
+            ctx.fillStyle = '#CBD5E1';
+            ctx.fillRect(c * tileSize, r * tileSize, tileSize, tileSize);
+          }
+          // Subtle speckle per tile
+          ctx.fillStyle = 'rgba(100, 116, 139, 0.08)';
+          ctx.fillRect(c * tileSize + 8, r * tileSize + 10, 6, 4);
         }
       }
-    }
 
-    // Grout lines
-    ctx.strokeStyle = '#64748B';
-    ctx.lineWidth = 2;
-    for (let i = 0; i <= 512; i += tileSize) {
-      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke();
-    }
-
-    const tex = new THREE.CanvasTexture(cvs);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    return tex;
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 3;
+      for (let i = 0; i <= 512; i += tileSize) {
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke();
+      }
+    }, rx, ry);
   }
 
-  // Charred Arson Burn Pattern with Hydrocarbon Rainbow Sheen
-  public static createBurnMarkTexture(): THREE.CanvasTexture {
-    const cvs = document.createElement('canvas');
-    cvs.width = 512; cvs.height = 512;
-    const ctx = cvs.getContext('2d')!;
+  public static createAsphaltTexture(rx: number = 4, ry: number = 2): THREE.CanvasTexture | null {
+    return this.makeCanvas('asphalt', 256, 256, (ctx) => {
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 900; i++) {
+        const x = (i * 73) % 256;
+        const y = (i * 137) % 256;
+        ctx.fillStyle = i % 3 === 0 ? '#475569' : '#1E293B';
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }, rx, ry);
+  }
 
-    // Transparent background
-    ctx.clearRect(0, 0, 512, 512);
+  public static createSidewalkTexture(rx: number = 8, ry: number = 1): THREE.CanvasTexture | null {
+    return this.makeCanvas('sidewalk', 256, 256, (ctx) => {
+      ctx.fillStyle = '#CBD5E1';
+      ctx.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 350; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.18)' : 'rgba(100,116,139,0.14)';
+        ctx.fillRect((i * 53) % 256, (i * 97) % 256, 3, 3);
+      }
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(2, 2, 252, 252);
+      ctx.beginPath(); ctx.moveTo(128, 0); ctx.lineTo(128, 256); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, 128); ctx.lineTo(256, 128); ctx.stroke();
+    }, rx, ry);
+  }
 
-    // Deep black soot core
-    const radGrad = ctx.createRadialGradient(256, 256, 30, 256, 256, 220);
-    radGrad.addColorStop(0, 'rgba(15, 15, 18, 0.95)');
-    radGrad.addColorStop(0.4, 'rgba(40, 25, 20, 0.85)');
-    radGrad.addColorStop(0.7, 'rgba(80, 45, 25, 0.6)');
-    radGrad.addColorStop(0.85, 'rgba(180, 80, 40, 0.25)'); // Rainbow edge
-    radGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  public static createCobbleTexture(rx: number = 2, ry: number = 2): THREE.CanvasTexture | null {
+    return this.makeCanvas('cobble', 256, 256, (ctx) => {
+      ctx.fillStyle = '#94A3B8';
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = '#475569';
+      for (let y = 0; y < 256; y += 24) {
+        ctx.fillRect(0, y, 256, 2);
+        const shift = (y / 24) % 2 === 0 ? 0 : 18;
+        for (let x = -36; x < 256 + 36; x += 36) {
+          ctx.fillRect(x + shift, y, 2, 24);
+        }
+      }
+    }, rx, ry);
+  }
 
-    ctx.fillStyle = radGrad;
-    ctx.beginPath();
-    // V-shaped irregular pour contour
-    ctx.moveTo(256, 60);
-    ctx.bezierCurveTo(380, 100, 440, 280, 360, 420);
-    ctx.bezierCurveTo(280, 490, 180, 460, 120, 380);
-    ctx.bezierCurveTo(60, 240, 140, 80, 256, 60);
-    ctx.fill();
+  public static createGrassTexture(rx: number = 18, ry: number = 18): THREE.CanvasTexture | null {
+    return this.makeCanvas('grass', 256, 256, (ctx) => {
+      ctx.fillStyle = '#4D7C0F';
+      ctx.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 650; i++) {
+        const x = (i * 61) % 256;
+        const y = (i * 113) % 256;
+        ctx.fillStyle = i % 4 === 0 ? '#65A30D' : (i % 4 === 1 ? '#3F6212' : '#84CC16');
+        ctx.fillRect(x, y, 2, 5);
+      }
+    }, rx, ry);
+  }
 
-    // Charcoal crack lines
-    ctx.strokeStyle = '#050505';
-    ctx.lineWidth = 3;
-    for (let i = 0; i < 25; i++) {
+  public static createClapboardTexture(baseHex: string = '#526D5A', rx: number = 2, ry: number = 2): THREE.CanvasTexture | null {
+    return this.makeCanvas(`clapboard_${baseHex}`, 256, 256, (ctx) => {
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, 256, 256);
+      for (let y = 0; y < 256; y += 24) {
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(0, y, 256, 3);
+        ctx.fillStyle = 'rgba(15,23,42,0.22)';
+        ctx.fillRect(0, y + 20, 256, 4);
+      }
+    }, rx, ry);
+  }
+
+  public static createBrickTexture(brickHex: string = '#991B1B', mortarHex: string = '#D6D3D1', rx: number = 2, ry: number = 2): THREE.CanvasTexture | null {
+    return this.makeCanvas(`brick_${brickHex}`, 256, 256, (ctx) => {
+      ctx.fillStyle = mortarHex;
+      ctx.fillRect(0, 0, 256, 256);
+
+      const rows = 10;
+      const rh = 256 / rows;
+      const bw = 54;
+      for (let r = 0; r < rows; r++) {
+        const y = r * rh;
+        const offset = (r % 2) * (bw / 2);
+        for (let x = -bw; x < 256 + bw; x += bw) {
+          ctx.fillStyle = ((r + Math.floor(x / bw)) % 3 === 0) ? '#7F1D1D' : brickHex;
+          ctx.fillRect(x + offset + 2, y + 2, bw - 4, rh - 4);
+        }
+      }
+    }, rx, ry);
+  }
+
+  public static createRoofShingleTexture(baseHex: string = '#334155', rx: number = 3, ry: number = 3): THREE.CanvasTexture | null {
+    return this.makeCanvas(`shingle_${baseHex}`, 256, 256, (ctx) => {
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, 256, 256);
+      const rows = 8;
+      const rh = 256 / rows;
+      for (let r = 0; r < rows; r++) {
+        const y = r * rh;
+        ctx.fillStyle = 'rgba(0,0,0,0.24)';
+        ctx.fillRect(0, y + rh - 4, 256, 4);
+        const off = (r % 2) * 24;
+        for (let x = -48; x < 256 + 48; x += 48) {
+          ctx.fillStyle = ((r + Math.floor(x / 48)) % 2 === 0) ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.08)';
+          ctx.fillRect(x + off + 2, y + 2, 44, rh - 6);
+          ctx.fillStyle = 'rgba(0,0,0,0.25)';
+          ctx.fillRect(x + off, y, 2, rh);
+        }
+      }
+    }, rx, ry);
+  }
+
+  public static createWoodPlankTexture(baseHex: string = '#78350F', rx: number = 2, ry: number = 2): THREE.CanvasTexture | null {
+    return this.makeCanvas(`wood_${baseHex}`, 256, 256, (ctx) => {
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 6; i++) {
+        const y = i * (256 / 6);
+        ctx.fillStyle = 'rgba(0,0,0,0.18)';
+        ctx.fillRect(0, y, 256, 2);
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
+        ctx.fillRect(0, y + 4, 256, 18);
+      }
+    }, rx, ry);
+  }
+
+  public static createAwningStripeTexture(c1: string = '#2563EB', c2: string = '#F8FAFC', rx: number = 3, ry: number = 1): THREE.CanvasTexture | null {
+    return this.makeCanvas(`awning_${c1}_${c2}`, 128, 128, (ctx) => {
+      ctx.fillStyle = c1;
+      ctx.fillRect(0, 0, 64, 128);
+      ctx.fillStyle = c2;
+      ctx.fillRect(64, 0, 64, 128);
+    }, rx, ry);
+  }
+
+  public static createStorefrontSignTexture(
+    title: string,
+    subtitle: string,
+    bgHex: string = '#1E293B',
+    fgHex: string = '#FDE68A'
+  ): THREE.CanvasTexture | null {
+    return this.makeCanvas(`sign_${title}`, 512, 128, (ctx, w, h) => {
+      ctx.fillStyle = bgHex;
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = fgHex;
+      ctx.lineWidth = 6;
+      ctx.strokeRect(8, 8, w - 16, h - 16);
+
+      ctx.fillStyle = fgHex;
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 34px Georgia, serif';
+      ctx.fillText(title, w / 2, 62);
+
+      ctx.fillStyle = '#E2E8F0';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillText(subtitle, w / 2, 98);
+    }, 1, 1);
+  }
+
+  public static createCautionTapeTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('caution_tape', 512, 64, (ctx, w, h) => {
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#18181B';
+      for (let x = -64; x < w + 64; x += 64) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x + 24, 0);
+        ctx.lineTo(x + 4, h);
+        ctx.lineTo(x - 20, h);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(80, 14, 352, 36);
+      ctx.fillStyle = '#18181B';
+      ctx.font = '900 20px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('CLAIMS INSPECTION • DO NOT CROSS', w / 2, 40);
+    }, 2, 1);
+  }
+
+  public static createSootWallTexture(wallHex: string = '#CBD5E1', rx: number = 2, ry: number = 1): THREE.CanvasTexture | null {
+    return this.makeCanvas(`soot_wall_${wallHex}`, 512, 256, (ctx, w, h) => {
+      ctx.fillStyle = wallHex;
+      ctx.fillRect(0, 0, w, h);
+
+      // Lower wood wainscoting panels
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(0, h * 0.65, w, h * 0.35);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, h * 0.63, w, 8);
+
+      // Smoke/soot burn gradient rising up from floor
+      const grad = ctx.createRadialGradient(w * 0.5, h * 0.95, 20, w * 0.5, h * 0.7, 230);
+      grad.addColorStop(0, 'rgba(15, 23, 42, 0.85)');
+      grad.addColorStop(0.5, 'rgba(30, 41, 59, 0.45)');
+      grad.addColorStop(1, 'rgba(30, 41, 59, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }, rx, ry);
+  }
+
+  public static createBurnMarkTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('burn_mark', 512, 512, (ctx) => {
+      ctx.clearRect(0, 0, 512, 512);
+      const radGrad = ctx.createRadialGradient(256, 256, 30, 256, 256, 220);
+      radGrad.addColorStop(0, 'rgba(15, 15, 18, 0.95)');
+      radGrad.addColorStop(0.4, 'rgba(40, 25, 20, 0.85)');
+      radGrad.addColorStop(0.7, 'rgba(80, 45, 25, 0.6)');
+      radGrad.addColorStop(0.85, 'rgba(180, 80, 40, 0.25)');
+      radGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+      ctx.fillStyle = radGrad;
       ctx.beginPath();
-      const sx = 200 + Math.random() * 112;
-      const sy = 180 + Math.random() * 140;
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(sx + (Math.random() - 0.5) * 60, sy + (Math.random() - 0.5) * 60);
-      ctx.stroke();
-    }
-
-    const tex = new THREE.CanvasTexture(cvs);
-    return tex;
-  }
-
-  // Exterior Street Cobblestone
-  public static createCobbleTexture(): THREE.CanvasTexture {
-    const cvs = document.createElement('canvas');
-    cvs.width = 512; cvs.height = 512;
-    const ctx = cvs.getContext('2d')!;
-    ctx.fillStyle = '#94A3B8';
-    ctx.fillRect(0, 0, 512, 512);
-
-    ctx.fillStyle = '#475569';
-    for (let y = 0; y < 512; y += 32) {
-      ctx.fillRect(0, y, 512, 3);
-      const shift = (y / 32) % 2 === 0 ? 0 : 24;
-      for (let x = -48; x < 512 + 48; x += 48) {
-        ctx.fillRect(x + shift, y, 3, 32);
-      }
-    }
-    const tex = new THREE.CanvasTexture(cvs);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    return tex;
-  }
-
-  // Red Brick Facade
-  public static createBrickTexture(): THREE.CanvasTexture {
-    const cvs = document.createElement('canvas');
-    cvs.width = 512; cvs.height = 512;
-    const ctx = cvs.getContext('2d')!;
-    ctx.fillStyle = '#C2410C';
-    ctx.fillRect(0, 0, 512, 512);
-
-    const rows = 16, rh = 512 / rows, bw = rh * 2.2;
-    ctx.fillStyle = '#431407';
-    for (let r = 0; r < rows; r++) {
-      const y = r * rh;
-      ctx.fillRect(0, y, 512, 4);
-      const offset = (r % 2) * (bw / 2);
-      for (let x = -bw; x <= 512 + bw; x += bw) {
-        ctx.fillRect(x + offset, y, 4, rh);
-      }
-    }
-    const tex = new THREE.CanvasTexture(cvs);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    return tex;
+      ctx.moveTo(256, 60);
+      ctx.bezierCurveTo(380, 100, 440, 280, 360, 420);
+      ctx.bezierCurveTo(280, 490, 180, 460, 120, 380);
+      ctx.bezierCurveTo(60, 240, 140, 80, 256, 60);
+      ctx.fill();
+    }, 1, 1);
   }
 }
-

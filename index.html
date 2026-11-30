@@ -8,9 +8,6 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&display=swap" rel="stylesheet">
-  
-  <!-- Preloaded local Base64 GLB for instant loading without CORS -->
-  <script src="/models/soldier_b64.js"></script>
 </head>
 <body>
 
@@ -59,6 +56,9 @@
 
     <!-- Top Action Controls -->
     <div class="top-controls">
+      <button class="btn" id="btnToggleView" title="Toggle Camera Perspective (V): Auto FPP vs 2.5D Cutaway" style="background:#FDE68A; color:#0F172A;">
+        <span>👁️</span> <span id="viewModeLabel">AUTO FPP</span>
+      </button>
       <button class="btn" id="btnOpenCityMap" title="Open City Dispatch Map (M)" style="background:#38BDF8; color:#0F172A;">
         <span>🗺️</span> CITY MAP
       </button>
@@ -77,20 +77,29 @@
     </div>
   </div>
 
+  <!-- Live Investigation Checklist HUD -->
+  <div id="objectiveChecklist" class="objective-checklist"></div>
+
+  <!-- Subtle FPP Center Aim Reticle -->
+  <div id="fppReticle" class="fpp-reticle"></div>
+
+  <!-- Clue Inspection Discovery Card -->
+  <div id="clueInspectCard" class="clue-inspect-card"></div>
+
   <!-- Floating Toast Notifications -->
-  <div class="toast-tip" id="toastTip">WASD: Walk • Click/E: Inspect • M: City Map • C: Camera • N: Notebook • R: Report</div>
+  <div class="toast-tip" id="toastTip">WASD: Walk • Click/E: Inspect • V: View Mode • C: Camera • N: Notebook • R: Report</div>
 
   <!-- Bottom Legend Bar -->
   <div class="ui-bottom">
     <div class="legend-bar">
-      <div class="legend-item"><span class="kbd">W A S D</span> 移動 (Move)</div>
-      <div class="legend-item"><span class="kbd">Space</span> ジャンプ (Jump)</div>
-      <div class="legend-item"><span class="kbd">M</span> 地図 (City Map)</div>
-      <div class="legend-item"><span class="kbd">Click / E</span> 調査 (Inspect Clue)</div>
-      <div class="legend-item"><span class="kbd">C</span> カメラ (Photo Evidence)</div>
-      <div class="legend-item"><span class="kbd">N</span> 手帳 (Notebook)</div>
-      <div class="legend-item"><span class="kbd">R</span> 報告書 (File Assessment Report)</div>
-      <div class="legend-item"><span class="kbd">Right-Drag</span> 360° 視点 (Orbit Look)</div>
+      <div class="legend-item"><span class="kbd">W A S D</span> Move</div>
+      <div class="legend-item"><span class="kbd">Space</span> Jump</div>
+      <div class="legend-item"><span class="kbd">V</span> Toggle 2.5D / FPP</div>
+      <div class="legend-item"><span class="kbd">Click / E</span> Inspect / Talk</div>
+      <div class="legend-item"><span class="kbd">C</span> Photo Evidence</div>
+      <div class="legend-item"><span class="kbd">N</span> Notebook</div>
+      <div class="legend-item"><span class="kbd">R</span> File Report</div>
+      <div class="legend-item"><span class="kbd">Drag / Arrows</span> Look</div>
     </div>
   </div>
 
