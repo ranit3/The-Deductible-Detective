@@ -252,6 +252,10 @@ export class ModelLoader {
         return this.createCarHatchback('yellow');
       case 'car_hatchback_coral':
         return this.createCarHatchback('coral');
+      case 'bike_scrambler_crimson':
+        return this.createMotorcycle('crimson');
+      case 'bike_scrambler_slate':
+        return this.createMotorcycle('slate');
       case 'mailbox':
         return this.createMailbox();
       default:
@@ -2747,6 +2751,518 @@ export class ModelLoader {
     });
 
     return root;
+  }
+
+  /**
+   * Sculpted Realistic 800cc Street-Scrambler / Dual-Sport Motorcycle:
+   * - True-to-life 1:1 proportions with detective character (length 2.12m, wheelbase 1.44m, seat 0.79m, tire radius 0.31m)
+   * - Curved Bezier-extruded teardrop fuel tank, contoured ribbed leather saddle & sculpted mudguards
+   * - 3D TubeGeometry steel trellis frame, curved handlebars, swept twin exhaust headers & helical mono-shock coil
+   * - Working 25° raked inverted telescopic front fork slider + pivoting rear aluminum swingarm
+   * - Retractable left-side kickstand & rounded Torus/multi-spoke wheels with cross-drilled brake discs
+   */
+  private createMotorcycle(variant: 'crimson' | 'slate' = 'crimson'): THREE.Group {
+    const root = new THREE.Group();
+    const paintHex = variant === 'crimson' ? 0xB91C1C : 0x334155;
+    const accentHex = variant === 'crimson' ? 0xF59E0B : 0x38BDF8;
+
+    const paintMat = new THREE.MeshStandardMaterial({ color: paintHex, roughness: 0.22, metalness: 0.58 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.38, metalness: 0.75 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.55, metalness: 0.35 });
+    const goldForkMat = new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.24, metalness: 0.85 });
+    const exhaustMat = new THREE.MeshStandardMaterial({ color: 0xCBD5E1, roughness: 0.25, metalness: 0.88 });
+    const bronzeCaseMat = new THREE.MeshStandardMaterial({ color: 0x78553A, roughness: 0.36, metalness: 0.72 });
+    const leatherMat = new THREE.MeshStandardMaterial({ color: 0x3F271B, roughness: 0.78, metalness: 0.05 });
+    const rubberMat = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.88, metalness: 0.04 });
+    const coilMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.32, metalness: 0.65 });
+    const headlightMat = new THREE.MeshStandardMaterial({
+      color: 0xFEF9C3,
+      emissive: 0xFEF08A,
+      emissiveIntensity: 1.5,
+      roughness: 0.1
+    });
+    const brakeLightMat = new THREE.MeshStandardMaterial({
+      color: 0xEF4444,
+      emissive: 0xDC2626,
+      emissiveIntensity: 0.4,
+      roughness: 0.2
+    });
+    const blinkerMat = new THREE.MeshStandardMaterial({
+      color: 0xF59E0B,
+      emissive: 0xD97706,
+      emissiveIntensity: 0.3,
+      roughness: 0.25
+    });
+
+    const wheelRadius = 0.31;
+    const halfWB = 0.72; // 1.44m wheelbase
+
+    // Main sprung chassis group (rotates for pitch, counter-lean roll, and parked kickstand tilt)
+    const bodyGroup = new THREE.Group();
+    bodyGroup.name = 'carBody';
+    root.add(bodyGroup);
+
+    // --- 1. Curved Steel Trellis Perimeter Frame (TubeGeometry along 3D CatmullRomCurve3) ---
+    [-0.11, 0.11].forEach((sx) => {
+      const topTubeCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(sx * 0.4, 0.82, 0.44),
+        new THREE.Vector3(sx, 0.78, 0.16),
+        new THREE.Vector3(sx * 1.1, 0.64, -0.14),
+        new THREE.Vector3(sx * 0.9, 0.73, -0.58)
+      ]);
+      const topTube = new THREE.Mesh(new THREE.TubeGeometry(topTubeCurve, 18, 0.022, 8, false), frameMat);
+      topTube.castShadow = true;
+      bodyGroup.add(topTube);
+
+      const lowerTubeCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(sx * 0.4, 0.74, 0.42),
+        new THREE.Vector3(sx * 1.05, 0.50, 0.26),
+        new THREE.Vector3(sx, 0.33, 0.02),
+        new THREE.Vector3(sx * 1.05, 0.42, -0.16),
+        new THREE.Vector3(sx * 0.95, 0.68, -0.45)
+      ]);
+      const lowerTube = new THREE.Mesh(new THREE.TubeGeometry(lowerTubeCurve, 20, 0.02, 8, false), frameMat);
+      lowerTube.castShadow = true;
+      bodyGroup.add(lowerTube);
+    });
+
+    // Steering head neck tube (raked at 25°)
+    const neckTube = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.045, 0.24, 14), frameMat);
+    neckTube.position.set(0, 0.81, 0.44);
+    neckTube.rotation.x = -0.44;
+    neckTube.castShadow = true;
+    bodyGroup.add(neckTube);
+
+    // --- 2. Sculpted Teardrop Fuel Tank (Bezier Shape + Smooth Extrude + Knee Recesses) ---
+    const tankShape = new THREE.Shape();
+    tankShape.moveTo(-0.08, 0.68);
+    tankShape.bezierCurveTo(-0.04, 0.88, 0.12, 0.98, 0.30, 0.96);
+    tankShape.bezierCurveTo(0.42, 0.95, 0.46, 0.84, 0.40, 0.72);
+    tankShape.bezierCurveTo(0.28, 0.67, 0.08, 0.66, -0.08, 0.68);
+
+    const tankGeo = new THREE.ExtrudeGeometry(tankShape, {
+      depth: 0.22,
+      bevelEnabled: true,
+      bevelThickness: 0.075,
+      bevelSize: 0.065,
+      bevelSegments: 5,
+      curveSegments: 16
+    });
+    tankGeo.center();
+    // Orient extruded profile so shape-X maps along +Z (forward) and depth along X
+    const tankMesh = new THREE.Mesh(tankGeo, paintMat);
+    tankMesh.rotation.y = -Math.PI / 2;
+    tankMesh.position.set(0, 0.84, 0.16);
+    tankMesh.castShadow = true;
+    tankMesh.receiveShadow = true;
+    bodyGroup.add(tankMesh);
+
+    // Machined aluminum fuel filler cap & racing stripe trim
+    const fuelCap = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.045, 0.022, 14), this.palette.metalChrome);
+    fuelCap.position.set(0, 0.995, 0.20);
+    fuelCap.rotation.x = 0.12;
+    bodyGroup.add(fuelCap);
+
+    // --- 3. Contoured Ribbed Leather Saddle (Curved Extrude Profile) ---
+    const seatShape = new THREE.Shape();
+    seatShape.moveTo(-0.62, 0.81);
+    seatShape.quadraticCurveTo(-0.42, 0.80, -0.26, 0.75);
+    seatShape.quadraticCurveTo(-0.08, 0.71, 0.02, 0.76);
+    seatShape.lineTo(-0.02, 0.67);
+    seatShape.quadraticCurveTo(-0.32, 0.66, -0.60, 0.72);
+    seatShape.closePath();
+
+    const seatGeo = new THREE.ExtrudeGeometry(seatShape, {
+      depth: 0.19,
+      bevelEnabled: true,
+      bevelThickness: 0.045,
+      bevelSize: 0.04,
+      bevelSegments: 4,
+      curveSegments: 12
+    });
+    seatGeo.center();
+    const seatMesh = new THREE.Mesh(seatGeo, leatherMat);
+    seatMesh.rotation.y = -Math.PI / 2;
+    seatMesh.position.set(0, 0.75, -0.28);
+    seatMesh.castShadow = true;
+    bodyGroup.add(seatMesh);
+
+    // Tail cowl & LED Brake Light strip
+    const tailCowl = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.10, 0.22, 12, 1, false, 0, Math.PI), paintMat);
+    tailCowl.rotation.z = Math.PI / 2;
+    tailCowl.rotation.y = Math.PI / 2;
+    tailCowl.position.set(0, 0.75, -0.66);
+    bodyGroup.add(tailCowl);
+
+    const tailLight = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.036, 0.045), brakeLightMat);
+    tailLight.name = 'taillight_0';
+    tailLight.position.set(0, 0.75, -0.77);
+    bodyGroup.add(tailLight);
+
+    // Rear license plate bracket / tail tidy
+    const tailBracket = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.02), trimMat);
+    tailBracket.position.set(0, 0.64, -0.82);
+    tailBracket.rotation.x = 0.45;
+    bodyGroup.add(tailBracket);
+
+    // --- 4. Twin-Cylinder Finned Engine, Crankcase, Radiator & Swept Curved Exhausts ---
+    const crankcase = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.13, 0.26, 14), bronzeCaseMat);
+    crankcase.rotation.z = Math.PI / 2;
+    crankcase.position.set(0, 0.42, 0.02);
+    crankcase.castShadow = true;
+    bodyGroup.add(crankcase);
+
+    const clutchCover = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.29, 14), frameMat);
+    clutchCover.rotation.z = Math.PI / 2;
+    clutchCover.position.set(0, 0.41, -0.04);
+    bodyGroup.add(clutchCover);
+
+    // Angled twin cylinder block with stacked cooling fins
+    for (let fin = 0; fin < 6; fin++) {
+      const finMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.014, 0.19), exhaustMat);
+      finMesh.position.set(0, 0.52 + fin * 0.026, 0.08 + fin * 0.012);
+      finMesh.rotation.x = 0.24;
+      finMesh.castShadow = true;
+      bodyGroup.add(finMesh);
+    }
+
+    // Front aluminum radiator core behind front wheel
+    const radiator = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.05), frameMat);
+    radiator.position.set(0, 0.56, 0.34);
+    radiator.rotation.x = -0.22;
+    radiator.castShadow = true;
+    bodyGroup.add(radiator);
+
+    // Rider & Passenger Rearsets / Footpegs
+    [-0.19, 0.19].forEach((px) => {
+      const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.10, 8), this.palette.metalChrome);
+      peg.rotation.z = Math.PI / 2;
+      peg.position.set(px, 0.34, -0.08);
+      bodyGroup.add(peg);
+    });
+
+    // Swept Curved Stainless Exhaust Header Pipes + Angled Titanium Megaphone Muffler
+    [-0.085, 0.085].forEach((ex, idx) => {
+      const headerCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(ex, 0.62, 0.20),
+        new THREE.Vector3(ex * 1.45, 0.50, 0.31),
+        new THREE.Vector3(ex * 1.35, 0.26, 0.18),
+        new THREE.Vector3(ex * 1.25, 0.22, -0.14),
+        new THREE.Vector3(-0.15, 0.25, -0.34)
+      ]);
+      const headerPipe = new THREE.Mesh(new THREE.TubeGeometry(headerCurve, 22, 0.022, 10, false), exhaustMat);
+      headerPipe.castShadow = true;
+      bodyGroup.add(headerPipe);
+
+      if (idx === 0) {
+        // Upswept conical megaphone muffler on left/right side (-X right side)
+        const mufflerCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(-0.15, 0.25, -0.34),
+          new THREE.Vector3(-0.18, 0.34, -0.58),
+          new THREE.Vector3(-0.20, 0.44, -0.80)
+        ]);
+        const midPipe = new THREE.Mesh(new THREE.TubeGeometry(mufflerCurve, 12, 0.028, 10, false), exhaustMat);
+        bodyGroup.add(midPipe);
+
+        const canPoints = [
+          new THREE.Vector2(0.032, 0),
+          new THREE.Vector2(0.056, 0.14),
+          new THREE.Vector2(0.062, 0.36),
+          new THREE.Vector2(0.044, 0.40)
+        ];
+        const mufflerCan = new THREE.Mesh(new THREE.LatheGeometry(canPoints, 14), exhaustMat);
+        mufflerCan.position.set(-0.17, 0.30, -0.48);
+        mufflerCan.rotation.x = -1.16;
+        mufflerCan.rotation.z = 0.08;
+        mufflerCan.castShadow = true;
+        bodyGroup.add(mufflerCan);
+      }
+    });
+
+    // --- 5. Articulated Rear Swingarm + Helical 3D Mono-Shock Coil + Rear Wheel ---
+    const swingarmPivot = new THREE.Group();
+    swingarmPivot.name = 'swingarmPivot';
+    swingarmPivot.position.set(0, 0.40, -0.14); // Pivot behind engine gearbox
+    bodyGroup.add(swingarmPivot);
+
+    // Tapered twin-spar aluminum swingarm arms reaching back to rear axle (z = -0.58, y = -0.09)
+    [-0.125, 0.125].forEach((ax) => {
+      const armCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(ax * 0.75, 0.0, 0.0),
+        new THREE.Vector3(ax, -0.04, -0.28),
+        new THREE.Vector3(ax, -0.09, -0.58)
+      ]);
+      const arm = new THREE.Mesh(new THREE.TubeGeometry(armCurve, 10, 0.026, 8, false), exhaustMat);
+      arm.castShadow = true;
+      swingarmPivot.add(arm);
+    });
+
+    // Cross brace & curved rear tire hugger mudguard
+    const swingBrace = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.08), exhaustMat);
+    swingBrace.position.set(0, -0.02, -0.16);
+    swingarmPivot.add(swingBrace);
+
+    const hugger = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.35, 0.35, 0.18, 14, 1, true, Math.PI * 0.65, Math.PI * 0.48),
+      trimMat
+    );
+    hugger.rotation.z = Math.PI / 2;
+    hugger.position.set(0, -0.09, -0.58);
+    swingarmPivot.add(hugger);
+
+    // Helical 3D Mono-Shock Coil Spring between frame shock mount and swingarm linkage
+    const shockGroup = new THREE.Group();
+    shockGroup.name = 'shockSpring';
+    shockGroup.position.set(0, 0.62, -0.22);
+    shockGroup.rotation.x = 0.58;
+    const shockShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.28, 8), this.palette.metalChrome);
+    shockShaft.position.y = -0.14;
+    shockGroup.add(shockShaft);
+
+    const helixPts: THREE.Vector3[] = [];
+    const turns = 6;
+    for (let i = 0; i <= 48; i++) {
+      const t = i / 48;
+      const a = t * turns * Math.PI * 2;
+      helixPts.push(new THREE.Vector3(Math.cos(a) * 0.036, -0.04 - t * 0.20, Math.sin(a) * 0.036));
+    }
+    const helixGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helixPts), 48, 0.0085, 6, false);
+    const helixCoil = new THREE.Mesh(helixGeo, coilMat);
+    shockGroup.add(helixCoil);
+    bodyGroup.add(shockGroup);
+
+    // Rear Wheel Hub mounted on swingarm axle (local 0, -0.09, -0.58 -> world 0, 0.31, -0.72)
+    const rearHubGroup = new THREE.Group();
+    rearHubGroup.name = 'wheelHubRL';
+    rearHubGroup.position.set(0, -0.09, -0.58);
+    swingarmPivot.add(rearHubGroup);
+
+    const rearWheel = this.createMotorcycleWheelMesh(wheelRadius, 0.082, 0.16, frameMat, exhaustMat, coilMat, rubberMat);
+    rearWheel.name = 'wheelRL';
+    rearHubGroup.add(rearWheel);
+
+    // Rear brake disc + sprocket
+    const rearDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.016, 18), this.palette.metalChrome);
+    rearDisc.rotation.z = Math.PI / 2;
+    rearDisc.position.x = -0.09;
+    rearHubGroup.add(rearDisc);
+
+    const sprocket = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.018, 16), frameMat);
+    sprocket.rotation.z = Math.PI / 2;
+    sprocket.position.x = 0.09;
+    rearHubGroup.add(sprocket);
+
+    // --- 6. Raked 25° Steering Head, Inverted Telescopic Forks, Curved Handlebars & Headlight ---
+    const forkRakeGroup = new THREE.Group();
+    forkRakeGroup.position.set(0, 0.86, 0.46);
+    forkRakeGroup.rotation.x = -0.44; // 25° rake back
+    bodyGroup.add(forkRakeGroup);
+
+    const steerPivot = new THREE.Group();
+    steerPivot.name = 'steerFL';
+    forkRakeGroup.add(steerPivot);
+
+    // Sculpted upper & lower CNC triple-clamp yokes
+    [0.02, -0.16].forEach((ty) => {
+      const clamp = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.125, 0.028, 12), frameMat);
+      clamp.scale.set(1.0, 1.0, 0.65);
+      clamp.position.y = ty;
+      steerPivot.add(clamp);
+    });
+
+    // Upper Gold-Anodized Inverted Fork Outer Tubes (fixed to triple clamps)
+    [-0.095, 0.095].forEach((fx) => {
+      const outerTube = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.38, 12), goldForkMat);
+      outerTube.position.set(fx, -0.18, 0);
+      outerTube.castShadow = true;
+      steerPivot.add(outerTube);
+    });
+
+    // Curved Tapered Handlebars + Grips + Levers + Bar-End Mirrors + Digital TFT Dash
+    const barCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.37, 0.11, -0.07),
+      new THREE.Vector3(-0.22, 0.12, -0.02),
+      new THREE.Vector3(-0.08, 0.08, 0.01),
+      new THREE.Vector3(0.08, 0.08, 0.01),
+      new THREE.Vector3(0.22, 0.12, -0.02),
+      new THREE.Vector3(0.37, 0.11, -0.07)
+    ]);
+    const barMesh = new THREE.Mesh(new THREE.TubeGeometry(barCurve, 22, 0.014, 8, false), frameMat);
+    barMesh.castShadow = true;
+    steerPivot.add(barMesh);
+
+    [-1, 1].forEach((side) => {
+      // Rubber handgrip
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.12, 10), rubberMat);
+      grip.rotation.z = Math.PI / 2;
+      grip.rotation.y = side * -0.22;
+      grip.position.set(side * 0.34, 0.11, -0.06);
+      steerPivot.add(grip);
+
+      // Curved bar-end mirror stalk + round mirror head
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.008, 0.11, 6), frameMat);
+      stalk.position.set(side * 0.37, 0.16, -0.06);
+      stalk.rotation.z = side * -0.35;
+      steerPivot.add(stalk);
+
+      const mirror = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.016, 14), frameMat);
+      mirror.rotation.x = Math.PI / 2;
+      mirror.position.set(side * 0.39, 0.21, -0.06);
+      steerPivot.add(mirror);
+    });
+
+    // Compact Digital TFT Speedometer Pod
+    const dash = new THREE.Mesh(
+      new THREE.BoxGeometry(0.13, 0.075, 0.03),
+      new THREE.MeshStandardMaterial({ color: 0x0284C7, emissive: 0x0369A1, emissiveIntensity: 0.75 })
+    );
+    dash.position.set(0, 0.11, 0.06);
+    dash.rotation.x = -0.35;
+    steerPivot.add(dash);
+
+    // Sculpted Round LED Projector Headlight Shell & Amber Turn Signals
+    const hlBucket = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 14), frameMat);
+    hlBucket.scale.set(1.0, 1.0, 0.85);
+    hlBucket.position.set(0, -0.05, 0.10);
+    hlBucket.castShadow = true;
+    steerPivot.add(hlBucket);
+
+    const hlBezel = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.012, 10, 20), this.palette.metalChrome);
+    hlBezel.name = 'headlightBezel_0';
+    hlBezel.position.set(0, -0.05, 0.18);
+    steerPivot.add(hlBezel);
+
+    const hlLens = new THREE.Mesh(new THREE.CircleGeometry(0.088, 18), headlightMat);
+    hlLens.name = 'headlight_0';
+    hlLens.position.set(0, -0.05, 0.182);
+    steerPivot.add(hlLens);
+
+    [-0.14, 0.14].forEach((bx, idx) => {
+      const sig = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), blinkerMat.clone());
+      sig.name = `headlightBlinker_${idx}`;
+      sig.position.set(bx, -0.08, 0.12);
+      steerPivot.add(sig);
+    });
+
+    // Telescoping Lower Fork Slider (moves up/down along the 25° fork axis on bumps & braking!)
+    const forkSlider = new THREE.Group();
+    forkSlider.name = 'forkSlider';
+    forkSlider.position.set(0, -0.608, 0); // Axle center at bottom of fork
+    steerPivot.add(forkSlider);
+
+    [-0.095, 0.095].forEach((fx) => {
+      const innerStanchion = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.020, 0.34, 12), this.palette.metalChrome);
+      innerStanchion.position.set(fx, 0.17, 0);
+      innerStanchion.castShadow = true;
+      forkSlider.add(innerStanchion);
+
+      // Radial front brake caliper
+      const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.085, 0.055), coilMat);
+      caliper.position.set(fx * 0.85, 0.09, -0.11);
+      forkSlider.add(caliper);
+    });
+
+    // Sculpted Curved Front Mudguard (wraps snugly over upper front tire arc between fork sliders)
+    const frontFender = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.34, 0.34, 0.145, 16, 1, true, Math.PI * 0.16, Math.PI * 0.52),
+      paintMat
+    );
+    frontFender.rotation.z = Math.PI / 2;
+    frontFender.castShadow = true;
+    forkSlider.add(frontFender);
+
+    const frontHubGroup = new THREE.Group();
+    frontHubGroup.name = 'wheelHubFL';
+    forkSlider.add(frontHubGroup);
+
+    const frontWheel = this.createMotorcycleWheelMesh(wheelRadius, 0.068, 0.13, frameMat, exhaustMat, coilMat, rubberMat);
+    frontWheel.name = 'wheelFL';
+    frontHubGroup.add(frontWheel);
+
+    // Front wave brake disc rotor
+    const frontDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.015, 20), this.palette.metalChrome);
+    frontDisc.rotation.z = Math.PI / 2;
+    frontDisc.position.x = -0.078;
+    frontHubGroup.add(frontDisc);
+
+    // --- 7. Retractable Left-Side Kickstand (+X is rider's left) ---
+    const kickstandPivot = new THREE.Group();
+    kickstandPivot.name = 'kickstandPivot';
+    kickstandPivot.position.set(0.14, 0.28, -0.08);
+    const standLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.01, 0.31, 8), frameMat);
+    standLeg.position.set(0, -0.15, 0);
+    kickstandPivot.add(standLeg);
+    const standPad = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.018, 0.06), frameMat);
+    standPad.position.set(0, -0.30, 0);
+    kickstandPivot.add(standPad);
+    bodyGroup.add(kickstandPivot);
+
+    // Soft Ground Contact Shadow
+    this.addVehicleUnderShadow(root, 0.72, 2.05);
+
+    // Ensure halfWB reference matches tire placement
+    void halfWB;
+    return root;
+  }
+
+  /**
+   * Builds a sculpted Torus-profile motorcycle tire + machined 10-spoke alloy wheel rim.
+   */
+  private createMotorcycleWheelMesh(
+    outerRadius: number,
+    tubeRadius: number,
+    hubWidth: number,
+    rimDarkMat: THREE.Material,
+    spokeMat: THREE.Material,
+    accentMat: THREE.Material,
+    rubberMat: THREE.Material
+  ): THREE.Group {
+    const wheel = new THREE.Group();
+    const torusMajor = outerRadius - tubeRadius;
+
+    // Rounded Torus tire crown (true curved motorcycle tire profile, not a flat car cylinder!)
+    const tire = new THREE.Mesh(new THREE.TorusGeometry(torusMajor, tubeRadius, 16, 32), rubberMat);
+    tire.rotation.y = Math.PI / 2;
+    tire.castShadow = true;
+    wheel.add(tire);
+
+    // Machined rim barrel
+    const rimRadius = outerRadius - tubeRadius * 1.45;
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(rimRadius, 0.022, 10, 28),
+      rimDarkMat
+    );
+    rim.rotation.y = Math.PI / 2;
+    wheel.add(rim);
+
+    // Thin rim accent pinstripe
+    const stripe = new THREE.Mesh(
+      new THREE.TorusGeometry(rimRadius + 0.012, 0.006, 6, 28),
+      accentMat
+    );
+    stripe.rotation.y = Math.PI / 2;
+    wheel.add(stripe);
+
+    // 10 Angled Split-Spoke Alloy Spokes + Central Axle Hub
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, hubWidth, 14), rimDarkMat);
+    hub.rotation.z = Math.PI / 2;
+    wheel.add(hub);
+
+    const spokeLen = rimRadius - 0.04;
+    for (let s = 0; s < 10; s++) {
+      const a = (s / 10) * Math.PI * 2;
+      const tilt = s % 2 === 0 ? 0.14 : -0.14;
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.022, spokeLen, 0.018), spokeMat);
+      spoke.position.set(
+        0,
+        Math.cos(a + tilt) * (0.04 + spokeLen * 0.5),
+        Math.sin(a + tilt) * (0.04 + spokeLen * 0.5)
+      );
+      spoke.rotation.x = a + tilt;
+      wheel.add(spoke);
+    }
+
+    return wheel;
   }
 
   /**

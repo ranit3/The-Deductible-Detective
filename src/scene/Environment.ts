@@ -75,6 +75,12 @@ export class Environment {
       return 0.07;
     }
 
+    // 3b. Modern Glass Car Garage across Main Street (PLOT 03: x in [-3.0, 8.6], z in [-22.4, -9.5])
+    const garageH = this.town?.garage?.getGroundHeight(x, z);
+    if (garageH !== null && garageH !== undefined) {
+      return garageH;
+    }
+
     // 4. Speed Bumps on Roadways (Smooth cylindrical arc profile for car suspension)
     if (this.town?.speedBumps) {
       for (const sb of this.town.speedBumps) {

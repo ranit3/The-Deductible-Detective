@@ -479,4 +479,51 @@ export class Textures {
       ctx.fillText(subtitle, w / 2, 166);
     }, 1, 1);
   }
+
+  /**
+   * Polished dark-slate speckled epoxy garage floor texture with subtle expansion joints.
+   */
+  public static createEpoxyGarageFloorTexture(rx: number = 3, ry: number = 3): THREE.CanvasTexture | null {
+    return this.makeCanvas('epoxy_garage', 512, 512, (ctx, w, h) => {
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle epoxy flake speckles
+      for (let i = 0; i < 1400; i++) {
+        const x = (i * 97 + (i % 7) * 19) % w;
+        const y = (i * 151 + (i % 11) * 23) % h;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(226, 232, 240, 0.22)' : (i % 2 === 0 ? 'rgba(15, 23, 42, 0.35)' : 'rgba(148, 163, 184, 0.18)');
+        ctx.fillRect(x, y, 3, 3);
+      }
+
+      // Clean concrete slab expansion joints
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+      ctx.lineWidth = 3;
+      for (let i = 128; i < w; i += 128) {
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, h); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(w, i); ctx.stroke();
+      }
+    }, rx, ry);
+  }
+
+  /**
+   * Architectural composite aluminum & brushed concrete panel facade texture.
+   */
+  public static createModernCladdingTexture(rx: number = 3, ry: number = 2): THREE.CanvasTexture | null {
+    return this.makeCanvas('modern_cladding', 512, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(0, 0, w, h);
+
+      const panelW = 128;
+      const panelH = 64;
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) {
+          ctx.fillStyle = (r + c) % 2 === 0 ? '#273449' : '#1E293B';
+          ctx.fillRect(c * panelW + 2, r * panelH + 2, panelW - 4, panelH - 4);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+          ctx.fillRect(c * panelW + 2, r * panelH + 2, panelW - 4, 4);
+        }
+      }
+    }, rx, ry);
+  }
 }

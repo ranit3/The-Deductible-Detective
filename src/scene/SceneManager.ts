@@ -241,6 +241,8 @@ export class SceneManager {
       this.isDraggingFPP = false;
       if (!this.activeCar) {
         this.player.setFirstPerson(true);
+      } else if (this.activeCar.bodyType === 'motorcycle') {
+        this.player.group.visible = false;
       }
       this.environment.setCutaway(false);
       if (this.onModeChange) this.onModeChange(true);
@@ -250,6 +252,9 @@ export class SceneManager {
       this.isDraggingFPP = false;
       if (!this.activeCar) {
         this.player.setFirstPerson(false);
+      } else if (this.activeCar.bodyType === 'motorcycle') {
+        this.player.setFirstPerson(false);
+        this.player.group.visible = true;
       }
       this.orbitControls.enabled = true;
 
@@ -383,6 +388,7 @@ export class SceneManager {
     if (this.activeCar) {
       const car = this.activeCar;
       car.setOccupied(false);
+      this.player.setMotorcycleRidePose(false);
       const exitPos = car.getExitPosition();
       const groundY = this.environment.getGroundHeight(exitPos.x, exitPos.z, 0);
       this.player.setPosition(exitPos.x, groundY, exitPos.z);
@@ -412,7 +418,11 @@ export class SceneManager {
     this.lastCarHeading = nearCar.heading;
     nearCar.setOccupied(true);
     this.player.setFirstPerson(false);
-    this.player.group.visible = false;
+    const isMoto = nearCar.bodyType === 'motorcycle';
+    this.player.group.visible = isMoto && this.cameraModePreference !== 'fpp';
+    if (isMoto) {
+      this.player.setMotorcycleRidePose(true, nearCar.position, nearCar.heading, nearCar.suspPitch, nearCar.suspRoll, nearCar.steerAngle);
+    }
 
     if (this.cameraModePreference === 'fpp') {
       this.isFPP = true;
@@ -453,9 +463,21 @@ export class SceneManager {
       cars[i].update(delta, this.environment.colliders, groundHeightFn, cars, offroadFn);
     }
 
-    // 2. Update Player Locomotion OR Sync Position to Driven Car
+    // 2. Update Player Locomotion OR Sync Position to Driven Car/Motorcycle
     if (this.activeCar) {
-      this.player.position.copy(this.activeCar.position);
+      if (this.activeCar.bodyType === 'motorcycle') {
+        this.player.group.visible = !this.isFPP;
+        this.player.setMotorcycleRidePose(
+          true,
+          this.activeCar.position,
+          this.activeCar.heading,
+          this.activeCar.suspPitch,
+          this.activeCar.suspRoll,
+          this.activeCar.steerAngle
+        );
+      } else {
+        this.player.position.copy(this.activeCar.position);
+      }
       if (this.onNearCar) this.onNearCar(null);
       if (this.onDrivingUpdate) this.onDrivingUpdate(this.activeCar, this.activeCar.getSpeedKmh());
     } else {
@@ -563,8 +585,18 @@ export class SceneManager {
       Math.abs(this.player.position.x) < 5.0 &&
       this.player.position.y < 2.0;
 
-    // In TPP inside the bakery, auto-enable wall/roof cutaway so the interior stays visible
+    // In TPP inside the bakery or modern glass garage, auto-enable wall/roof cutaway so interior stays visible
     this.environment.setCutaway(isInsideRoom && this.cameraModePreference === 'tpp');
+    const gb = this.environment.town?.garage?.bounds;
+    const isInsideGarage =
+      Boolean(gb) &&
+      !this.activeCar &&
+      this.player.position.x > gb!.minX &&
+      this.player.position.x < gb!.maxX &&
+      this.player.position.z > gb!.minZ &&
+      this.player.position.z < gb!.maxZ &&
+      this.player.position.y < 2.5;
+    this.environment.town?.garage?.setCutaway(isInsideGarage && this.cameraModePreference === 'tpp');
 
     if (this.isFPP) {
       // --- FIRST-PERSON PERSPECTIVE (FPP) ANYWHERE IN THE WORLD ---
@@ -576,10 +608,11 @@ export class SceneManager {
         this.fppYaw += dHeading;
         this.lastCarHeading = car.heading;
 
-        // Driver-seat eye position in local car coordinates
-        const headX = car.bodyType === 'hatchback' ? 0.27 : 0.32;
-        const headY = car.bodyType === 'suv' ? 1.46 : 1.18;
-        const headZ = 0.08;
+        // Driver-seat / Rider-helmet eye position in local vehicle coordinates
+        const isMoto = car.bodyType === 'motorcycle';
+        const headX = isMoto ? 0 : (car.bodyType === 'hatchback' ? 0.27 : 0.32);
+        const headY = isMoto ? 1.38 : (car.bodyType === 'suv' ? 1.46 : 1.18);
+        const headZ = isMoto ? -0.14 : 0.08;
         const c = Math.cos(car.heading);
         const s = Math.sin(car.heading);
         this.camera.position.set(
@@ -588,7 +621,7 @@ export class SceneManager {
           car.position.z - headX * s + headZ * c
         );
       } else {
-        const eyeHeight = 1.62;
+        const eyeHeight = 1.44;
         this.camera.position.set(
           this.player.position.x,
           this.player.position.y + eyeHeight,

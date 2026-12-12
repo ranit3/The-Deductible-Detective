@@ -299,13 +299,20 @@ export class SoundEffects {
   /**
    * Starts a continuous procedural idle-to-redline Web Audio engine loop for the driven vehicle.
    */
-  public startEngineAudio(bodyType: 'sedan' | 'suv' | 'hatchback' = 'sedan') {
+  public startEngineAudio(bodyType: 'sedan' | 'suv' | 'hatchback' | 'motorcycle' = 'sedan') {
     this.stopEngineAudio();
     if (this.muted) return;
     this.init();
     if (!this.ctx) return;
 
-    this.engineBodyScale = bodyType === 'suv' ? 0.80 : (bodyType === 'hatchback' ? 1.22 : 1.0);
+    this.engineBodyScale =
+      bodyType === 'suv'
+        ? 0.80
+        : bodyType === 'hatchback'
+          ? 1.22
+          : bodyType === 'motorcycle'
+            ? 1.52
+            : 1.0;
     const t = this.ctx.currentTime;
     const idleFreq = 46 * this.engineBodyScale;
 

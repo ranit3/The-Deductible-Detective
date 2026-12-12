@@ -3,7 +3,7 @@ import { BoundingBox2D } from './PlayerCharacter';
 import { WORLD_BOUNDS } from './MountainOffroad';
 import { Textures } from './Textures';
 
-export type CarBodyType = 'sedan' | 'suv' | 'hatchback';
+export type CarBodyType = 'sedan' | 'suv' | 'hatchback' | 'motorcycle';
 export type GlassZone = 'front' | 'rear' | 'left' | 'right';
 export type GlassState = 0 | 1 | 2; // 0 = intact, 1 = cracked, 2 = broken/shattered
 export type HeadlightSide = 'left' | 'right';
@@ -118,6 +118,30 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     pitchC: 15.0,
     rollK: 140.0,
     rollC: 15.5
+  },
+  motorcycle: {
+    mass: 215,
+    wheelRadius: 0.31,
+    wheelBase: 1.44,
+    trackHalfWidth: 0.0, // Single-track inline front & rear wheels
+    halfWidth: 0.38,
+    halfLength: 1.06,
+    collisionRadius: 0.48,
+    height: 1.24,
+    exitOffset: 0.98,
+    maxForwardSpeed: 21.5,
+    maxReverseSpeed: -3.2,
+    acceleration: 20.5,
+    reverseAccel: 5.5,
+    brakeDecel: 30.0,
+    rollingDrag: 3.2,
+    maxSteerAngle: 0.60,
+    springK: 135.0,
+    damperC: 12.5,
+    pitchK: 95.0,
+    pitchC: 11.5,
+    rollK: 110.0,
+    rollC: 13.0
   }
 };
 
@@ -224,6 +248,10 @@ export class DrivableCar {
   } = { FL: null, FR: null, RL: null, RR: null };
   private steerFL: THREE.Object3D | null = null;
   private steerFR: THREE.Object3D | null = null;
+  private forkSlider: THREE.Object3D | null = null;
+  private swingarmPivot: THREE.Object3D | null = null;
+  private kickstandPivot: THREE.Object3D | null = null;
+  private shockSpring: THREE.Object3D | null = null;
   private carBody: THREE.Object3D | null = null;
   private doorFLPivot: THREE.Object3D | null = null;
   private doorFRPivot: THREE.Object3D | null = null;
@@ -345,6 +373,10 @@ export class DrivableCar {
         this.glassShards.right = child;
       } else if (child.name === 'steerFL') this.steerFL = child;
       else if (child.name === 'steerFR') this.steerFR = child;
+      else if (child.name === 'forkSlider') this.forkSlider = child;
+      else if (child.name === 'swingarmPivot') this.swingarmPivot = child;
+      else if (child.name === 'kickstandPivot') this.kickstandPivot = child;
+      else if (child.name === 'shockSpring') this.shockSpring = child;
       else if (child.name === 'wheelHubFL') this.wheelHubs.FL = child;
       else if (child.name === 'wheelHubFR') this.wheelHubs.FR = child;
       else if (child.name === 'wheelHubRL') this.wheelHubs.RL = child;
@@ -1250,10 +1282,11 @@ export class DrivableCar {
 
     const halfWB = this.wheelBase * 0.5;
     const tw = this.trackHalfWidth;
-    const hFL = sampleCorner(-tw, halfWB);
-    const hFR = sampleCorner(tw, halfWB);
-    const hRL = sampleCorner(-tw, -halfWB);
-    const hRR = sampleCorner(tw, -halfWB);
+    const isMoto = this.bodyType === 'motorcycle';
+    const hFL = sampleCorner(isMoto ? 0 : -tw, halfWB);
+    const hFR = isMoto ? hFL : sampleCorner(tw, halfWB);
+    const hRL = sampleCorner(isMoto ? 0 : -tw, -halfWB);
+    const hRR = isMoto ? hRL : sampleCorner(tw, -halfWB);
 
     const avgGroundY = 0.25 * (hFL + hFR + hRL + hRR);
     const frontAvgH = 0.5 * (hFL + hFR);
@@ -1266,11 +1299,22 @@ export class DrivableCar {
     const latAccel = this.speed * yawRate;
 
     const terrainPitch = Math.atan2(rearAvgH - frontAvgH, this.wheelBase);
-    const weightTransferPitch = -longAccel * 0.0038; // Squat on accel, dive on brake
+    const weightTransferPitch = -longAccel * (isMoto ? 0.0072 : 0.0038); // Pronounced fork dive on moto braking
     const targetPitch = Math.max(-0.50, Math.min(0.50, terrainPitch + weightTransferPitch));
 
-    const terrainRoll = Math.atan2(posXAvgH - negXAvgH, tw * 2);
-    const cornerRoll = latAccel * 0.0042; // Outward lean in corners
+    let terrainRoll = 0;
+    let cornerRoll = 0;
+    if (isMoto) {
+      // Motorcycles lean INTO turns (counter-lean) and rest gently on their left kickstand when parked
+      if (!this.isOccupied && Math.abs(this.speed) < 0.25) {
+        cornerRoll = -0.105; // ~6° kickstand lean to rider's left (+X)
+      } else {
+        cornerRoll = Math.max(-0.46, Math.min(0.46, -latAccel * 0.036));
+      }
+    } else {
+      terrainRoll = Math.atan2(posXAvgH - negXAvgH, tw * 2);
+      cornerRoll = latAccel * 0.0042; // Outward lean in 4-wheel car corners
+    }
     const targetRoll = Math.max(-0.50, Math.min(0.50, terrainRoll + cornerRoll));
 
     // Gentle slope gravity effect & realistic offroad gravel/trail suspension chatter
@@ -1327,15 +1371,36 @@ export class DrivableCar {
     }
 
     // Keep each tire planted on its own local elevation while body bounces on springs
-    const setWheelTravel = (hub: THREE.Object3D | null, cornerH: number) => {
-      if (!hub) return;
-      const travelOffset = Math.max(-0.18, Math.min(0.22, cornerH - this.position.y));
-      hub.position.y = this.wheelRadius + travelOffset;
-    };
-    setWheelTravel(this.wheelHubs.FL, hFL);
-    setWheelTravel(this.wheelHubs.FR, hFR);
-    setWheelTravel(this.wheelHubs.RL, hRL);
-    setWheelTravel(this.wheelHubs.RR, hRR);
+    if (isMoto) {
+      // Telescopic 25°-raked inverted front fork compression + pivoting rear aluminum swingarm + helical mono-shock
+      const frontTravel = Math.max(-0.14, Math.min(0.16, hFL - this.position.y + this.suspPitch * 0.24));
+      const rearTravel = Math.max(-0.14, Math.min(0.16, hRL - this.position.y - this.suspPitch * 0.22));
+      if (this.forkSlider) {
+        this.forkSlider.position.y = -0.608 + frontTravel / 0.906; // cos(0.44 rad) = 0.906
+      }
+      if (this.swingarmPivot) {
+        this.swingarmPivot.rotation.x = rearTravel / 0.58;
+      }
+      if (this.shockSpring) {
+        this.shockSpring.scale.y = Math.max(0.70, Math.min(1.22, 1.0 - rearTravel * 1.45));
+      }
+      if (this.kickstandPivot) {
+        const standTarget = !this.isOccupied && Math.abs(this.speed) < 0.25 ? 0.52 : 0.0;
+        const standRotZ = !this.isOccupied && Math.abs(this.speed) < 0.25 ? 0.36 : 0.0;
+        this.kickstandPivot.rotation.x += (standTarget - this.kickstandPivot.rotation.x) * Math.min(1.0, 10.0 * dt);
+        this.kickstandPivot.rotation.z += (standRotZ - this.kickstandPivot.rotation.z) * Math.min(1.0, 10.0 * dt);
+      }
+    } else {
+      const setWheelTravel = (hub: THREE.Object3D | null, cornerH: number) => {
+        if (!hub) return;
+        const travelOffset = Math.max(-0.18, Math.min(0.22, cornerH - this.position.y));
+        hub.position.y = this.wheelRadius + travelOffset;
+      };
+      setWheelTravel(this.wheelHubs.FL, hFL);
+      setWheelTravel(this.wheelHubs.FR, hFR);
+      setWheelTravel(this.wheelHubs.RL, hRL);
+      setWheelTravel(this.wheelHubs.RR, hRR);
+    }
 
     if (this.steerFL) this.steerFL.rotation.y = this.steerAngle;
     if (this.steerFR) this.steerFR.rotation.y = this.steerAngle;

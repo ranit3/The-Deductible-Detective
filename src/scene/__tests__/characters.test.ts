@@ -951,4 +951,128 @@ console.log(
   `(Gorge=${creekUnderBridgeY.toFixed(2)}m), Summit=${summitY.toFixed(2)}m, SUV crossed bridge at minY=${minYOnBridge.toFixed(2)}m -> (${rangerSuv.position.x.toFixed(1)}, y=${rangerSuv.position.y.toFixed(2)}m).`
 );
 
+// 22. Test Modern Glass Car Garage on Opposite Plot (PLOT 03) & Drive-In Bay Physics
+console.log('Testing Modern Glass Car Garage (PLOT 03) & Drive-In Service Bay...');
+const garage = env.town.garage;
+if (!garage) {
+  throw new Error('Expected TownEnvironment.garage (ModernCarGarage) to be initialized!');
+}
+const garageFloorY = env.getGroundHeight(0.0, -17.0, 0);
+const garageRampMidY = env.getGroundHeight(0.0, -9.9, 0);
+if (Math.abs(garageFloorY - 0.10) > 0.01 || garageRampMidY <= 0.03 || garageRampMidY >= 0.10) {
+  throw new Error(`Expected garage epoxy floor=0.10m & ramp between 0.03..0.10m, got floor=${garageFloorY}, ramp=${garageRampMidY}`);
+}
+
+const hatch = env.town.cars.find(c => c.id === 'car_bakery_hatch')!;
+hatch.repair();
+hatch.position.set(-0.1, 0.03, -8.0);
+hatch.heading = Math.PI; // Facing South straight into the 5.0m open glass garage bay
+hatch.speed = 0;
+hatch.setOccupied(true);
+hatch.setInputs(true, false, false, false, false);
+for (let i = 0; i < 40; i++) {
+  hatch.update(0.04, env.colliders, envGroundSampler);
+}
+hatch.setOccupied(false);
+
+if (hatch.position.z > -14.5 || Math.abs(hatch.position.y - 0.10) > 0.04) {
+  throw new Error(
+    `Expected Hatchback to drive cleanly off Main Street into Modern Car Garage bay! pos=(${hatch.position.x.toFixed(2)}, ${hatch.position.y.toFixed(2)}, ${hatch.position.z.toFixed(2)})`
+  );
+}
+console.log(
+  `✓ Modern Glass Car Garage verified: Floor=${garageFloorY.toFixed(2)}m, Ramp=${garageRampMidY.toFixed(3)}m, ` +
+  `Hatchback parked inside bay at (${hatch.position.x.toFixed(2)}, y=${hatch.position.y.toFixed(2)}, z=${hatch.position.z.toFixed(2)}).`
+);
+
+// 23. Test Realistic Sculpted Motorcycle, Ratios, Working Fork/Swingarm Suspension & Counter-Lean
+console.log('Testing Realistic Motorcycle Proportions, Fork/Swingarm Suspension & Counter-Lean...');
+const bikes = env.town.cars.filter(c => c.bodyType === 'motorcycle');
+if (bikes.length < 2) {
+  throw new Error(`Expected at least 2 motorcycles in TownEnvironment, found ${bikes.length}`);
+}
+
+const bikeDims = getModelDims(loader.instantiate('bike_scrambler_crimson'));
+if (
+  bikeDims.length < 1.85 || bikeDims.length > 2.45 ||
+  bikeDims.height < 1.05 || bikeDims.height > 1.38 ||
+  bikeDims.width < 0.65 || bikeDims.width > 0.95 ||
+  bikeDims.length >= sedanDims.length * 0.58 ||
+  bikeDims.height >= sedanDims.height - 0.1
+) {
+  throw new Error(
+    `Motorcycle proportions out of realistic 1:1 ratio vs Sedan (${sedanDims.length.toFixed(2)}x${sedanDims.height.toFixed(2)}m): ` +
+    `got ${bikeDims.length.toFixed(2)}m L x ${bikeDims.width.toFixed(2)}m W x ${bikeDims.height.toFixed(2)}m H`
+  );
+}
+
+const bike = bikes[0];
+// Let parked kickstand settle
+for (let i = 0; i < 15; i++) {
+  bike.update(0.05, env.colliders, envGroundSampler);
+}
+if (bike.suspRoll >= -0.05) {
+  throw new Error(`Expected parked motorcycle to rest on left kickstand (suspRoll < -0.05), got ${bike.suspRoll.toFixed(3)}`);
+}
+
+// Ride bike straight over Main Street speed bump at x = -15.5, z = -6.5 to verify telescopic fork & swingarm travel
+bike.position.set(-18.5, 0.03, -6.5);
+bike.heading = Math.PI / 2; // Facing East toward speed bump
+bike.speed = 0;
+bike.setOccupied(true);
+bike.setInputs(true, false, false, false, false);
+
+const forkSlider = bike.group.getObjectByName('forkSlider');
+const swingarmPivot = bike.group.getObjectByName('swingarmPivot');
+const shockSpring = bike.group.getObjectByName('shockSpring');
+if (!forkSlider || !swingarmPivot || !shockSpring) {
+  throw new Error('Expected motorcycle to expose forkSlider, swingarmPivot, and shockSpring suspension nodes!');
+}
+
+let maxForkCompress = 0;
+let maxSwingRot = 0;
+for (let i = 0; i < 32; i++) {
+  bike.update(0.03, [], envGroundSampler);
+  maxForkCompress = Math.max(maxForkCompress, Math.abs(forkSlider.position.y - (-0.608)));
+  maxSwingRot = Math.max(maxSwingRot, Math.abs(swingarmPivot.rotation.x));
+}
+
+// Now steer Left (A) while moving fast to verify motorcycle counter-leans INTO the turn (suspRoll < -0.08)
+bike.setInputs(true, false, true, false, false);
+for (let i = 0; i < 18; i++) {
+  bike.update(0.03, [], envGroundSampler);
+}
+const leftLeanRoll = bike.suspRoll;
+bike.setOccupied(false);
+
+if (maxForkCompress < 0.03 || maxSwingRot < 0.04) {
+  throw new Error(
+    `Expected working motorcycle fork & swingarm suspension travel over speed bump! forkCompress=${maxForkCompress.toFixed(3)}m, swingRot=${maxSwingRot.toFixed(3)} rad`
+  );
+}
+if (leftLeanRoll >= -0.08) {
+  throw new Error(`Expected motorcycle to counter-lean INTO left turn (suspRoll < -0.08 rad), got ${leftLeanRoll.toFixed(3)} rad`);
+}
+
+player.setMotorcycleRidePose(true, bike.position, bike.heading, bike.suspPitch, bike.suspRoll, bike.steerAngle);
+player.setMotorcycleRidePose(false);
+console.log(
+  `✓ Realistic Motorcycle verified (${bikeDims.length.toFixed(2)}m L × ${bikeDims.width.toFixed(2)}m W × ${bikeDims.height.toFixed(2)}m H): ` +
+  `forkTravel=${(maxForkCompress * 100).toFixed(1)}cm, swingarm=${maxSwingRot.toFixed(3)} rad, turnLean=${leftLeanRoll.toFixed(2)} rad.`
+);
+
+// 24. Verify Reduced Detective Proportions & Articulated Physics
+player.setPosition(0, 0.0, 0);
+const detectiveBox = new THREE.Box3().setFromObject((player as any).proceduralRoot);
+const detSize = detectiveBox.getSize(new THREE.Vector3());
+if (detSize.y < 1.32 || detSize.y > 1.60 || detSize.x > 0.56) {
+  throw new Error(
+    `Expected sleek reduced detective proportions (~1.32..1.60m tall, <=0.56m wide), got ${detSize.x.toFixed(2)}W x ${detSize.y.toFixed(2)}H x ${detSize.z.toFixed(2)}D`
+  );
+}
+if (!(player as any).leftShinPivot || !(player as any).rightShinPivot || !(player as any).leftForearmPivot || !(player as any).rightForearmPivot) {
+  throw new Error('Expected articulated knee (shin) and elbow (forearm) pivots on detective model!');
+}
+console.log(`✓ Detective reduced proportions & articulated skeleton verified (${detSize.x.toFixed(2)}m W × ${detSize.y.toFixed(2)}m H).`);
+
 console.log('--- ALL CHARACTER LOCOMOTION & VISUALS TESTS PASSED SUCCESSFULLY! ---');

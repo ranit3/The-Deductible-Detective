@@ -3,6 +3,7 @@ import { ModelLoader } from './ModelLoader';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
 import { DrivableCar, CarBodyType } from './DrivableCar';
+import { ModernCarGarage } from './ModernCarGarage';
 
 export interface SpeedBumpZone {
   cx: number;
@@ -28,6 +29,7 @@ export class TownEnvironment {
   private modelLoader: ModelLoader;
   public colliders: BoundingBox2D[] = [];
   public cars: DrivableCar[] = [];
+  public garage!: ModernCarGarage;
   public speedBumps: SpeedBumpZone[] = [
     { cx: -15.5, cz: -6.5, axis: 'x', halfWidth: 0.48, length: 5.4, height: 0.085 },
     { cx: 5.0, cz: -6.5, axis: 'x', halfWidth: 0.48, length: 5.4, height: 0.085 },
@@ -47,6 +49,8 @@ export class TownEnvironment {
     this.buildRoadNetwork();
     this.buildSpeedBumps();
     this.buildZonedBuildingLots();
+    this.garage = new ModernCarGarage(this.scene);
+    this.colliders.push(...this.garage.colliders);
     this.buildCase1SiteDetails();
     this.buildStreetFurniture();
   }
@@ -282,10 +286,9 @@ export class TownEnvironment {
     const postMat = new THREE.MeshStandardMaterial({ color: 0xF59E0B, roughness: 0.5 });
 
     const zonedLots: Array<{ label: string; x1: number; x2: number; z1: number; z2: number }> = [
-      // South Block along Main Street (Ready for House #1, #2, #3)
+      // South Block along Main Street (PLOT 03 developed as Modern Glass Car Garage)
       { label: 'PLOT 01', x1: -24.5, x2: -15.5, z1: -22.5, z2: -12.0 },
       { label: 'PLOT 02', x1: -13.5, x2: -4.5, z1: -22.5, z2: -12.0 },
-      { label: 'PLOT 03', x1: -2.5, x2: 8.5, z1: -22.5, z2: -12.0 },
       // East of Case 1 along Main Street
       { label: 'PLOT 04', x1: 6.0, x2: 9.2, z1: 1.0, z2: 9.0 },
       // North Block facing Oakridge Blvd
@@ -406,7 +409,7 @@ export class TownEnvironment {
     // 2. Streetlights Along All Main Avenues
     const lampPositions: Array<[number, number, number]> = [
       [-22.0, 0, -2.5], [-12.5, 0, -2.5], [-2.8, 0, -2.5], [6.8, 0, -2.5],
-      [-18.0, 0, -10.2], [2.0, 0, -10.2],
+      [-18.0, 0, -10.2], [9.2, 0, -10.2],
       [-22.0, 0, 20.2], [2.0, 0, 20.2], [24.0, 0, 20.2],
       [10.2, 0, 8.0], [10.2, 0, -18.0], [29.8, 0, 8.0]
     ];
@@ -541,6 +544,23 @@ export class TownEnvironment {
         bodyType: 'hatchback',
         position: [-16.0, 0.03, 22.4],
         heading: Math.PI / 2
+      },
+      // Motorcycles (Proportioned 1:1 with Detective & Vehicles)
+      {
+        id: 'bike_garage_scrambler',
+        name: 'Apex Twin-800 Street Scrambler',
+        modelKey: 'bike_scrambler_crimson',
+        bodyType: 'motorcycle',
+        position: [4.6, 0.10, -10.9],
+        heading: -Math.PI / 2 // Parked cleanly on the Modern Glass Car Garage forecourt
+      },
+      {
+        id: 'bike_trail_scrambler',
+        name: 'Pinecrest Dual-Sport 800 Moto',
+        modelKey: 'bike_scrambler_slate',
+        bodyType: 'motorcycle',
+        position: [43.5, 0.04, 25.8],
+        heading: Math.PI / 2 // Parked at the Mountain Trailhead ready for offroad climbs
       }
     ];
 

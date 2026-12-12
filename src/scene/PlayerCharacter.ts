@@ -13,11 +13,11 @@ export interface BoundingBox2D {
 
 /**
  * LAYER 2: STEP 3 - PLAYER CHARACTER (LOSS ADJUSTER / DETECTIVE)
- * Pure 3D representation and movement mechanics.
- * Supports:
- *  - Stylized low-poly Detective model (Kenney/Quaternius aesthetic with trench coat, fedora, clipboard)
- *  - Drop-in custom GLB support (Mixamo / Quaternius / KayKit / Poly Pizza rigged models)
- *  - Screen-relative locomotion (W: forward, S: back, A: screen-left, D: screen-right)
+ * Realistic 1:1 human-proportioned (~1.60m tall) procedural detective with:
+ *  - Sculpted tapered trench coat, contoured head/jaw/ears, pinched fedora, jointed knees & elbows
+ *  - Smooth ground/air acceleration & deceleration inertia, slope-aware mountain hiking, landing squash
+ *  - Articulated motorcycle riding pose (bent knees on footpegs, bent elbows on handlebars)
+ *  - Drop-in custom GLB support & screen-relative GTA orbit locomotion
  */
 export class PlayerCharacter {
   public group: THREE.Group;
@@ -27,15 +27,27 @@ export class PlayerCharacter {
   private actions: Record<string, THREE.AnimationAction> = {};
   private currentAction: string = 'Idle';
 
-  // Procedural limb references for non-GLB fallback animation
+  // Articulated procedural skeleton pivots
+  private torsoPivot: THREE.Group | null = null;
+  private headGroup: THREE.Group | null = null;
   private leftLegPivot: THREE.Group | null = null;
   private rightLegPivot: THREE.Group | null = null;
+  private leftShinPivot: THREE.Group | null = null;
+  private rightShinPivot: THREE.Group | null = null;
   private rightArmPivot: THREE.Group | null = null;
   private leftArmPivot: THREE.Group | null = null;
+  private rightForearmPivot: THREE.Group | null = null;
+  private leftForearmPivot: THREE.Group | null = null;
+  private shadowDisc: THREE.Mesh | null = null;
   private walkCycle: number = 0;
+  private idleCycle: number = 0;
+  private landingSquat: number = 0;
+  private isRidingMoto: boolean = false;
 
-  // Position starts on porch in front of the graybox house door (y: 0.10, z: -2.5)
+  // Position starts on porch in front of the bakery door (y: 0.10, z: -2.5)
   public position: THREE.Vector3 = new THREE.Vector3(0, 0.10, -2.5);
+  private velX: number = 0;
+  private velZ: number = 0;
   private targetRotation: THREE.Quaternion = new THREE.Quaternion();
   private upVector: THREE.Vector3 = new THREE.Vector3(0, 1, 0);
 
@@ -57,246 +69,343 @@ export class PlayerCharacter {
     this.group.position.copy(this.position);
     scene.add(this.group);
 
-    // 1. Build Stylized Low-Poly Detective Character (Immediate visual presence)
+    // 1. Build Detailed Human-Proportioned Detective Character (~1.60m tall)
     this.proceduralRoot = this.buildProceduralDetective();
     this.group.add(this.proceduralRoot);
 
     // 2. Input handling
     this.bindInput();
 
-    // 3. Asynchronously load custom/bundled GLTF model
+    // 3. Asynchronously load custom/bundled GLTF model if available
     this.loadModel(onLoaded);
   }
 
   /**
-   * Builds a stylized low-poly Detective character matching Kenney/Quaternius proportions:
-   * Fedora hat, trench coat with lapels & belt, collar & red tie, trousers, leather shoes,
-   * yellow forensic clipboard in hand.
+   * Builds a finely proportioned (~1.60m tall, 0.36m shoulder width) Detective character
+   * with sculpted Lathe/Shape tailoring, natural skin tone, articulated knees & elbows,
+   * tailored trench coat lapels, pinched fedora, leather satchel, and forensic gear.
    */
   private buildProceduralDetective(): THREE.Group {
     const root = new THREE.Group();
 
-    // Materials Palette (Vibrant stylized low-poly tones)
-    const matCoat = new THREE.MeshStandardMaterial({ color: 0xB45309, roughness: 0.7, metalness: 0.05 }); // Caramel Tan
-    const matCoatTrim = new THREE.MeshStandardMaterial({ color: 0x92400E, roughness: 0.65 }); // Dark Amber Lapels
-    const matHat = new THREE.MeshStandardMaterial({ color: 0x78350F, roughness: 0.7 }); // Felt Brown
-    const matHatRibbon = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.5 }); // Dark Slate Ribbon
-    const matSkin = new THREE.MeshStandardMaterial({ color: 0xFBBF24, roughness: 0.6 }); // Warm Skin Tone
-    const matShirt = new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.7 }); // Crisp White Collar
-    const matTie = new THREE.MeshStandardMaterial({ color: 0xDC2626, roughness: 0.6 }); // Detective Crimson Tie
-    const matPants = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 }); // Slate Trousers
-    const matShoes = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.5 }); // Polished Oxford Shoes
-    const matGlasses = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.3, metalness: 0.4 });
+    const matCoat = new THREE.MeshStandardMaterial({ color: 0x9A5B2C, roughness: 0.72, metalness: 0.04 });
+    const matCoatTrim = new THREE.MeshStandardMaterial({ color: 0x6E3B18, roughness: 0.68 });
+    const matHat = new THREE.MeshStandardMaterial({ color: 0x5C3317, roughness: 0.75 });
+    const matHatRibbon = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.5 });
+    const matSkin = new THREE.MeshStandardMaterial({ color: 0xE5B48A, roughness: 0.58 });
+    const matHair = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.85 });
+    const matShirt = new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.65 });
+    const matTie = new THREE.MeshStandardMaterial({ color: 0xB91C1C, roughness: 0.55 });
+    const matPants = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.82 });
+    const matShoes = new THREE.MeshStandardMaterial({ color: 0x171717, roughness: 0.38, metalness: 0.12 });
+    const matGlasses = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.2, metalness: 0.65 });
+    const matBrass = new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.28, metalness: 0.8 });
 
-    // --- Torso & Trench Coat ---
-    const torsoGroup = new THREE.Group();
-    torsoGroup.position.y = 0.95;
+    // --- 1. Sculpted Torso & Tailored Trench Coat (Pivots at waist y = 0.74m) ---
+    this.torsoPivot = new THREE.Group();
+    this.torsoPivot.position.set(0, 0.74, 0);
 
-    // Main Coat Body
-    const coatBody = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.62, 0.34), matCoat);
-    coatBody.castShadow = true;
-    coatBody.receiveShadow = true;
-    torsoGroup.add(coatBody);
+    // Tapered chest/waist trench coat body (Lathe elliptical cross-section)
+    const coatProfile = [
+      new THREE.Vector2(0.0, -0.22),
+      new THREE.Vector2(0.175, -0.22), // Coat hem flare
+      new THREE.Vector2(0.150, -0.04), // Belt waist cinch
+      new THREE.Vector2(0.165, 0.14),  // Ribcage
+      new THREE.Vector2(0.178, 0.30),  // Broad tailored shoulders
+      new THREE.Vector2(0.095, 0.36),  // Collar neck opening
+      new THREE.Vector2(0.0, 0.36)
+    ];
+    const coatGeo = new THREE.LatheGeometry(coatProfile, 16);
+    coatGeo.scale(1.0, 1.0, 0.62); // Human torso depth-to-width ratio
+    const coatMesh = new THREE.Mesh(coatGeo, matCoat);
+    coatMesh.castShadow = true;
+    coatMesh.receiveShadow = true;
+    this.torsoPivot.add(coatMesh);
 
-    // Shirt Collar V-neck insert
-    const shirtInsert = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.04), matShirt);
-    shirtInsert.position.set(0, 0.20, 0.16);
-    torsoGroup.add(shirtInsert);
+    // Shoulder pads / storm flap yoke
+    const yoke = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.172, 0.10, 14), matCoatTrim);
+    yoke.scale.set(1.04, 1.0, 0.66);
+    yoke.position.set(0, 0.27, 0);
+    yoke.castShadow = true;
+    this.torsoPivot.add(yoke);
 
-    // Crimson Tie
-    const tie = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.26, 0.05), matTie);
-    tie.position.set(0, 0.12, 0.17);
-    torsoGroup.add(tie);
+    // Crisp Shirt V-Insert, Collar & Crimson Tie
+    const shirtInsert = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.16, 0.03), matShirt);
+    shirtInsert.position.set(0, 0.26, 0.095);
+    this.torsoPivot.add(shirtInsert);
 
-    // Trench Coat Lapels (Left and Right)
-    const leftLapel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.38, 0.04), matCoatTrim);
-    leftLapel.position.set(-0.14, 0.12, 0.165);
-    leftLapel.rotation.z = -0.12;
-    torsoGroup.add(leftLapel);
+    const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.028, 0.19, 6), matTie);
+    tie.scale.set(1.0, 1.0, 0.35);
+    tie.position.set(0, 0.19, 0.108);
+    this.torsoPivot.add(tie);
 
-    const rightLapel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.38, 0.04), matCoatTrim);
-    rightLapel.position.set(0.14, 0.12, 0.165);
-    rightLapel.rotation.z = 0.12;
-    torsoGroup.add(rightLapel);
+    // Tailored Trench Lapels & Double-Breasted Buttons
+    [-1, 1].forEach((side) => {
+      const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.22, 0.024), matCoatTrim);
+      lapel.position.set(side * 0.07, 0.21, 0.102);
+      lapel.rotation.z = side * 0.18;
+      this.torsoPivot!.add(lapel);
 
-    // Trench Coat Waist Belt & Buckle
-    const belt = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.10, 0.36), matCoatTrim);
-    belt.position.set(0, -0.15, 0);
-    torsoGroup.add(belt);
+      for (let b = 0; b < 2; b++) {
+        const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.012, 8), matCoatTrim);
+        btn.rotation.x = Math.PI / 2;
+        btn.position.set(side * 0.048, 0.06 + b * 0.075, 0.108);
+        this.torsoPivot!.add(btn);
+      }
+    });
 
-    const buckle = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, 0.12, 0.06),
-      new THREE.MeshStandardMaterial({ color: 0xF59E0B, metalness: 0.7, roughness: 0.3 })
-    );
-    buckle.position.set(0, -0.15, 0.17);
-    torsoGroup.add(buckle);
+    // Leather Trench Waist Belt & Brass Buckle
+    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.156, 0.156, 0.045, 16), matCoatTrim);
+    belt.scale.set(1.0, 1.0, 0.64);
+    belt.position.set(0, -0.02, 0);
+    this.torsoPivot.add(belt);
 
-    // Coat Tails / Lower Skirt
-    const coatSkirt = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.32, 0.36), matCoat);
-    coatSkirt.position.set(0, -0.32, 0);
-    coatSkirt.castShadow = true;
-    torsoGroup.add(coatSkirt);
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.052, 0.022), matBrass);
+    buckle.position.set(0, -0.02, 0.102);
+    this.torsoPivot.add(buckle);
 
-    root.add(torsoGroup);
+    // Crossbody Leather Satchel Strap
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.012, 6, 20), matHat);
+    strap.scale.set(0.85, 1.45, 0.72);
+    strap.rotation.set(0.1, 0.25, 0.58);
+    strap.position.set(0, 0.12, 0);
+    this.torsoPivot.add(strap);
 
-    // --- Head & Fedora ---
+    // --- 2. Sculpted Head, Facial Features, Glasses & Pinched Fedora ---
     const headGroup = new THREE.Group();
-    headGroup.position.set(0, 1.48, 0);
+    this.headGroup = headGroup;
+    headGroup.position.set(0, 0.42, 0);
 
-    // Head base
-    const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.30), matSkin);
-    headMesh.castShadow = true;
-    headGroup.add(headMesh);
+    // Neck cylinder
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.055, 0.08, 10), matSkin);
+    neck.position.y = -0.03;
+    headGroup.add(neck);
 
-    // Nose
-    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.08), matSkin);
-    nose.position.set(0, -0.02, 0.18);
+    // Rounded organic cranium + tapered jaw
+    const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.098, 16, 14), matSkin);
+    cranium.scale.set(0.92, 1.08, 0.98);
+    cranium.position.y = 0.07;
+    cranium.castShadow = true;
+    headGroup.add(cranium);
+
+    const jaw = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.054, 0.075, 12), matSkin);
+    jaw.scale.set(0.9, 1.0, 0.96);
+    jaw.position.set(0, 0.02, 0.012);
+    headGroup.add(jaw);
+
+    // Hair around temples & nape
+    const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.099, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), matHair);
+    hairBack.scale.set(0.94, 1.02, 1.02);
+    hairBack.position.set(0, 0.085, -0.012);
+    hairBack.rotation.x = -0.25;
+    headGroup.add(hairBack);
+
+    // Ears
+    [-0.088, 0.088].forEach((ex) => {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 8), matSkin);
+      ear.scale.set(0.45, 0.9, 0.65);
+      ear.position.set(ex, 0.065, 0);
+      headGroup.add(ear);
+    });
+
+    // Sculpted Nose
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.036, 6), matSkin);
+    nose.rotation.x = Math.PI * 0.36;
+    nose.position.set(0, 0.062, 0.102);
     headGroup.add(nose);
 
-    // Stylized Spectacles
-    const glassesBridge = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.04), matGlasses);
-    glassesBridge.position.set(0, 0.04, 0.165);
-    headGroup.add(glassesBridge);
+    // Eyes, Eyebrows & Thin Wire-Frame Detective Spectacles
+    const lensMat = new THREE.MeshStandardMaterial({
+      color: 0x93C5FD,
+      roughness: 0.1,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0.65
+    });
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.008, 0.01), matGlasses);
+    bridge.position.set(0, 0.082, 0.104);
+    headGroup.add(bridge);
 
-    [-0.07, 0.07].forEach(gx => {
-      const lens = new THREE.Mesh(
-        new THREE.BoxGeometry(0.09, 0.09, 0.04),
-        new THREE.MeshStandardMaterial({ color: 0x93C5FD, roughness: 0.1, metalness: 0.1 })
-      );
-      lens.position.set(gx, 0.04, 0.17);
+    [-0.034, 0.034].forEach((gx) => {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 8), matGlasses);
+      eye.position.set(gx, 0.08, 0.092);
+      headGroup.add(eye);
+
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.008, 0.01), matHair);
+      brow.position.set(gx, 0.102, 0.095);
+      headGroup.add(brow);
+
+      const frameRing = new THREE.Mesh(new THREE.TorusGeometry(0.019, 0.003, 6, 14), matGlasses);
+      frameRing.position.set(gx, 0.082, 0.103);
+      headGroup.add(frameRing);
+
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.017, 12), lensMat);
+      lens.position.set(gx, 0.082, 0.104);
       headGroup.add(lens);
     });
 
-    // Fedora Hat
+    // Proportional Pinched-Crown Fedora Hat
     const hatGroup = new THREE.Group();
-    hatGroup.position.y = 0.18;
+    hatGroup.position.set(0, 0.145, 0);
+    hatGroup.rotation.x = -0.07;
 
-    // Wide Fedora Brim
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.04, 16), matHat);
+    // Curved fedora brim (Lathe profile with gentle upturned back & dipped front)
+    const brimPts = [
+      new THREE.Vector2(0.088, 0.0),
+      new THREE.Vector2(0.145, -0.006),
+      new THREE.Vector2(0.182, 0.004)
+    ];
+    const brimGeo = new THREE.LatheGeometry(brimPts, 22);
+    const brim = new THREE.Mesh(brimGeo, matHat);
+    brim.scale.set(0.92, 1.0, 1.08);
     brim.castShadow = true;
     hatGroup.add(brim);
 
-    // Hat Crown (tapered top)
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.22, 16), matHat);
-    crown.position.y = 0.12;
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.096, 0.095, 16), matHat);
+    crown.scale.set(0.92, 1.0, 1.08);
+    crown.position.y = 0.048;
     crown.castShadow = true;
     hatGroup.add(crown);
 
-    // Dark Ribbon Band
-    const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.262, 0.262, 0.06, 16), matHatRibbon);
-    ribbon.position.y = 0.05;
+    const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.097, 0.098, 0.022, 16), matHatRibbon);
+    ribbon.scale.set(0.92, 1.0, 1.08);
+    ribbon.position.y = 0.016;
     hatGroup.add(ribbon);
 
-    // Fedora crease tilt
-    hatGroup.rotation.x = -0.06;
     headGroup.add(hatGroup);
-    root.add(headGroup);
+    this.torsoPivot.add(headGroup);
 
-    // Rounded Capsule Limbs & Shoes (Smooth stylized proportions)
+    // --- 3. Jointed Arms (Shoulder -> Upper Arm -> Elbow -> Forearm -> Hand + Gear) ---
+    // Left Arm + Slim Forensic Clipboard
     this.leftArmPivot = new THREE.Group();
-    this.leftArmPivot.position.set(-0.34, 1.22, 0);
+    this.leftArmPivot.position.set(-0.19, 0.30, 0);
 
-    const leftArmMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.28, 4, 8), matCoat);
-    leftArmMesh.position.y = -0.18;
-    leftArmMesh.castShadow = true;
-    this.leftArmPivot.add(leftArmMesh);
+    const lUpperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.17, 6, 10), matCoat);
+    lUpperArm.position.y = -0.10;
+    lUpperArm.castShadow = true;
+    this.leftArmPivot.add(lUpperArm);
 
-    const leftHand = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 8), matSkin);
-    leftHand.position.set(0, -0.40, 0.04);
-    this.leftArmPivot.add(leftHand);
+    this.leftForearmPivot = new THREE.Group();
+    this.leftForearmPivot.position.set(0, -0.21, 0);
+    const lForearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.16, 6, 10), matCoat);
+    lForearm.position.y = -0.09;
+    lForearm.castShadow = true;
+    this.leftForearmPivot.add(lForearm);
 
-    // Forensic Clipboard
+    const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), matSkin);
+    lHand.position.set(0, -0.20, 0.01);
+    this.leftForearmPivot.add(lHand);
+
+    // Slim Forensic Case Clipboard
     const clipGroup = new THREE.Group();
     const clipBoard = new THREE.Mesh(
-      new THREE.BoxGeometry(0.24, 0.34, 0.03),
-      new THREE.MeshStandardMaterial({ color: 0xF59E0B, roughness: 0.4 })
+      new THREE.BoxGeometry(0.15, 0.21, 0.016),
+      new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.45 })
     );
     clipBoard.castShadow = true;
     clipGroup.add(clipBoard);
-
     const clipPaper = new THREE.Mesh(
-      new THREE.BoxGeometry(0.20, 0.28, 0.04),
-      new THREE.MeshBasicMaterial({ color: 0xFFFFFF })
+      new THREE.BoxGeometry(0.125, 0.175, 0.02),
+      new THREE.MeshBasicMaterial({ color: 0xF8FAFC })
     );
     clipGroup.add(clipPaper);
-
-    const clipClamp = new THREE.Mesh(
-      new THREE.BoxGeometry(0.10, 0.04, 0.06),
-      new THREE.MeshStandardMaterial({ color: 0x94A3B8, metalness: 0.8, roughness: 0.2 })
-    );
-    clipClamp.position.set(0, 0.15, 0.02);
+    const clipClamp = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.024, 0.028), matGlasses);
+    clipClamp.position.set(0, 0.095, 0.008);
     clipGroup.add(clipClamp);
+    clipGroup.position.set(-0.015, -0.20, 0.10);
+    clipGroup.rotation.set(-0.45, 0.28, 0);
+    this.leftForearmPivot.add(clipGroup);
 
-    clipGroup.position.set(-0.02, -0.40, 0.16);
-    clipGroup.rotation.set(-0.4, 0.3, 0);
-    this.leftArmPivot.add(clipGroup);
-    root.add(this.leftArmPivot);
+    this.leftArmPivot.add(this.leftForearmPivot);
+    this.torsoPivot.add(this.leftArmPivot);
 
-    // --- Right Arm (Swinging limb + Detective Magnifying Glass) ---
+    // Right Arm + Brass Magnifying Glass
     this.rightArmPivot = new THREE.Group();
-    this.rightArmPivot.position.set(0.34, 1.22, 0);
+    this.rightArmPivot.position.set(0.19, 0.30, 0);
 
-    const rightArmMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.28, 4, 8), matCoat);
-    rightArmMesh.position.y = -0.18;
-    rightArmMesh.castShadow = true;
-    this.rightArmPivot.add(rightArmMesh);
+    const rUpperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.17, 6, 10), matCoat);
+    rUpperArm.position.y = -0.10;
+    rUpperArm.castShadow = true;
+    this.rightArmPivot.add(rUpperArm);
 
-    const rightHand = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 8), matSkin);
-    rightHand.position.set(0, -0.40, 0);
-    this.rightArmPivot.add(rightHand);
+    this.rightForearmPivot = new THREE.Group();
+    this.rightForearmPivot.position.set(0, -0.21, 0);
+    const rForearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.16, 6, 10), matCoat);
+    rForearm.position.y = -0.09;
+    rForearm.castShadow = true;
+    this.rightForearmPivot.add(rForearm);
 
-    // Subtle Magnifying Glass in right hand
-    const magHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.16, 8), matHat);
+    const rHand = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), matSkin);
+    rHand.position.set(0, -0.20, 0);
+    this.rightForearmPivot.add(rHand);
+
+    const magHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.10, 8), matHat);
     magHandle.rotation.x = Math.PI / 2;
-    magHandle.position.set(0, -0.42, 0.08);
-    this.rightArmPivot.add(magHandle);
-    const magRim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.07, 0.015, 8, 16),
-      new THREE.MeshStandardMaterial({ color: 0xD97706, metalness: 0.8, roughness: 0.25 })
-    );
-    magRim.position.set(0, -0.42, 0.21);
-    this.rightArmPivot.add(magRim);
-    root.add(this.rightArmPivot);
+    magHandle.position.set(0, -0.21, 0.05);
+    this.rightForearmPivot.add(magHandle);
+    const magRim = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.008, 8, 16), matBrass);
+    magRim.position.set(0, -0.21, 0.13);
+    this.rightForearmPivot.add(magRim);
+    const magLens = new THREE.Mesh(new THREE.CircleGeometry(0.038, 14), lensMat);
+    magLens.position.set(0, -0.21, 0.13);
+    this.rightForearmPivot.add(magLens);
 
-    // --- Legs & Rounded Oxford Shoes ---
-    this.leftLegPivot = new THREE.Group();
-    this.leftLegPivot.position.set(-0.14, 0.58, 0);
+    this.rightArmPivot.add(this.rightForearmPivot);
+    this.torsoPivot.add(this.rightArmPivot);
 
-    const leftLegMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.32, 4, 8), matPants);
-    leftLegMesh.position.y = -0.22;
-    leftLegMesh.castShadow = true;
-    this.leftLegPivot.add(leftLegMesh);
+    root.add(this.torsoPivot);
 
-    const leftShoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.12, 4, 8), matShoes);
-    leftShoe.rotation.x = Math.PI / 2;
-    leftShoe.position.set(0, -0.48, 0.05);
-    leftShoe.castShadow = true;
-    this.leftLegPivot.add(leftShoe);
+    // --- 4. Jointed Legs (Hip -> Thigh -> Knee -> Shin -> Oxford Leather Shoes) ---
+    const buildLeg = (xOffset: number): { hip: THREE.Group; shin: THREE.Group } => {
+      const hip = new THREE.Group();
+      hip.position.set(xOffset, 0.66, 0);
+
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.22, 6, 10), matPants);
+      thigh.position.y = -0.14;
+      thigh.castShadow = true;
+      hip.add(thigh);
+
+      const shin = new THREE.Group();
+      shin.position.set(0, -0.31, 0);
+
+      const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.22, 6, 10), matPants);
+      calf.position.y = -0.14;
+      calf.castShadow = true;
+      shin.add(calf);
+
+      // Detailed Oxford Shoe with Sole & Toe Cap
+      const shoeBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.095, 6, 10), matShoes);
+      shoeBody.rotation.x = Math.PI / 2;
+      shoeBody.position.set(0, -0.305, 0.035);
+      shoeBody.castShadow = true;
+      shin.add(shoeBody);
+
+      const shoeHeel = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.025, 0.055), matCoatTrim);
+      shoeHeel.position.set(0, -0.338, -0.005);
+      shin.add(shoeHeel);
+
+      hip.add(shin);
+      return { hip, shin };
+    };
+
+    const leftLeg = buildLeg(-0.088);
+    this.leftLegPivot = leftLeg.hip;
+    this.leftShinPivot = leftLeg.shin;
     root.add(this.leftLegPivot);
 
-    this.rightLegPivot = new THREE.Group();
-    this.rightLegPivot.position.set(0.14, 0.58, 0);
-
-    const rightLegMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.32, 4, 8), matPants);
-    rightLegMesh.position.y = -0.22;
-    rightLegMesh.castShadow = true;
-    this.rightLegPivot.add(rightLegMesh);
-
-    const rightShoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.12, 4, 8), matShoes);
-    rightShoe.rotation.x = Math.PI / 2;
-    rightShoe.position.set(0, -0.48, 0.05);
-    rightShoe.castShadow = true;
-    this.rightLegPivot.add(rightShoe);
+    const rightLeg = buildLeg(0.088);
+    this.rightLegPivot = rightLeg.hip;
+    this.rightShinPivot = rightLeg.shin;
     root.add(this.rightLegPivot);
 
-    // Contact Ground Shadow Disc (anchors character visually to floor)
-    const shadowDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(0.36, 16),
-      new THREE.MeshBasicMaterial({ color: 0x0F172A, transparent: true, opacity: 0.28, depthWrite: false })
+    // Contact Ground Shadow Disc
+    this.shadowDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.26, 16),
+      new THREE.MeshBasicMaterial({ color: 0x0F172A, transparent: true, opacity: 0.26, depthWrite: false })
     );
-    shadowDisc.rotation.x = -Math.PI / 2;
-    shadowDisc.position.y = 0.015;
-    root.add(shadowDisc);
+    this.shadowDisc.rotation.x = -Math.PI / 2;
+    this.shadowDisc.position.y = 0.012;
+    root.add(this.shadowDisc);
 
     return root;
   }
@@ -346,7 +455,6 @@ export class PlayerCharacter {
   }
 
   private loadModel(onLoaded?: () => void) {
-    // If running in headless/node test environment without a browser origin, retain procedural detective
     if (typeof window === 'undefined' || !window.location || !window.location.origin) {
       this.isReady = true;
       if (onLoaded) onLoaded();
@@ -358,14 +466,9 @@ export class PlayerCharacter {
     const onModelReady = (gltf: any) => {
       this.model = gltf.scene;
       this.group.add(this.model!);
-
-      // glTF standards specify models face -Z; rotate by 180° so model faces +Z
       this.model!.rotation.y = Math.PI;
-
-      // Hide procedural fallback character when GLTF is attached
       this.proceduralRoot.visible = false;
 
-      // Preserve native textures & colors; do NOT override with solid dark silhouette
       this.model!.traverse((obj: any) => {
         if (obj.isMesh) {
           obj.castShadow = true;
@@ -373,7 +476,6 @@ export class PlayerCharacter {
           if (obj.material) {
             obj.material.metalness = Math.min(obj.material.metalness ?? 0.1, 0.25);
             obj.material.roughness = Math.max(obj.material.roughness ?? 0.6, 0.5);
-            // If the model has textures, ensure base tint is pure white so textures render vividly
             if (obj.material.map) {
               obj.material.color.setHex(0xFFFFFF);
             }
@@ -381,7 +483,6 @@ export class PlayerCharacter {
         }
       });
 
-      // Find bones for accessories (supports standard Mixamo and custom rigs)
       let leftHandBone: any = null;
       let headBone: any = null;
       this.model!.traverse((child: any) => {
@@ -392,19 +493,18 @@ export class PlayerCharacter {
         }
       });
 
-      // Attach Yellow Inspection Clipboard to Left Hand
       const clipGroup = new THREE.Group();
       const board = new THREE.Mesh(
-        new THREE.BoxGeometry(0.24, 0.35, 0.03),
-        new THREE.MeshStandardMaterial({ color: 0xF59E0B, roughness: 0.4 })
+        new THREE.BoxGeometry(0.16, 0.22, 0.02),
+        new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.4 })
       );
       clipGroup.add(board);
       const paper = new THREE.Mesh(
-        new THREE.BoxGeometry(0.20, 0.30, 0.04),
+        new THREE.BoxGeometry(0.13, 0.18, 0.025),
         new THREE.MeshBasicMaterial({ color: 0xFFFFFF })
       );
       clipGroup.add(paper);
-      clipGroup.position.set(0.12, 0.05, 0.15);
+      clipGroup.position.set(0.08, 0.03, 0.10);
       clipGroup.rotation.set(0, Math.PI / 2, 0);
 
       if (leftHandBone) {
@@ -413,25 +513,19 @@ export class PlayerCharacter {
         this.group.add(clipGroup);
       }
 
-      // Attach Spectacles to Head
       const glasses = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.06, 0.18),
+        new THREE.BoxGeometry(0.16, 0.04, 0.12),
         new THREE.MeshBasicMaterial({ color: 0x1E293B })
       );
-      glasses.position.set(0, 0.15, 0.18);
+      glasses.position.set(0, 0.10, 0.12);
       if (headBone) headBone.add(glasses);
 
-      // Setup Animation Mixer (flexible name matching for Mixamo / Quaternius / KayKit)
       if (gltf.animations && gltf.animations.length > 0) {
         this.mixer = new THREE.AnimationMixer(this.model!);
         const anims: THREE.AnimationClip[] = gltf.animations;
-
-        // Exclude any TPose clips from candidates
         const nonTpose = anims.filter(c => !c.name.toLowerCase().includes('tpose') && !c.name.toLowerCase().includes('t-pose'));
-
-        const findClip = (patterns: string[]): THREE.AnimationClip | undefined => {
-          return nonTpose.find(c => patterns.some(p => c.name.toLowerCase().includes(p.toLowerCase())));
-        };
+        const findClip = (patterns: string[]): THREE.AnimationClip | undefined =>
+          nonTpose.find(c => patterns.some(p => c.name.toLowerCase().includes(p.toLowerCase())));
 
         const idleClip = findClip(['idle', 'stand', 'wait']) || anims[0];
         const walkClip = findClip(['walk', 'stride', 'move']) || anims[3] || nonTpose[0] || anims[0];
@@ -443,7 +537,6 @@ export class PlayerCharacter {
           Run: this.mixer.clipAction(runClip)
         };
 
-        // Activate all base actions with weights (Idle: 1, Walk: 0, Run: 0) like Three.js standard
         for (const key in this.actions) {
           const action = this.actions[key];
           action.enabled = true;
@@ -458,27 +551,14 @@ export class PlayerCharacter {
       if (onLoaded) onLoaded();
     };
 
-    // Candidate model paths: ONLY load thematic drop-in 'detective.glb'
-    // (Never override with unrelated military Soldier.glb; retain stylized Detective otherwise)
-    const tryLoadPaths = [
-      'models/detective.glb',
-      '/models/detective.glb'
-    ];
-
+    const tryLoadPaths = ['models/detective.glb', '/models/detective.glb'];
     const tryNext = (index: number) => {
       if (index >= tryLoadPaths.length) {
-        // Retain stylized Detective character
         this.isReady = true;
         if (onLoaded) onLoaded();
         return;
       }
-
-      loader.load(
-        tryLoadPaths[index],
-        onModelReady,
-        undefined,
-        () => tryNext(index + 1)
-      );
+      loader.load(tryLoadPaths[index], onModelReady, undefined, () => tryNext(index + 1));
     };
 
     tryNext(0);
@@ -509,46 +589,72 @@ export class PlayerCharacter {
     canMove: boolean = true,
     getGroundHeight?: (x: number, z: number, currentY?: number) => number
   ): THREE.Vector3 {
+    const dt = Math.min(delta, 0.1);
     const prevPos = this.position.clone();
+    this.idleCycle += dt;
 
     if (canMove) {
-      // 1. Calculate Screen-Relative Locomotion Vectors from Camera
+      // 1. Screen-Relative Locomotion Vectors
       const camForward = new THREE.Vector3();
       camera.getWorldDirection(camForward);
       camForward.y = 0;
       camForward.normalize();
 
-      // TRUE Screen-Right Vector: camForward × upVector
       const camRight = new THREE.Vector3().crossVectors(camForward, this.upVector).normalize();
 
-      // Controls:
-      // W: forward into scene (along camForward)
-      // S: back toward camera (along -camForward)
-      // D: right on screen (along +camRight)
-      // A: left on screen (along -camRight)
       const inputZ = (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
       const inputX = (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
+      const hasInput = inputX !== 0 || inputZ !== 0;
 
-      const isMoving = inputX !== 0 || inputZ !== 0;
-      const targetAction = isMoving ? (this.keys.shift ? 'Run' : 'Walk') : 'Idle';
-      this.playAction(targetAction);
+      let targetSpeed = 0;
+      let moveDirX = 0;
+      let moveDirZ = 0;
 
-      if (isMoving) {
+      if (hasInput) {
         const moveDir = new THREE.Vector3()
           .addScaledVector(camForward, inputZ)
           .addScaledVector(camRight, inputX)
           .normalize();
+        moveDirX = moveDir.x;
+        moveDirZ = moveDir.z;
+        targetSpeed = this.keys.shift ? this.runSpeed : this.walkSpeed;
 
-        const speed = this.keys.shift ? this.runSpeed : this.walkSpeed;
-        const step = moveDir.clone().multiplyScalar(speed * delta);
+        // Slope-aware hiking speed adjustment on steep mountain terrain
+        if (getGroundHeight && this.isGrounded) {
+          const hHere = getGroundHeight(this.position.x, this.position.z, this.position.y);
+          const hAhead = getGroundHeight(this.position.x + moveDirX * 0.6, this.position.z + moveDirZ * 0.6, this.position.y);
+          const slopeTan = (hAhead - hHere) / 0.6;
+          if (slopeTan > 0.25) {
+            targetSpeed *= Math.max(0.45, 1.0 - (slopeTan - 0.25) * 0.75);
+          }
+        }
+      }
 
-        let nextX = this.position.x + step.x;
-        let nextZ = this.position.z + step.z;
+      // 2. Smooth Horizontal Momentum / Friction Physics (fast crisp response, zero sudden teleportation)
+      const accel = this.isGrounded ? 36.0 : 14.0;
+      const targetVx = moveDirX * targetSpeed;
+      const targetVz = moveDirZ * targetSpeed;
+      const blend = Math.min(1.0, accel * dt);
+      this.velX += (targetVx - this.velX) * blend;
+      this.velZ += (targetVz - this.velZ) * blend;
 
-        // Resolve simple AABB wall collision (slides smoothly along walls)
-        const radius = 0.4;
+      if (!hasInput && Math.hypot(this.velX, this.velZ) < 0.05) {
+        this.velX = 0;
+        this.velZ = 0;
+      }
+
+      const horizSpeed = Math.hypot(this.velX, this.velZ);
+      const isMoving = horizSpeed > 0.15;
+      const targetAction = isMoving ? (this.keys.shift && horizSpeed > this.walkSpeed * 1.15 ? 'Run' : 'Walk') : 'Idle';
+      this.playAction(targetAction);
+
+      if (horizSpeed > 0.001) {
+        let nextX = this.position.x + this.velX * dt;
+        let nextZ = this.position.z + this.velZ * dt;
+
+        // Tighter anatomical human radius (0.26m) matches slim 0.36m shoulders for doorways & tight spaces
+        const radius = 0.26;
         for (const b of colliders) {
-          // Vertical check: skip colliders above or below player's current elevation
           if (b.minY !== undefined && this.position.y < b.minY) continue;
           if (b.maxY !== undefined && this.position.y > b.maxY) continue;
 
@@ -562,62 +668,115 @@ export class PlayerCharacter {
             const dB = nextZ - minZ, dT = maxZ - nextZ;
             const minD = Math.min(dL, dR, dB, dT);
 
-            if (minD === dL) nextX = minX;
-            else if (minD === dR) nextX = maxX;
-            else if (minD === dB) nextZ = minZ;
-            else nextZ = maxZ;
+            if (minD === dL) { nextX = minX; this.velX = Math.min(0, this.velX); }
+            else if (minD === dR) { nextX = maxX; this.velX = Math.max(0, this.velX); }
+            else if (minD === dB) { nextZ = minZ; this.velZ = Math.min(0, this.velZ); }
+            else { nextZ = maxZ; this.velZ = Math.max(0, this.velZ); }
           }
         }
 
-        // Clamp to expanded city + mountain offroad world bounds
         this.position.x = Math.max(WORLD_BOUNDS.minX - 1, Math.min(WORLD_BOUNDS.maxX + 1, nextX));
         this.position.z = Math.max(WORLD_BOUNDS.minZ - 1, Math.min(WORLD_BOUNDS.maxZ + 1, nextZ));
 
-        // Smooth rotation to face movement heading
-        const targetAngle = Math.atan2(moveDir.x, moveDir.z);
-        this.targetRotation.setFromAxisAngle(this.upVector, targetAngle);
-        const rotFactor = Math.min(1.0, 16.0 * delta);
-        this.group.quaternion.slerp(this.targetRotation, rotFactor);
+        if (hasInput) {
+          const targetAngle = Math.atan2(moveDirX, moveDirZ);
+          this.targetRotation.setFromAxisAngle(this.upVector, targetAngle);
+          this.group.quaternion.slerp(this.targetRotation, Math.min(1.0, 16.0 * dt));
+        }
       }
 
-      // 2. Vertical Jump & Ground Height Elevation Physics
-      // Samples ground height beneath feet to keep shoes directly on top of floor surfaces
+      // 3. Vertical Jump, Gravity & Landing Cushion Physics
+      const wasGrounded = this.isGrounded;
+      const prevVertVel = this.verticalVelocity;
       const groundY = getGroundHeight ? getGroundHeight(this.position.x, this.position.z, this.position.y) : 0.10;
 
-      this.verticalVelocity += this.gravity * delta;
-      let nextY = this.position.y + this.verticalVelocity * delta;
+      this.verticalVelocity += this.gravity * dt;
+      let nextY = this.position.y + this.verticalVelocity * dt;
 
       if (nextY <= groundY) {
         nextY = groundY;
+        if (!wasGrounded && prevVertVel < -2.5) {
+          this.landingSquat = Math.min(0.14, Math.abs(prevVertVel) * 0.014);
+        }
         this.verticalVelocity = 0;
         this.isGrounded = true;
       } else {
         this.isGrounded = false;
       }
       this.position.y = nextY;
+      this.landingSquat = Math.max(0, this.landingSquat - dt * 0.75);
 
-      // 3. Procedural Limb Animation
-      if (this.proceduralRoot.visible) {
+      // 4. Articulated Procedural Animation (Knees, Elbows, Breathing, Sprint Lean & Jump Tuck)
+      if (this.proceduralRoot.visible && !this.isRidingMoto) {
+        this.proceduralRoot.position.y = -this.landingSquat;
+        const speedRatio = Math.min(1.0, horizSpeed / this.runSpeed);
+
         if (!this.isGrounded) {
-          // Airborne jump silhouette: tuck knees & raise arms
-          if (this.leftLegPivot) this.leftLegPivot.rotation.x = -0.35;
-          if (this.rightLegPivot) this.rightLegPivot.rotation.x = -0.35;
+          if (this.torsoPivot) this.torsoPivot.rotation.set(0.12, 0, 0);
+          if (this.leftLegPivot) this.leftLegPivot.rotation.set(-0.45, 0, 0);
+          if (this.rightLegPivot) this.rightLegPivot.rotation.set(-0.25, 0, 0);
+          if (this.leftShinPivot) this.leftShinPivot.rotation.x = 0.65;
+          if (this.rightShinPivot) this.rightShinPivot.rotation.x = 0.45;
           if (this.rightArmPivot) this.rightArmPivot.rotation.x = 0.45;
-          if (this.leftArmPivot) this.leftArmPivot.rotation.x = -0.25;
+          if (this.leftArmPivot) this.leftArmPivot.rotation.x = -0.35;
+          if (this.rightForearmPivot) this.rightForearmPivot.rotation.x = -0.5;
+          if (this.leftForearmPivot) this.leftForearmPivot.rotation.x = -0.5;
         } else if (isMoving) {
-          this.walkCycle += (this.keys.shift ? 14 : 9) * delta;
-          const swing = Math.sin(this.walkCycle) * (this.keys.shift ? 0.65 : 0.45);
-          if (this.leftLegPivot) this.leftLegPivot.rotation.x = swing;
-          if (this.rightLegPivot) this.rightLegPivot.rotation.x = -swing;
-          if (this.rightArmPivot) this.rightArmPivot.rotation.x = swing;
-          if (this.leftArmPivot) this.leftArmPivot.rotation.x = -swing * 0.3;
+          const freq = this.keys.shift ? 13.5 : 9.2;
+          this.walkCycle += freq * dt;
+          const amp = 0.35 + speedRatio * 0.35;
+          const swing = Math.sin(this.walkCycle) * amp;
+
+          // Hip stride + natural knee bend on trailing/recovery phase
+          if (this.leftLegPivot) this.leftLegPivot.rotation.set(swing, 0, 0);
+          if (this.rightLegPivot) this.rightLegPivot.rotation.set(-swing, 0, 0);
+          if (this.leftShinPivot) this.leftShinPivot.rotation.x = Math.max(0.06, Math.sin(this.walkCycle - 0.85) * 0.58 + 0.25);
+          if (this.rightShinPivot) this.rightShinPivot.rotation.x = Math.max(0.06, Math.sin(-this.walkCycle - 0.85) * 0.58 + 0.25);
+
+          // Arm counter-swing + forearm bend + clipboard carry steadiness
+          if (this.rightArmPivot) this.rightArmPivot.rotation.set(-swing * 0.9, 0, 0);
+          if (this.rightForearmPivot) this.rightForearmPivot.rotation.x = -0.25 - Math.max(0, swing) * 0.35;
+          if (this.leftArmPivot) this.leftArmPivot.rotation.set(swing * 0.35 - 0.15, 0, 0);
+          if (this.leftForearmPivot) this.leftForearmPivot.rotation.x = -0.48;
+
+          // Subtle torso forward lean + stride bob
+          if (this.torsoPivot) {
+            this.torsoPivot.rotation.set(0.05 + speedRatio * 0.12, Math.cos(this.walkCycle) * 0.04, 0);
+            this.torsoPivot.position.y = 0.74 + Math.abs(Math.sin(this.walkCycle)) * 0.025 - this.landingSquat;
+          }
+          if (this.headGroup) {
+            this.headGroup.rotation.set(-0.04, -Math.cos(this.walkCycle) * 0.03, 0);
+          }
         } else {
-          // Return procedural limbs smoothly to rest pose
-          const restSpeed = Math.min(1.0, 10.0 * delta);
-          if (this.leftLegPivot) this.leftLegPivot.rotation.x *= (1 - restSpeed);
-          if (this.rightLegPivot) this.rightLegPivot.rotation.x *= (1 - restSpeed);
-          if (this.rightArmPivot) this.rightArmPivot.rotation.x *= (1 - restSpeed);
-          if (this.leftArmPivot) this.leftArmPivot.rotation.x *= (1 - restSpeed);
+          // Smooth return to alert idle breathing pose
+          const rest = Math.min(1.0, 11.0 * dt);
+          const breath = Math.sin(this.idleCycle * 2.1) * 0.015;
+          if (this.leftLegPivot) {
+            this.leftLegPivot.rotation.x *= (1 - rest);
+            this.leftLegPivot.rotation.z *= (1 - rest);
+          }
+          if (this.rightLegPivot) {
+            this.rightLegPivot.rotation.x *= (1 - rest);
+            this.rightLegPivot.rotation.z *= (1 - rest);
+          }
+          if (this.leftShinPivot) this.leftShinPivot.rotation.x *= (1 - rest);
+          if (this.rightShinPivot) this.rightShinPivot.rotation.x *= (1 - rest);
+          if (this.rightArmPivot) this.rightArmPivot.rotation.x *= (1 - rest);
+          if (this.leftArmPivot) this.leftArmPivot.rotation.x *= (1 - rest);
+          if (this.rightForearmPivot) this.rightForearmPivot.rotation.x += (-0.12 - this.rightForearmPivot.rotation.x) * rest;
+          if (this.leftForearmPivot) this.leftForearmPivot.rotation.x += (-0.28 - this.leftForearmPivot.rotation.x) * rest;
+          if (this.torsoPivot) {
+            this.torsoPivot.rotation.x *= (1 - rest);
+            this.torsoPivot.rotation.y *= (1 - rest);
+            this.torsoPivot.position.y = 0.74 + breath - this.landingSquat;
+          }
+          if (this.headGroup) {
+            this.headGroup.rotation.set(breath * 0.6, Math.sin(this.idleCycle * 0.7) * 0.06, 0);
+          }
+        }
+
+        if (this.shadowDisc) {
+          this.shadowDisc.visible = this.isGrounded;
         }
       }
     } else {
@@ -630,7 +789,6 @@ export class PlayerCharacter {
       this.mixer.update(delta);
     }
 
-    // Return movement delta for camera sync
     return this.position.clone().sub(prevPos);
   }
 
@@ -640,11 +798,70 @@ export class PlayerCharacter {
 
   public setPosition(x: number, y: number, z: number) {
     this.position.set(x, y, z);
+    this.velX = 0;
+    this.velZ = 0;
     this.group.position.copy(this.position);
   }
 
   /**
-   * Toggles First-Person Perspective (hides character mesh when inside room)
+   * Positions & poses the detective astride the motorcycle with bent knees on footpegs & hands on handlebars.
+   */
+  public setMotorcycleRidePose(
+    active: boolean,
+    bikePos?: THREE.Vector3,
+    heading: number = 0,
+    pitch: number = 0,
+    roll: number = 0,
+    steerAngle: number = 0
+  ) {
+    this.isRidingMoto = active;
+    if (!active || !bikePos) {
+      this.proceduralRoot.position.set(0, 0, 0);
+      this.proceduralRoot.rotation.set(0, 0, 0);
+      this.group.rotation.set(0, 0, 0);
+      if (this.torsoPivot) this.torsoPivot.rotation.set(0, 0, 0);
+      if (this.leftLegPivot) this.leftLegPivot.rotation.set(0, 0, 0);
+      if (this.rightLegPivot) this.rightLegPivot.rotation.set(0, 0, 0);
+      if (this.leftShinPivot) this.leftShinPivot.rotation.set(0, 0, 0);
+      if (this.rightShinPivot) this.rightShinPivot.rotation.set(0, 0, 0);
+      if (this.leftArmPivot) this.leftArmPivot.rotation.set(0, 0, 0);
+      if (this.rightArmPivot) this.rightArmPivot.rotation.set(0, 0, 0);
+      if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(0, 0, 0);
+      if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(0, 0, 0);
+      if (this.shadowDisc) this.shadowDisc.visible = true;
+      return;
+    }
+
+    this.position.copy(bikePos);
+    this.velX = 0;
+    this.velZ = 0;
+    this.group.position.copy(bikePos);
+    this.group.rotation.set(pitch, heading, roll, 'YXZ');
+
+    // Saddle height ~0.77m, hips at 0.66m -> +0.16m Y, -0.24m aft
+    this.proceduralRoot.position.set(0, 0.16, -0.24);
+    this.proceduralRoot.rotation.set(0, 0, 0);
+    if (this.shadowDisc) this.shadowDisc.visible = false;
+
+    // Slight forward riding crouch + head level
+    if (this.torsoPivot) this.torsoPivot.rotation.set(0.24, 0, 0);
+    if (this.headGroup) this.headGroup.rotation.set(-0.20, 0, 0);
+
+    // Straddle sculpted tank with bent knees planting boots cleanly onto footpegs!
+    if (this.leftLegPivot) this.leftLegPivot.rotation.set(-0.85, 0, -0.22);
+    if (this.rightLegPivot) this.rightLegPivot.rotation.set(-0.85, 0, 0.22);
+    if (this.leftShinPivot) this.leftShinPivot.rotation.set(1.05, 0, 0);
+    if (this.rightShinPivot) this.rightShinPivot.rotation.set(1.05, 0, 0);
+
+    // Reach forward & bend elbows onto curved handlebars (tracks steering input!)
+    if (this.leftArmPivot) this.leftArmPivot.rotation.set(-0.92 + steerAngle * 0.16, 0, -0.10);
+    if (this.rightArmPivot) this.rightArmPivot.rotation.set(-0.92 - steerAngle * 0.16, 0, 0.10);
+    if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(-0.38, 0, 0);
+    if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(-0.38, 0, 0);
+  }
+
+  /**
+   * Toggles First-Person Perspective (hides character mesh when inside room/vehicle)
    */
   public setFirstPerson(isFPP: boolean) {
     this.ignoreArrows = isFPP;
