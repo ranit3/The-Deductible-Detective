@@ -249,6 +249,22 @@ export class Textures {
     }, 2, 1);
   }
 
+  public static createLicensePlateTexture(plateText: string = 'DD-084-FR'): THREE.CanvasTexture | null {
+    return this.makeCanvas(`plate_${plateText}`, 256, 64, (ctx, w, h) => {
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#1D4ED8';
+      ctx.fillRect(0, 0, 26, h);
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(2, 2, w - 4, h - 4);
+      ctx.fillStyle = '#0F172A';
+      ctx.font = 'bold 30px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(plateText, w / 2 + 10, 44);
+    }, 1, 1);
+  }
+
   public static createSootWallTexture(wallHex: string = '#CBD5E1', rx: number = 2, ry: number = 1): THREE.CanvasTexture | null {
     return this.makeCanvas(`soot_wall_${wallHex}`, 512, 256, (ctx, w, h) => {
       ctx.fillStyle = wallHex;

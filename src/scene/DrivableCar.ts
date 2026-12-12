@@ -33,10 +33,11 @@ export class DrivableCar {
   public readonly rollingDrag = 4.2;
   public readonly maxSteerAngle = 0.52;
 
-  private wheelRadius = 0.32;
+  private wheelRadius = 0.34;
   private wheels: THREE.Object3D[] = [];
   private steerFL: THREE.Object3D | null = null;
   private steerFR: THREE.Object3D | null = null;
+  private carBody: THREE.Object3D | null = null;
   private taillightMats: THREE.MeshStandardMaterial[] = [];
 
   private keys = { w: false, s: false, a: false, d: false, space: false };
@@ -54,7 +55,8 @@ export class DrivableCar {
 
     // Locate articulated sub-parts created by ModelLoader
     this.group.traverse((child) => {
-      if (child.name === 'steerFL') this.steerFL = child;
+      if (child.name === 'carBody') this.carBody = child;
+      else if (child.name === 'steerFL') this.steerFL = child;
       else if (child.name === 'steerFR') this.steerFR = child;
       else if (child.name.startsWith('wheel')) this.wheels.push(child);
       else if (child.name.startsWith('taillight') && (child as THREE.Mesh).isMesh) {
@@ -240,6 +242,17 @@ export class DrivableCar {
     const wheelSpinDelta = (this.speed * delta) / this.wheelRadius;
     for (const w of this.wheels) {
       w.rotation.x += wheelSpinDelta;
+    }
+
+    // Dynamic Suspension Squat (accel), Brake Dive, and Body Roll (cornering)
+    if (this.carBody) {
+      const targetPitch = this.isOccupied
+        ? (this.keys.space || (this.keys.s && this.speed > 0.3) ? 0.042 : (this.keys.w ? -0.028 : 0))
+        : 0;
+      const targetRoll = (this.steerAngle * this.speed) * 0.012;
+      const suspLerp = Math.min(1.0, 9.0 * delta);
+      this.carBody.rotation.x += (targetPitch - this.carBody.rotation.x) * suspLerp;
+      this.carBody.rotation.z += (targetRoll - this.carBody.rotation.z) * suspLerp;
     }
 
     // Brake light glow
