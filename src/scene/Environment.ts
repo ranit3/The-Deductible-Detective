@@ -66,30 +66,47 @@ export class Environment {
       return 0.10;
     }
 
-    // 4. Sidewalks & Paved Walkways:
-    // North sidewalk in front of bakery & shops
-    if (x >= -22.0 && x <= 10.0 && z >= -3.6 && z <= -1.8) {
-      return 0.10;
+    // 4. Speed Bumps on Roadways (Smooth cylindrical arc profile for car suspension)
+    if (this.town?.speedBumps) {
+      for (const sb of this.town.speedBumps) {
+        const across = sb.axis === 'x' ? Math.abs(x - sb.cx) : Math.abs(z - sb.cz);
+        const along = sb.axis === 'x' ? Math.abs(z - sb.cz) : Math.abs(x - sb.cx);
+        if (across < sb.halfWidth && along < sb.length * 0.5) {
+          const norm = across / sb.halfWidth;
+          return 0.03 + sb.height * Math.sqrt(Math.max(0, 1 - norm * norm));
+        }
+      }
     }
-    // South sidewalk across street
-    if (x >= -22.0 && x <= 10.0 && z >= -11.2 && z <= -9.4) {
-      return 0.10;
+
+    // 5. Asphalt Road Grid (3 East-West Avenues & 3 North-South Streets)
+    const onEWRoad = x >= -33.0 && x <= 37.0 && (
+      (z >= 21.0 && z <= 27.0) ||
+      (z >= -9.5 && z <= -3.5) ||
+      (z >= -31.0 && z <= -25.0)
+    );
+    const onNSRoad = z >= -31.0 && z <= 27.0 && (
+      (x >= -33.0 && x <= -27.0) ||
+      (x >= 11.0 && x <= 17.0) ||
+      (x >= 31.0 && x <= 37.0)
+    );
+    if (onEWRoad || onNSRoad) {
+      return 0.03;
     }
-    // Avenue / Crossroad sidewalks
-    if ((x >= 9.8 && x <= 18.2 && z >= -25.0 && z <= 18.0) &&
-        (Math.abs(x - 14.0) > 2.8 || z > 10.0 || z < -10.0)) {
+
+    // 6. Raised Concrete Sidewalks around all 4 City Blocks & Outer Perimeter (1.6m collars)
+    const inNWWalk = x >= -27.0 && x <= 11.0 && z >= -3.5 && z <= 21.0 && (x <= -25.4 || x >= 9.4 || z <= -1.9 || z >= 19.4);
+    const inNEWalk = x >= 17.0 && x <= 31.0 && z >= -3.5 && z <= 21.0 && (x <= 18.6 || x >= 29.4 || z <= -1.9 || z >= 19.4);
+    const inSWWalk = x >= -27.0 && x <= 11.0 && z >= -25.0 && z <= -9.5 && (x <= -25.4 || x >= 9.4 || z <= -23.4 || z >= -11.1);
+    const inSEWalk = x >= 17.0 && x <= 31.0 && z >= -25.0 && z <= -9.5 && (x <= 18.6 || x >= 29.4 || z <= -23.4 || z >= -11.1);
+    const onOuterWalk = (
+      (x >= -34.6 && x <= 38.6 && (z >= 27.0 && z <= 28.6 || z >= -32.6 && z <= -31.0)) ||
+      (z >= -32.6 && z <= 28.6 && (x >= -34.6 && x <= -33.0 || x >= 37.0 && x <= 38.6))
+    );
+    if (inNWWalk || inNEWalk || inSWWalk || inSEWalk || onOuterWalk) {
       return 0.10;
     }
 
-    // 5. Asphalt Roads (Main Street & Crossroad Avenue)
-    if (z >= -9.6 && z <= -3.4 && x >= -22.0 && x <= 18.0) {
-      return 0.03;
-    }
-    if (x >= 10.8 && x <= 17.2 && z >= -25.0 && z <= 18.0) {
-      return 0.03;
-    }
-
-    // 6. Exterior Yard Ground
+    // 7. Exterior Yard & Empty Plot Turf
     return 0.0;
   }
 

@@ -568,9 +568,9 @@ export class PlayerCharacter {
           }
         }
 
-        // Clamp to town map bounds
-        this.position.x = Math.max(-32, Math.min(32, nextX));
-        this.position.z = Math.max(-25, Math.min(25, nextZ));
+        // Clamp to expanded city road network bounds
+        this.position.x = Math.max(-40, Math.min(40, nextX));
+        this.position.z = Math.max(-36, Math.min(33, nextZ));
 
         // Smooth rotation to face movement heading
         const targetAngle = Math.atan2(moveDir.x, moveDir.z);

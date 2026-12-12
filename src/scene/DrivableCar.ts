@@ -10,9 +10,13 @@ export interface CarConfig {
 }
 
 /**
- * LAYER 2: DRIVABLE TOWN VEHICLE
- * Arcade Ackermann steering, 4-wheel rotation, articulated front steering knuckles,
- * brake light illumination, terrain elevation sampling, and AABB collision response.
+ * LAYER 2: DRIVABLE TOWN VEHICLE WITH 4-CORNER SPRING-DAMPER SUSPENSION
+ * Implements:
+ *  - Independent 4-wheel terrain contact sampling (FL, FR, RL, RR)
+ *  - Hooke's Law spring + viscous damper ODE for vertical heave, pitch, and body roll
+ *  - Weight transfer squat on acceleration, nose-dive on braking, outward roll in corners
+ *  - Independent wheel hub vertical travel over speed bumps and curbs
+ *  - Ackermann steering & AABB collision sliding
  */
 export class DrivableCar {
   public id: string;
@@ -24,17 +28,40 @@ export class DrivableCar {
   public steerAngle: number = 0;
   public isOccupied: boolean = false;
 
+  // Exposed suspension state for telemetry & testing
+  public suspPitch: number = 0;
+  public suspRoll: number = 0;
+  public heaveVel: number = 0;
+
   // Tuned driving parameters
-  public readonly maxForwardSpeed = 14.5; // ~52 km/h
-  public readonly maxReverseSpeed = -5.5;
-  public readonly acceleration = 13.5;
-  public readonly reverseAccel = 9.0;
-  public readonly brakeDecel = 24.0;
-  public readonly rollingDrag = 4.2;
+  public readonly maxForwardSpeed = 16.0; // ~58 km/h
+  public readonly maxReverseSpeed = -6.0;
+  public readonly acceleration = 14.0;
+  public readonly reverseAccel = 9.5;
+  public readonly brakeDecel = 25.0;
+  public readonly rollingDrag = 3.8;
   public readonly maxSteerAngle = 0.52;
+
+  // Spring-damper suspension constants (2nd-order underdamped response)
+  private readonly springK = 145.0;
+  private readonly damperC = 16.0;
+  private readonly pitchK = 115.0;
+  private readonly pitchC = 14.0;
+  private readonly rollK = 125.0;
+  private readonly rollC = 14.5;
+
+  private pitchVel: number = 0;
+  private rollVel: number = 0;
+  private prevSpeed: number = 0;
 
   private wheelRadius = 0.34;
   private wheels: THREE.Object3D[] = [];
+  private wheelHubs: {
+    FL: THREE.Object3D | null;
+    FR: THREE.Object3D | null;
+    RL: THREE.Object3D | null;
+    RR: THREE.Object3D | null;
+  } = { FL: null, FR: null, RL: null, RR: null };
   private steerFL: THREE.Object3D | null = null;
   private steerFR: THREE.Object3D | null = null;
   private carBody: THREE.Object3D | null = null;
@@ -53,11 +80,15 @@ export class DrivableCar {
     this.group.rotation.y = this.heading;
     this.group.userData = { carId: this.id, carName: this.name };
 
-    // Locate articulated sub-parts created by ModelLoader
+    // Locate articulated suspension & steering parts created by ModelLoader
     this.group.traverse((child) => {
       if (child.name === 'carBody') this.carBody = child;
       else if (child.name === 'steerFL') this.steerFL = child;
       else if (child.name === 'steerFR') this.steerFR = child;
+      else if (child.name === 'wheelHubFL') this.wheelHubs.FL = child;
+      else if (child.name === 'wheelHubFR') this.wheelHubs.FR = child;
+      else if (child.name === 'wheelHubRL') this.wheelHubs.RL = child;
+      else if (child.name === 'wheelHubRR') this.wheelHubs.RR = child;
       else if (child.name.startsWith('wheel')) this.wheels.push(child);
       else if (child.name.startsWith('taillight') && (child as THREE.Mesh).isMesh) {
         const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
@@ -104,25 +135,15 @@ export class DrivableCar {
     this.keys = { w, s, a, d, space };
   }
 
-  /**
-   * Forward unit vector in horizontal XZ plane
-   */
   public getForwardDirection(): THREE.Vector3 {
     return new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading)).normalize();
   }
 
-  /**
-   * Driver-side left unit vector (for exiting vehicle safely)
-   */
   public getExitPosition(): THREE.Vector3 {
-    // Left vector in Three.js (+Y up × Forward): (cos(h), 0, -sin(h))
     const left = new THREE.Vector3(Math.cos(this.heading), 0, -Math.sin(this.heading));
     return this.position.clone().addScaledVector(left, 1.75);
   }
 
-  /**
-   * Dynamic axis-aligned bounding box for when other entities walk around the parked car
-   */
   public getCollider(): BoundingBox2D {
     const absCos = Math.abs(Math.cos(this.heading));
     const absSin = Math.abs(Math.sin(this.heading));
@@ -141,66 +162,76 @@ export class DrivableCar {
     return Math.round(Math.abs(this.speed) * 3.6);
   }
 
+  /**
+   * Projects local car coordinates (lx, lz) into world (x, z)
+   */
+  private localToWorldXZ(lx: number, lz: number): [number, number] {
+    const c = Math.cos(this.heading);
+    const s = Math.sin(this.heading);
+    return [
+      this.position.x + lx * c + lz * s,
+      this.position.z - lx * s + lz * c
+    ];
+  }
+
   public update(
     delta: number,
     colliders: BoundingBox2D[] = [],
     getGroundHeight?: (x: number, z: number, currentY?: number) => number
   ) {
+    const dt = Math.min(delta, 0.05);
     const isBrakingOrReversing = this.isOccupied && (this.keys.space || (this.keys.s && this.speed > 0.2) || this.keys.s);
+    this.prevSpeed = this.speed;
 
     // 1. Update Speed / Acceleration / Braking
     if (this.isOccupied) {
       if (this.keys.space) {
-        // Handbrake stop
-        if (Math.abs(this.speed) <= this.brakeDecel * delta) {
+        if (Math.abs(this.speed) <= this.brakeDecel * dt) {
           this.speed = 0;
         } else {
-          this.speed -= Math.sign(this.speed) * this.brakeDecel * delta;
+          this.speed -= Math.sign(this.speed) * this.brakeDecel * dt;
         }
       } else if (this.keys.w) {
-        this.speed = Math.min(this.maxForwardSpeed, this.speed + this.acceleration * delta);
+        this.speed = Math.min(this.maxForwardSpeed, this.speed + this.acceleration * dt);
       } else if (this.keys.s) {
         const decel = this.speed > 0 ? this.brakeDecel : this.reverseAccel;
-        this.speed = Math.max(this.maxReverseSpeed, this.speed - decel * delta);
+        this.speed = Math.max(this.maxReverseSpeed, this.speed - decel * dt);
       } else {
-        // Rolling coasting friction
-        if (Math.abs(this.speed) <= this.rollingDrag * delta) {
+        if (Math.abs(this.speed) <= this.rollingDrag * dt) {
           this.speed = 0;
         } else {
-          this.speed -= Math.sign(this.speed) * this.rollingDrag * delta;
+          this.speed -= Math.sign(this.speed) * this.rollingDrag * dt;
         }
       }
 
-      // 2. Smooth Front Wheel Steering (A: +steerAngle Left, D: -steerAngle Right)
+      // Smooth Front Wheel Steering (A: +steerAngle Left, D: -steerAngle Right)
       const steerInput = (this.keys.a ? 1 : 0) - (this.keys.d ? 1 : 0);
       const targetSteer = steerInput * this.maxSteerAngle;
-      const steerLerp = Math.min(1.0, 10.0 * delta);
-      this.steerAngle += (targetSteer - this.steerAngle) * steerLerp;
+      this.steerAngle += (targetSteer - this.steerAngle) * Math.min(1.0, 10.0 * dt);
     } else {
-      // Unoccupied vehicle gently coasts to rest
-      if (Math.abs(this.speed) <= this.rollingDrag * 2 * delta) {
+      if (Math.abs(this.speed) <= this.rollingDrag * 2 * dt) {
         this.speed = 0;
       } else {
-        this.speed -= Math.sign(this.speed) * this.rollingDrag * 2 * delta;
+        this.speed -= Math.sign(this.speed) * this.rollingDrag * 2 * dt;
       }
-      this.steerAngle *= Math.max(0, 1 - 8 * delta);
+      this.steerAngle *= Math.max(0, 1 - 8 * dt);
     }
 
-    // 3. Apply Ackermann Turning while moving
+    // 2. Apply Ackermann Turning while moving
+    let yawRate = 0;
     if (Math.abs(this.speed) > 0.15) {
-      const turnRate = (this.speed / 2.3) * Math.tan(this.steerAngle);
-      this.heading += turnRate * delta;
+      yawRate = (this.speed / 2.44) * Math.tan(this.steerAngle);
+      this.heading += yawRate * dt;
     }
 
-    // 4. Integrate XZ Movement & Resolve Town Collisions
+    // 3. Integrate XZ Movement & Resolve Town Collisions
     if (Math.abs(this.speed) > 0.01) {
       const forward = this.getForwardDirection();
-      let nextX = this.position.x + forward.x * this.speed * delta;
-      let nextZ = this.position.z + forward.z * this.speed * delta;
+      let nextX = this.position.x + forward.x * this.speed * dt;
+      let nextZ = this.position.z + forward.z * this.speed * dt;
 
       const carRadius = 1.28;
       for (const b of colliders) {
-        // Ignore high rooftop colliders
         if (b.minY !== undefined && b.minY > 1.8) continue;
 
         const minX = b.minX - carRadius;
@@ -218,44 +249,96 @@ export class DrivableCar {
           else if (minD === dB) nextZ = minZ;
           else nextZ = maxZ;
 
-          // Dampen speed on bumper impact
           this.speed *= 0.45;
         }
       }
 
-      // Clamp to town road bounds
-      this.position.x = Math.max(-29, Math.min(29, nextX));
-      this.position.z = Math.max(-22, Math.min(22, nextZ));
+      // Expanded town road circuit bounds
+      this.position.x = Math.max(-39, Math.min(39, nextX));
+      this.position.z = Math.max(-35, Math.min(32, nextZ));
     }
 
-    // 5. Snap tires smoothly to road / sidewalk / lawn surface
-    const groundY = getGroundHeight ? getGroundHeight(this.position.x, this.position.z, 0) : 0.03;
-    this.position.y += (groundY - this.position.y) * Math.min(1.0, 14.0 * delta);
+    // 4. Independent 4-Corner Terrain Sampling & Spring-Damper Suspension ODE
+    const sampleCorner = (lx: number, lz: number): number => {
+      if (!getGroundHeight) return 0.03;
+      const [wx, wz] = this.localToWorldXZ(lx, lz);
+      return getGroundHeight(wx, wz, 0);
+    };
 
-    // 6. Update Visual Mesh Transform & Wheel Animations
+    const hFL = sampleCorner(-0.92, 1.22);
+    const hFR = sampleCorner(0.92, 1.22);
+    const hRL = sampleCorner(-0.92, -1.22);
+    const hRR = sampleCorner(0.92, -1.22);
+
+    const avgGroundY = 0.25 * (hFL + hFR + hRL + hRR);
+    const frontAvgH = 0.5 * (hFL + hFR);
+    const rearAvgH = 0.5 * (hRL + hRR);
+    const negXAvgH = 0.5 * (hFL + hRL);
+    const posXAvgH = 0.5 * (hFR + hRR);
+
+    // Longitudinal & lateral G-load transfer
+    const longAccel = dt > 0.0001 ? (this.speed - this.prevSpeed) / dt : 0;
+    const latAccel = this.speed * yawRate;
+
+    const terrainPitch = (rearAvgH - frontAvgH) / 2.44;
+    const weightTransferPitch = -longAccel * 0.0038; // Squat on accel, dive on brake
+    const targetPitch = Math.max(-0.18, Math.min(0.18, terrainPitch + weightTransferPitch));
+
+    const terrainRoll = (posXAvgH - negXAvgH) / 1.84;
+    const cornerRoll = latAccel * 0.0042; // Outward lean in corners
+    const targetRoll = Math.max(-0.18, Math.min(0.18, terrainRoll + cornerRoll));
+
+    // Sub-step spring-damper integration (2 substeps for crisp high-stiffness stability)
+    const subSteps = 2;
+    const subDt = dt / subSteps;
+    for (let s = 0; s < subSteps; s++) {
+      const heaveForce = this.springK * (avgGroundY - this.position.y) - this.damperC * this.heaveVel;
+      this.heaveVel += heaveForce * subDt;
+      this.position.y += this.heaveVel * subDt;
+
+      const pitchForce = this.pitchK * (targetPitch - this.suspPitch) - this.pitchC * this.pitchVel;
+      this.pitchVel += pitchForce * subDt;
+      this.suspPitch += this.pitchVel * subDt;
+
+      const rollForce = this.rollK * (targetRoll - this.suspRoll) - this.rollC * this.rollVel;
+      this.rollVel += rollForce * subDt;
+      this.suspRoll += this.rollVel * subDt;
+    }
+
+    // Clamp chassis floor clearance so underbody never bottoms through pavement
+    if (this.position.y < avgGroundY - 0.08) {
+      this.position.y = avgGroundY - 0.08;
+      if (this.heaveVel < 0) this.heaveVel *= -0.25;
+    }
+
+    // 5. Update Visual Chassis, Independent Wheel Travel & Steering
     this.group.position.copy(this.position);
     this.group.rotation.y = this.heading;
+
+    if (this.carBody) {
+      this.carBody.rotation.x = this.suspPitch;
+      this.carBody.rotation.z = this.suspRoll;
+    }
+
+    // Keep each tire planted on its own local elevation while body bounces on springs
+    const setWheelTravel = (hub: THREE.Object3D | null, cornerH: number) => {
+      if (!hub) return;
+      const travelOffset = Math.max(-0.12, Math.min(0.16, cornerH - this.position.y));
+      hub.position.y = this.wheelRadius + travelOffset;
+    };
+    setWheelTravel(this.wheelHubs.FL, hFL);
+    setWheelTravel(this.wheelHubs.FR, hFR);
+    setWheelTravel(this.wheelHubs.RL, hRL);
+    setWheelTravel(this.wheelHubs.RR, hRR);
 
     if (this.steerFL) this.steerFL.rotation.y = this.steerAngle;
     if (this.steerFR) this.steerFR.rotation.y = this.steerAngle;
 
-    const wheelSpinDelta = (this.speed * delta) / this.wheelRadius;
+    const wheelSpinDelta = (this.speed * dt) / this.wheelRadius;
     for (const w of this.wheels) {
       w.rotation.x += wheelSpinDelta;
     }
 
-    // Dynamic Suspension Squat (accel), Brake Dive, and Body Roll (cornering)
-    if (this.carBody) {
-      const targetPitch = this.isOccupied
-        ? (this.keys.space || (this.keys.s && this.speed > 0.3) ? 0.042 : (this.keys.w ? -0.028 : 0))
-        : 0;
-      const targetRoll = (this.steerAngle * this.speed) * 0.012;
-      const suspLerp = Math.min(1.0, 9.0 * delta);
-      this.carBody.rotation.x += (targetPitch - this.carBody.rotation.x) * suspLerp;
-      this.carBody.rotation.z += (targetRoll - this.carBody.rotation.z) * suspLerp;
-    }
-
-    // Brake light glow
     for (const mat of this.taillightMats) {
       mat.emissiveIntensity = isBrakingOrReversing ? 1.8 : 0.25;
     }

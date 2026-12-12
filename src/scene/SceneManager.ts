@@ -119,17 +119,17 @@ export class SceneManager {
     const hemiLight = new THREE.HemisphereLight(0xF0F9FF, 0x94A3B8, 0.85);
     this.scene.add(hemiLight);
 
-    // 2. Warm Key Sunlight with Soft PCF Shadows across town
+    // 2. Warm Key Sunlight with Soft PCF Shadows across full road network
     const dirLight = new THREE.DirectionalLight(0xFFFBEB, 1.45);
-    dirLight.position.set(18, 38, -16);
+    dirLight.position.set(22, 42, -18);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(2048, 2048);
     dirLight.shadow.camera.near = 0.5;
-    dirLight.shadow.camera.far = 95;
-    dirLight.shadow.camera.left = -34;
-    dirLight.shadow.camera.right = 34;
-    dirLight.shadow.camera.top = 34;
-    dirLight.shadow.camera.bottom = -34;
+    dirLight.shadow.camera.far = 115;
+    dirLight.shadow.camera.left = -45;
+    dirLight.shadow.camera.right = 45;
+    dirLight.shadow.camera.top = 45;
+    dirLight.shadow.camera.bottom = -45;
     dirLight.shadow.radius = 2.0;
     dirLight.shadow.bias = -0.0004;
     this.scene.add(dirLight);

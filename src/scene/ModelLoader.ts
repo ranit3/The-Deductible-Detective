@@ -1179,15 +1179,37 @@ export class ModelLoader {
     underShadow.position.y = 0.015;
     root.add(underShadow);
 
-    // 10. 4 Articulated 5-Spoke Deep-Dish Alloy Wheels
-    const wheelSpecs: Array<{ name: string; steerName?: string; x: number; y: number; z: number }> = [
-      { name: 'wheelRL', x: -0.92, y: 0.34, z: -1.22 },
-      { name: 'wheelRR', x: 0.92, y: 0.34, z: -1.22 },
-      { name: 'wheelFL', steerName: 'steerFL', x: -0.92, y: 0.34, z: 1.22 },
-      { name: 'wheelFR', steerName: 'steerFR', x: 0.92, y: 0.34, z: 1.22 }
+    // 10. 4 Articulated 5-Spoke Deep-Dish Alloy Wheels + Visible Coilover Struts & Wishbone Arms
+    const coilMat = new THREE.MeshStandardMaterial({ color: 0xEF4444, roughness: 0.4, metalness: 0.3 });
+    const wheelSpecs: Array<{ name: string; hubName: string; steerName?: string; x: number; y: number; z: number }> = [
+      { name: 'wheelRL', hubName: 'wheelHubRL', x: -0.92, y: 0.34, z: -1.22 },
+      { name: 'wheelRR', hubName: 'wheelHubRR', x: 0.92, y: 0.34, z: -1.22 },
+      { name: 'wheelFL', hubName: 'wheelHubFL', steerName: 'steerFL', x: -0.92, y: 0.34, z: 1.22 },
+      { name: 'wheelFR', hubName: 'wheelHubFR', steerName: 'steerFR', x: 0.92, y: 0.34, z: 1.22 }
     ];
 
     wheelSpecs.forEach(ws => {
+      // Visible suspension strut & lower control arm inside wheel well
+      const dirSign = Math.sign(ws.x);
+      const strutRod = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.36, 8), this.palette.metalChrome);
+      strutRod.position.set(ws.x - dirSign * 0.14, ws.y + 0.22, ws.z);
+      strutRod.rotation.z = dirSign * 0.16;
+      bodyGroup.add(strutRod);
+
+      const coilSpring = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.22, 10), coilMat);
+      coilSpring.position.set(ws.x - dirSign * 0.14, ws.y + 0.24, ws.z);
+      coilSpring.rotation.z = dirSign * 0.16;
+      bodyGroup.add(coilSpring);
+
+      const controlArm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.045, 0.12), trimDarkMat);
+      controlArm.position.set(ws.x - dirSign * 0.22, ws.y - 0.02, ws.z);
+      bodyGroup.add(controlArm);
+
+      // Vertical suspension travel hub
+      const hubTravelGroup = new THREE.Group();
+      hubTravelGroup.name = ws.hubName;
+      hubTravelGroup.position.set(ws.x, ws.y, ws.z);
+
       const wheelPivot = new THREE.Group();
       wheelPivot.name = ws.name;
 
@@ -1218,13 +1240,12 @@ export class ModelLoader {
       if (ws.steerName) {
         const steerPivot = new THREE.Group();
         steerPivot.name = ws.steerName;
-        steerPivot.position.set(ws.x, ws.y, ws.z);
         steerPivot.add(wheelPivot);
-        root.add(steerPivot);
+        hubTravelGroup.add(steerPivot);
       } else {
-        wheelPivot.position.set(ws.x, ws.y, ws.z);
-        root.add(wheelPivot);
+        hubTravelGroup.add(wheelPivot);
       }
+      root.add(hubTravelGroup);
     });
 
     return root;

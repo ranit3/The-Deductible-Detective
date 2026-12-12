@@ -382,6 +382,24 @@ const exitPos = cruiser.getExitPosition();
 if (exitPos.distanceTo(cruiser.position) < 1.0) {
   throw new Error('Driver exit position too close to car center');
 }
+
+// Test 4-Corner Spring-Damper Suspension over Speed Bump (cx = 5.0, cz = -6.5)
+cruiser.position.set(3.2, 0.03, -6.5);
+cruiser.heading = Math.PI / 2; // Facing East directly into Main Street speed bump
+cruiser.speed = 9.0;
+cruiser.setInputs(true, false, false, false, false);
+let maxPitchObserved = 0;
+let maxHeaveObserved = 0;
+for (let i = 0; i < 12; i++) {
+  cruiser.update(0.04, env.colliders, envGroundSampler);
+  maxPitchObserved = Math.max(maxPitchObserved, Math.abs(cruiser.suspPitch));
+  maxHeaveObserved = Math.max(maxHeaveObserved, cruiser.position.y);
+}
+if (maxPitchObserved < 0.005 || maxHeaveObserved <= 0.04) {
+  throw new Error(`Expected suspension pitch/heave response over speed bump! pitch=${maxPitchObserved}, heave=${maxHeaveObserved}`);
+}
+console.log(`✓ 4-corner spring-damper suspension verified over speed bump (maxHeave: ${maxHeaveObserved.toFixed(3)}m, maxPitch: ${maxPitchObserved.toFixed(3)} rad).`);
+
 cruiser.setOccupied(false);
 console.log(`✓ Driver-side exit offset verified (${exitPos.x.toFixed(2)}, ${exitPos.z.toFixed(2)}).`);
 
