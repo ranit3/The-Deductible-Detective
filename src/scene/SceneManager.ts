@@ -8,6 +8,7 @@ import { PlayerCharacter } from './PlayerCharacter';
 import { InteractionRaycaster, RaycastHitInfo } from './InteractionRaycaster';
 import { DecorativePhysics } from './DecorativePhysics';
 import { DrivableCar, GlassZone, GlassState, HeadlightSide } from './DrivableCar';
+import { SkyAndClouds } from './SkyAndClouds';
 
 export type CameraViewMode = 'tpp' | 'fpp';
 
@@ -24,6 +25,7 @@ export class SceneManager {
   public orbitControls: OrbitControls;
 
   public environment: Environment;
+  public sky: SkyAndClouds;
   public player: PlayerCharacter;
   public claimantNPC: NPCClaimant;
   public clueMarkers: ClueMarkers;
@@ -52,6 +54,7 @@ export class SceneManager {
 
   private activeClues: Clue[] = [];
   private dustPoints: THREE.Points | null = null;
+  private sunLight!: THREE.DirectionalLight;
   private centerRaycaster = new THREE.Raycaster();
   public activeCar: DrivableCar | null = null;
 
@@ -70,11 +73,12 @@ export class SceneManager {
   constructor(container: HTMLElement, onReady?: () => void) {
     // 1. Scene & Sky
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xBAE6FD); // Crisp daytime pastel sky
-    this.scene.fog = new THREE.FogExp2(0xBAE6FD, 0.008);
+    this.scene.background = new THREE.Color(0xcbe9fc); // Horizon-matched fallback
+    this.scene.fog = new THREE.FogExp2(0xcbe9fc, 0.0038);
+    this.sky = new SkyAndClouds(this.scene, new THREE.Vector3(22, 42, -18), 0xcbe9fc);
 
     // 2. GTA-Style Third-Person Free Camera (starts behind detective facing bakery)
-    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 220);
+    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 700);
     this.camera.position.set(0, 5.2, -9.2);
 
     // 3. Renderer
@@ -153,20 +157,21 @@ export class SceneManager {
     const hemiLight = new THREE.HemisphereLight(0xF0F9FF, 0x94A3B8, 0.85);
     this.scene.add(hemiLight);
 
-    // 2. Warm Key Sunlight with Soft PCF Shadows across full road network
-    const dirLight = new THREE.DirectionalLight(0xFFFBEB, 1.45);
-    dirLight.position.set(22, 42, -18);
-    dirLight.castShadow = true;
-    dirLight.shadow.mapSize.set(2048, 2048);
-    dirLight.shadow.camera.near = 0.5;
-    dirLight.shadow.camera.far = 115;
-    dirLight.shadow.camera.left = -45;
-    dirLight.shadow.camera.right = 45;
-    dirLight.shadow.camera.top = 45;
-    dirLight.shadow.camera.bottom = -45;
-    dirLight.shadow.radius = 2.0;
-    dirLight.shadow.bias = -0.0004;
-    this.scene.add(dirLight);
+    // 2. Warm Key Sunlight with Soft PCF Shadows following player/car across town & mountain
+    this.sunLight = new THREE.DirectionalLight(0xFFFBEB, 1.45);
+    this.sunLight.position.set(22, 42, -18);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 0.5;
+    this.sunLight.shadow.camera.far = 140;
+    this.sunLight.shadow.camera.left = -52;
+    this.sunLight.shadow.camera.right = 52;
+    this.sunLight.shadow.camera.top = 52;
+    this.sunLight.shadow.camera.bottom = -52;
+    this.sunLight.shadow.radius = 2.0;
+    this.sunLight.shadow.bias = -0.0004;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
 
     // 3. Sky Bounce Fill Light
     const bounceLight = new THREE.DirectionalLight(0xBAE6FD, 0.45);
@@ -443,8 +448,9 @@ export class SceneManager {
     const cars = this.environment.town?.cars || [];
 
     // 1. Update Drivable Vehicles in Town (zero per-frame array allocation)
+    const offroadFn = (x: number, z: number) => this.environment.isOffroadSurface(x, z);
     for (let i = 0; i < cars.length; i++) {
-      cars[i].update(delta, this.environment.colliders, groundHeightFn, cars);
+      cars[i].update(delta, this.environment.colliders, groundHeightFn, cars, offroadFn);
     }
 
     // 2. Update Player Locomotion OR Sync Position to Driven Car
@@ -460,6 +466,17 @@ export class SceneManager {
 
     // 3. Dynamic Adaptive Camera (Driving Chase Cam vs FPP Room vs 2.5D Exterior)
     this.updateDynamicCamera(delta);
+    this.environment.update(now * 0.001, delta);
+    this.sky.update(now * 0.001, this.camera.position);
+
+    // Keep directional shadow frustum centered near active player/car (texel-snapped to prevent shimmer)
+    const focusPos = this.activeCar ? this.activeCar.position : this.player.position;
+    const texel = 104 / 2048;
+    const sx = Math.round(focusPos.x / texel) * texel;
+    const sz = Math.round(focusPos.z / texel) * texel;
+    this.sunLight.target.position.set(sx, focusPos.y, sz);
+    this.sunLight.position.set(sx + 28, focusPos.y + 52, sz - 22);
+    this.sunLight.target.updateMatrixWorld();
 
     // 4. Update Clue Markers & Proximity Detection (disabled while inside car)
     const nearbyClue = this.activeCar ? null : this.clueMarkers.update(now * 0.001, this.player.position);
@@ -622,6 +639,7 @@ export class SceneManager {
 
   public dispose() {
     this.isRunning = false;
+    this.sky.dispose();
     window.removeEventListener('resize', this.onResize.bind(this));
   }
 }

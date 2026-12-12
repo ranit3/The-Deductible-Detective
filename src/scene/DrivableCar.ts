@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BoundingBox2D } from './PlayerCharacter';
+import { WORLD_BOUNDS } from './MountainOffroad';
 import { Textures } from './Textures';
 
 export type CarBodyType = 'sedan' | 'suv' | 'hatchback';
@@ -951,7 +952,8 @@ export class DrivableCar {
     delta: number,
     colliders: BoundingBox2D[] = [],
     getGroundHeight?: (x: number, z: number, currentY?: number) => number,
-    otherCars: DrivableCar[] = []
+    otherCars: DrivableCar[] = [],
+    isOffroadSurface?: (x: number, z: number) => boolean
   ) {
     const dt = Math.min(delta, 0.05);
     if (this.crashSfxCooldown > 0) this.crashSfxCooldown = Math.max(0, this.crashSfxCooldown - dt);
@@ -1044,7 +1046,8 @@ export class DrivableCar {
       // 3a. Static Town & Building Colliders (Broad-phase circle cull -> Exact 2D OBB SAT)
       for (let i = 0; i < colliders.length; i++) {
         const b = colliders[i];
-        if (b.minY !== undefined && b.minY > 1.8) continue;
+        if (b.minY !== undefined && this.position.y + this.height < b.minY) continue;
+        if (b.maxY !== undefined && this.position.y + 0.25 >= b.maxY) continue;
 
         const bx = 0.5 * (b.minX + b.maxX);
         const bz = 0.5 * (b.minZ + b.maxZ);
@@ -1150,8 +1153,8 @@ export class DrivableCar {
         // Mass-weighted positional separation (heavier SUV pushes lighter hatchback further)
         nextX += this.satHit.mtvX * wA;
         nextZ += this.satHit.mtvZ * wA;
-        other.position.x = Math.max(-39, Math.min(39, other.position.x - this.satHit.mtvX * wB));
-        other.position.z = Math.max(-35, Math.min(32, other.position.z - this.satHit.mtvZ * wB));
+        other.position.x = Math.max(WORLD_BOUNDS.minX, Math.min(WORLD_BOUNDS.maxX, other.position.x - this.satHit.mtvX * wB));
+        other.position.z = Math.max(WORLD_BOUNDS.minZ, Math.min(WORLD_BOUNDS.maxZ, other.position.z - this.satHit.mtvZ * wB));
 
         // Exact closest-point midpoint between both OBBs for accurate angular spin leverage
         const dABx = other.position.x - nextX;
@@ -1233,16 +1236,16 @@ export class DrivableCar {
         }
       }
 
-      // Expanded town road circuit bounds
-      this.position.x = Math.max(-39, Math.min(39, nextX));
-      this.position.z = Math.max(-35, Math.min(32, nextZ));
+      // Expanded world bounds (City Road Network + Pinecrest Mountain & Offroad Ridge)
+      this.position.x = Math.max(WORLD_BOUNDS.minX, Math.min(WORLD_BOUNDS.maxX, nextX));
+      this.position.z = Math.max(WORLD_BOUNDS.minZ, Math.min(WORLD_BOUNDS.maxZ, nextZ));
     }
 
     // 4. Independent 4-Corner Terrain Sampling & Spring-Damper Suspension ODE
     const sampleCorner = (lx: number, lz: number): number => {
       if (!getGroundHeight) return 0.03;
       const [wx, wz] = this.localToWorldXZ(lx, lz);
-      return getGroundHeight(wx, wz, 0);
+      return getGroundHeight(wx, wz, this.position.y);
     };
 
     const halfWB = this.wheelBase * 0.5;
@@ -1262,13 +1265,34 @@ export class DrivableCar {
     const longAccel = dt > 0.0001 ? (this.speed - this.prevSpeed) / dt : 0;
     const latAccel = this.speed * yawRate;
 
-    const terrainPitch = (rearAvgH - frontAvgH) / this.wheelBase;
+    const terrainPitch = Math.atan2(rearAvgH - frontAvgH, this.wheelBase);
     const weightTransferPitch = -longAccel * 0.0038; // Squat on accel, dive on brake
-    const targetPitch = Math.max(-0.18, Math.min(0.18, terrainPitch + weightTransferPitch));
+    const targetPitch = Math.max(-0.50, Math.min(0.50, terrainPitch + weightTransferPitch));
 
-    const terrainRoll = (posXAvgH - negXAvgH) / (tw * 2);
+    const terrainRoll = Math.atan2(posXAvgH - negXAvgH, tw * 2);
     const cornerRoll = latAccel * 0.0042; // Outward lean in corners
-    const targetRoll = Math.max(-0.18, Math.min(0.18, terrainRoll + cornerRoll));
+    const targetRoll = Math.max(-0.50, Math.min(0.50, terrainRoll + cornerRoll));
+
+    // Gentle slope gravity effect & realistic offroad gravel/trail suspension chatter
+    const offroad = isOffroadSurface ? isOffroadSurface(this.position.x, this.position.z) : false;
+    if (offroad && Math.abs(this.speed) > 1.2) {
+      const speedNorm = Math.min(1.0, Math.abs(this.speed) / 14.0);
+      const chatter = Math.sin(this.position.x * 3.1 + this.position.z * 2.7) * 0.45 * speedNorm;
+      this.heaveVel += chatter * dt * 8.0;
+      this.rollVel += Math.cos(this.position.x * 2.3 - this.position.z * 3.4) * 0.35 * speedNorm * dt * 6.0;
+      // Extra gravel rolling resistance compared to paved asphalt (SUVs retain more momentum)
+      const gravelDrag = this.bodyType === 'suv' ? 0.55 : 1.15;
+      this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), gravelDrag * dt);
+    }
+
+    if (Math.abs(terrainPitch) > 0.04) {
+      // terrainPitch < 0 means front is higher (uphill); sin(terrainPitch) < 0 pushes speed negative
+      const gradeAssist = this.bodyType === 'suv' ? 2.4 : 3.2;
+      this.speed += Math.sin(terrainPitch) * gradeAssist * dt;
+      if (Math.abs(terrainPitch) > 0.46 || Math.abs(terrainRoll) > 0.48) {
+        this.speed *= Math.max(0.75, 1.0 - 2.5 * dt);
+      }
+    }
 
     // Sub-step spring-damper integration (2 substeps for crisp high-stiffness stability)
     const subSteps = 2;
@@ -1305,7 +1329,7 @@ export class DrivableCar {
     // Keep each tire planted on its own local elevation while body bounces on springs
     const setWheelTravel = (hub: THREE.Object3D | null, cornerH: number) => {
       if (!hub) return;
-      const travelOffset = Math.max(-0.12, Math.min(0.16, cornerH - this.position.y));
+      const travelOffset = Math.max(-0.18, Math.min(0.22, cornerH - this.position.y));
       hub.position.y = this.wheelRadius + travelOffset;
     };
     setWheelTravel(this.wheelHubs.FL, hFL);

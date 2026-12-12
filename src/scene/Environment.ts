@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BoundingBox2D } from './PlayerCharacter';
 import { CrimeSceneDecorators } from './CrimeSceneDecorators';
 import { TownEnvironment } from './TownEnvironment';
+import { MountainOffroad } from './MountainOffroad';
 import { ModelLoader } from './ModelLoader';
 import { Textures } from './Textures';
 
@@ -17,6 +18,7 @@ export class Environment {
   public southWallMat!: THREE.MeshStandardMaterial;
   public roofGroup: THREE.Group = new THREE.Group();
   public town: TownEnvironment;
+  public mountain: MountainOffroad;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -24,6 +26,8 @@ export class Environment {
     this.buildGrayboxWorld();
     this.town = new TownEnvironment(this.scene, ModelLoader.getInstance());
     this.colliders.push(...this.town.colliders);
+    this.mountain = new MountainOffroad(this.scene);
+    this.colliders.push(...this.mountain.colliders);
   }
 
   /**
@@ -99,20 +103,39 @@ export class Environment {
     }
 
     // 6. Raised Concrete Sidewalks around all 4 City Blocks & Outer Perimeter (1.6m collars)
+    // Skip East outer sidewalk opening at Oakridge Blvd exit (z in [21.0, 27.0])
     const inNWWalk = x >= -27.0 && x <= 11.0 && z >= -3.5 && z <= 21.0 && (x <= -25.4 || x >= 9.4 || z <= -1.9 || z >= 19.4);
     const inNEWalk = x >= 17.0 && x <= 31.0 && z >= -3.5 && z <= 21.0 && (x <= 18.6 || x >= 29.4 || z <= -1.9 || z >= 19.4);
     const inSWWalk = x >= -27.0 && x <= 11.0 && z >= -25.0 && z <= -9.5 && (x <= -25.4 || x >= 9.4 || z <= -23.4 || z >= -11.1);
     const inSEWalk = x >= 17.0 && x <= 31.0 && z >= -25.0 && z <= -9.5 && (x <= 18.6 || x >= 29.4 || z <= -23.4 || z >= -11.1);
+    const onEastExitRoad = x >= 37.0 && x <= 47.0 && z >= 21.0 && z <= 27.0;
+    if (onEastExitRoad) {
+      return Math.max(0.03, this.mountain.getGroundHeight(x, z, currentY));
+    }
+
     const onOuterWalk = (
       (x >= -34.6 && x <= 38.6 && (z >= 27.0 && z <= 28.6 || z >= -32.6 && z <= -31.0)) ||
-      (z >= -32.6 && z <= 28.6 && (x >= -34.6 && x <= -33.0 || x >= 37.0 && x <= 38.6))
+      (z >= -32.6 && z <= 28.6 && (x >= -34.6 && x <= -33.0 || (x >= 37.0 && x <= 38.6 && (z < 21.0 || z > 27.0))))
     );
     if (inNWWalk || inNEWalk || inSWWalk || inSEWalk || onOuterWalk) {
       return 0.10;
     }
 
-    // 7. Exterior Yard & Empty Plot Turf
-    return 0.0;
+    // 7. Mountain & Offroad Ridge Region outside the flat city meadow
+    if (x > 53.5 || x < -53.5 || z > 48.5 || z < -52.5 || (x >= 38.6 && z >= 19.5 && z <= 28.5)) {
+      return this.mountain.getGroundHeight(x, z, currentY);
+    }
+
+    // 8. Exterior Yard & Empty Plot Turf
+    return Math.max(0.0, this.mountain.getGroundHeight(x, z, currentY));
+  }
+
+  public isOffroadSurface(x: number, z: number): boolean {
+    return this.mountain.isOffroadSurface(x, z);
+  }
+
+  public update(elapsedSeconds: number, delta: number): void {
+    this.mountain.update(elapsedSeconds, delta);
   }
 
   /**

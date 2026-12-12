@@ -898,4 +898,57 @@ sfx.setMuted(true);
 sfx.stopEngineAudio();
 console.log('✓ Directional collision-point headlight/taillight damage & SoundEffects API verified.');
 
+// 21. Test Pinecrest Mountain Ridge, Canyon Bridge & Offroad Car Driveability
+console.log('Testing Pinecrest Mountain Ridge & Offroad Vehicle Driveability...');
+const trailheadY = env.getGroundHeight(42.0, 24.0, 0);
+const bridgeDeckY = env.getGroundHeight(70.5, 25.0, 2.5);
+const creekUnderBridgeY = env.getGroundHeight(70.5, 25.0, 0.0);
+const summitY = env.getGroundHeight(192.0, 14.0, 25.0);
+const highPeakY = env.getGroundHeight(225.0, 75.0, 0);
+
+if (Math.abs(trailheadY - 0.03) > 0.15) {
+  throw new Error(`Expected smooth Oakridge trailhead exit elevation ~0.03m, got ${trailheadY.toFixed(2)}m`);
+}
+if (Math.abs(bridgeDeckY - 2.75) > 0.05) {
+  throw new Error(`Expected Canyon Bridge deck at 2.75m, got ${bridgeDeckY.toFixed(2)}m`);
+}
+if (creekUnderBridgeY >= 0.0) {
+  throw new Error(`Expected carved creek gorge beneath bridge (< 0m), got ${creekUnderBridgeY.toFixed(2)}m`);
+}
+if (summitY < 22.0) {
+  throw new Error(`Expected Eagle's Crest summit overlook elevation >= 22m, got ${summitY.toFixed(2)}m`);
+}
+if (highPeakY < 20.0) {
+  throw new Error(`Expected flanking alpine peaks >= 20m, got ${highPeakY.toFixed(2)}m`);
+}
+
+// Drive Trailhead 4x4 SUV across the East Exit, UP the ramp, and ON TOP OF the Canyon Bridge (must NOT go under!)
+const rangerSuv = env.town.cars.find(c => c.id === 'car_ridge_ranger_suv');
+if (!rangerSuv) {
+  throw new Error('Expected Pinecrest Trailhead 4x4 SUV (car_ridge_ranger_suv) to exist!');
+}
+rangerSuv.setOccupied(true);
+rangerSuv.setInputs(true, false, false, false, false);
+let minYOnBridge = Infinity;
+let crossedMidBridge = false;
+for (let i = 0; i < 110; i++) {
+  rangerSuv.update(0.05, env.colliders, envGroundSampler, [], (x, z) => env.isOffroadSurface(x, z));
+  if (rangerSuv.position.x >= 65.0 && rangerSuv.position.x <= 76.0) {
+    crossedMidBridge = true;
+    minYOnBridge = Math.min(minYOnBridge, rangerSuv.position.y);
+  }
+}
+rangerSuv.setOccupied(false);
+
+if (!crossedMidBridge || minYOnBridge < 2.55 || rangerSuv.position.x < 78.0) {
+  throw new Error(
+    `Expected Trailhead SUV to drive OVER the opaque Canyon Bridge (y ~ 2.75m), not under! ` +
+    `crossedMidBridge=${crossedMidBridge}, minYOnBridge=${minYOnBridge.toFixed(2)}m, finalPos=(${rangerSuv.position.x.toFixed(2)}, ${rangerSuv.position.y.toFixed(2)}, ${rangerSuv.position.z.toFixed(2)})`
+  );
+}
+console.log(
+  `✓ Offroad Mountain Ridge verified: Trailhead=${trailheadY.toFixed(2)}m, Bridge=${bridgeDeckY.toFixed(2)}m ` +
+  `(Gorge=${creekUnderBridgeY.toFixed(2)}m), Summit=${summitY.toFixed(2)}m, SUV crossed bridge at minY=${minYOnBridge.toFixed(2)}m -> (${rangerSuv.position.x.toFixed(1)}, y=${rangerSuv.position.y.toFixed(2)}m).`
+);
+
 console.log('--- ALL CHARACTER LOCOMOTION & VISUALS TESTS PASSED SUCCESSFULLY! ---');

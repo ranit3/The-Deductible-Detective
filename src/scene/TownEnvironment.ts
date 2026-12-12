@@ -59,8 +59,8 @@ export class TownEnvironment {
       metalness: 0.02
     });
 
-    const townGround = new THREE.Mesh(new THREE.BoxGeometry(115, 0.4, 105), grassMat);
-    townGround.position.set(2, -0.22, -2);
+    const townGround = new THREE.Mesh(new THREE.BoxGeometry(109, 0.4, 105), grassMat);
+    townGround.position.set(-1, -0.22, -2);
     townGround.receiveShadow = true;
     this.scene.add(townGround);
   }
@@ -212,10 +212,27 @@ export class TownEnvironment {
     outerW.receiveShadow = true;
     this.scene.add(outerW);
 
-    const outerE = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.10, 61.2), sidewalkMat);
-    outerE.position.set(37.8, 0.05, -2.0);
-    outerE.receiveShadow = true;
-    this.scene.add(outerE);
+    // Split East outer sidewalk around Oakridge Blvd exit (z in [21.0, 27.0]) so road connects cleanly to Mountain Pass
+    const outerESouth = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.10, 53.6), sidewalkMat);
+    outerESouth.position.set(37.8, 0.05, -5.8);
+    outerESouth.receiveShadow = true;
+    this.scene.add(outerESouth);
+
+    const outerENorth = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.10, 1.6), sidewalkMat);
+    outerENorth.position.set(37.8, 0.05, 27.8);
+    outerENorth.receiveShadow = true;
+    this.scene.add(outerENorth);
+
+    // Oakridge Blvd East Asphalt Apron extending smoothly to Mountain Trailhead (x = 37 -> 47)
+    const eastExitMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createAsphaltTexture(3, 3),
+      roughness: 0.88
+    });
+    const eastExitRoad = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.06, 6.0), eastExitMat);
+    eastExitRoad.position.set(42.0, 0.03, 24.0);
+    eastExitRoad.receiveShadow = true;
+    this.scene.add(eastExitRoad);
   }
 
   /**
@@ -491,6 +508,14 @@ export class TownEnvironment {
         bodyType: 'suv',
         position: [32.6, 0.03, -16.5],
         heading: Math.PI
+      },
+      {
+        id: 'car_ridge_ranger_suv',
+        name: 'Pinecrest Trailhead 4x4 SUV',
+        modelKey: 'car_suv_green',
+        bodyType: 'suv',
+        position: [41.5, 0.03, 22.3],
+        heading: Math.PI / 2 // Parked at Oakridge East Trailhead facing Mountain Bridge & Ridge
       },
       // Small Hatchbacks
       {

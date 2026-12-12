@@ -384,4 +384,99 @@ export class Textures {
       }
     }, 1, 3);
   }
+
+  /**
+   * Furrowed pine & spruce bark texture with lichen flecks.
+   */
+  public static createMountainBarkTexture(rx: number = 1, ry: number = 3): THREE.CanvasTexture | null {
+    return this.makeCanvas('mountain_bark', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#3B281E';
+      ctx.fillRect(0, 0, w, h);
+
+      for (let i = 0; i < 65; i++) {
+        const x = (i * 41) % w;
+        const y = (i * 73) % h;
+        const bw = 6 + (i % 10);
+        const bh = 28 + (i % 46);
+        ctx.fillStyle = i % 3 === 0 ? '#271A13' : (i % 2 === 0 ? '#4E3528' : '#5B4030');
+        ctx.fillRect(x, y, bw, bh);
+        ctx.fillRect(x, y - h, bw, bh);
+      }
+
+      // Subtle vertical bark fissures
+      ctx.strokeStyle = 'rgba(15, 10, 8, 0.55)';
+      ctx.lineWidth = 2;
+      for (let x = 8; x < w; x += 14) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.bezierCurveTo(x + 4, h * 0.33, x - 4, h * 0.66, x, h);
+        ctx.stroke();
+      }
+
+      // Faint sage moss / lichen patches
+      ctx.fillStyle = 'rgba(101, 134, 84, 0.24)';
+      for (let i = 0; i < 24; i++) {
+        ctx.beginPath();
+        ctx.arc((i * 89) % w, (i * 53) % h, 3 + (i % 5), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }, rx, ry);
+  }
+
+  /**
+   * Weathered cedar/oak bridge deck & guardrail timber texture.
+   */
+  public static createWeatheredTimberTexture(rx: number = 2, ry: number = 1): THREE.CanvasTexture | null {
+    return this.makeCanvas('weathered_timber', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#6B5340';
+      ctx.fillRect(0, 0, w, h);
+
+      for (let y = 0; y < h; y += 32) {
+        ctx.fillStyle = y % 64 === 0 ? '#785E49' : '#5D4736';
+        ctx.fillRect(0, y, w, 30);
+        ctx.fillStyle = '#291D15';
+        ctx.fillRect(0, y + 30, w, 2);
+
+        // Wood grain streaks
+        ctx.strokeStyle = 'rgba(40, 26, 18, 0.32)';
+        ctx.lineWidth = 1.5;
+        for (let g = 4; g < 28; g += 6) {
+          ctx.beginPath();
+          ctx.moveTo(0, y + g);
+          ctx.quadraticCurveTo(w * 0.5, y + g + ((g % 12) - 4), w, y + g);
+          ctx.stroke();
+        }
+      }
+    }, rx, ry);
+  }
+
+  /**
+   * National Park / Ridge Trailhead wooden signboard texture.
+   */
+  public static createTrailSignTexture(title: string, subtitle: string, accent: string = '#F59E0B'): THREE.CanvasTexture | null {
+    return this.makeCanvas(`trail_sign_${title}_${subtitle}`, 512, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#2D1E14';
+      ctx.fillRect(0, 0, w, h);
+
+      // Grain lines
+      ctx.strokeStyle = 'rgba(20, 12, 8, 0.35)';
+      ctx.lineWidth = 2;
+      for (let y = 12; y < h; y += 16) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(14, 14, w - 28, h - 28);
+
+      ctx.fillStyle = '#FEF3C7';
+      ctx.font = 'bold 34px "Georgia", serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(title, w / 2, 108);
+
+      ctx.fillStyle = accent;
+      ctx.font = 'bold 21px "Segoe UI", sans-serif';
+      ctx.fillText(subtitle, w / 2, 166);
+    }, 1, 1);
+  }
 }

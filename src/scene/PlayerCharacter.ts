@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { WORLD_BOUNDS } from './MountainOffroad';
 
 export interface BoundingBox2D {
   minX: number;
@@ -568,9 +569,9 @@ export class PlayerCharacter {
           }
         }
 
-        // Clamp to expanded city road network bounds
-        this.position.x = Math.max(-40, Math.min(40, nextX));
-        this.position.z = Math.max(-36, Math.min(33, nextZ));
+        // Clamp to expanded city + mountain offroad world bounds
+        this.position.x = Math.max(WORLD_BOUNDS.minX - 1, Math.min(WORLD_BOUNDS.maxX + 1, nextX));
+        this.position.z = Math.max(WORLD_BOUNDS.minZ - 1, Math.min(WORLD_BOUNDS.maxZ + 1, nextZ));
 
         // Smooth rotation to face movement heading
         const targetAngle = Math.atan2(moveDir.x, moveDir.z);
