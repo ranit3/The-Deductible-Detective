@@ -7,6 +7,7 @@ import { NPCClaimant } from './NPCClaimant';
 import { PlayerCharacter } from './PlayerCharacter';
 import { InteractionRaycaster, RaycastHitInfo } from './InteractionRaycaster';
 import { DecorativePhysics } from './DecorativePhysics';
+import { DrivableCar } from './DrivableCar';
 
 /**
  * LAYER 2: 3D SCENE MANAGER
@@ -42,10 +43,13 @@ export class SceneManager {
   private activeClues: Clue[] = [];
   private dustPoints: THREE.Points | null = null;
   private centerRaycaster = new THREE.Raycaster();
+  public activeCar: DrivableCar | null = null;
 
   // Callbacks for spatial game events
   public onNearClue: ((clue: Clue | null) => void) | null = null;
   public onNearNPC: ((isNear: boolean, npcName: string) => void) | null = null;
+  public onNearCar: ((car: DrivableCar | null) => void) | null = null;
+  public onDrivingUpdate: ((car: DrivableCar | null, speedKmh: number) => void) | null = null;
   public onClueHovered: ((hit: RaycastHitInfo | null, screenX: number, screenY: number) => void) | null = null;
   public onClueClicked: ((clueId: string, hit: RaycastHitInfo) => void) | null = null;
   public onCameraAimUpdate: ((clue: Clue | null) => void) | null = null;
@@ -245,6 +249,56 @@ export class SceneManager {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   }
 
+  /**
+   * Finds the nearest drivable vehicle within boarding distance (3.2m) of the detective.
+   */
+  public findNearestCar(maxDist: number = 3.2): DrivableCar | null {
+    const cars = this.environment.town?.cars || [];
+    let best: DrivableCar | null = null;
+    let minDist = maxDist;
+    for (const car of cars) {
+      const d = Math.hypot(car.position.x - this.player.position.x, car.position.z - this.player.position.z);
+      if (d < minDist) {
+        minDist = d;
+        best = car;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Enters the nearest drivable car or exits the currently occupied car onto the driver's side.
+   */
+  public toggleEnterExitCar(): { action: 'entered' | 'exited' | 'none'; car: DrivableCar | null } {
+    if (this.activeCar) {
+      const car = this.activeCar;
+      car.setOccupied(false);
+      const exitPos = car.getExitPosition();
+      const groundY = this.environment.getGroundHeight(exitPos.x, exitPos.z, 0);
+      this.player.setPosition(exitPos.x, groundY, exitPos.z);
+      this.player.group.visible = true;
+      this.activeCar = null;
+      this.orbitControls.enabled = true;
+      if (this.onDrivingUpdate) this.onDrivingUpdate(null, 0);
+      return { action: 'exited', car };
+    }
+
+    const nearCar = this.findNearestCar(3.2);
+    if (!nearCar) {
+      return { action: 'none', car: null };
+    }
+
+    this.activeCar = nearCar;
+    nearCar.setOccupied(true);
+    this.isFPP = false;
+    this.player.setFirstPerson(false);
+    this.player.group.visible = false;
+    this.orbitControls.enabled = true;
+    if (this.onModeChange) this.onModeChange(false);
+    if (this.onDrivingUpdate) this.onDrivingUpdate(nearCar, nearCar.getSpeedKmh());
+    return { action: 'entered', car: nearCar };
+  }
+
   private animate(now: number) {
     if (!this.isRunning) return;
     requestAnimationFrame(this.animate.bind(this));
@@ -252,40 +306,56 @@ export class SceneManager {
     const delta = Math.min((now - this.lastTime) / 1000, 0.1);
     this.lastTime = now;
 
-    // 1. Update Player Locomotion, Jumping & Elevation
     const groundHeightFn = (x: number, z: number, currentY?: number) => this.environment.getGroundHeight(x, z, currentY);
-    this.player.update(delta, this.camera, this.environment.colliders, true, groundHeightFn);
+    const cars = this.environment.town?.cars || [];
 
-    // 2. Dynamic Adaptive Camera (Interior Diorama vs Exterior Porch)
+    // 1. Update Drivable Vehicles in Town
+    for (const car of cars) {
+      const otherCarColliders = cars.filter(c => c !== car).map(c => c.getCollider());
+      car.update(delta, [...this.environment.colliders, ...otherCarColliders], groundHeightFn);
+    }
+
+    // 2. Update Player Locomotion OR Sync Position to Driven Car
+    if (this.activeCar) {
+      this.player.position.copy(this.activeCar.position);
+      if (this.onNearCar) this.onNearCar(null);
+      if (this.onDrivingUpdate) this.onDrivingUpdate(this.activeCar, this.activeCar.getSpeedKmh());
+    } else {
+      const parkedCarColliders = cars.map(c => c.getCollider());
+      this.player.update(delta, this.camera, [...this.environment.colliders, ...parkedCarColliders], true, groundHeightFn);
+      if (this.onNearCar) this.onNearCar(this.findNearestCar(3.2));
+    }
+
+    // 3. Dynamic Adaptive Camera (Driving Chase Cam vs FPP Room vs 2.5D Exterior)
     this.updateDynamicCamera(delta);
 
-    // 3. Update Clue Markers & Proximity Detection
-    const nearbyClue = this.clueMarkers.update(now * 0.001, this.player.position);
+    // 4. Update Clue Markers & Proximity Detection (disabled while inside car)
+    const nearbyClue = this.activeCar ? null : this.clueMarkers.update(now * 0.001, this.player.position);
     if (this.onNearClue) {
       this.onNearClue(nearbyClue);
     }
 
-    // 4. Update NPC Claimant Proximity
-    const isNearNPC = this.claimantNPC.update(now * 0.001, this.player.position);
+    // 5. Update NPC Claimant Proximity
+    const isNearNPC = this.activeCar ? false : this.claimantNPC.update(now * 0.001, this.player.position);
     if (this.onNearNPC) {
       this.onNearNPC(isNearNPC, this.claimantNPC.name);
     }
 
-    // 5. Update Decorative Rapier Physics (Step 8)
+    // 6. Update Decorative Rapier Physics (Step 8)
     this.physics.update(delta, this.player.position);
 
-    // 5b. Drift atmospheric dust motes gently
+    // 6b. Drift atmospheric dust motes gently
     if (this.dustPoints) {
       this.dustPoints.rotation.y = now * 0.00004;
       this.dustPoints.position.y = Math.sin(now * 0.001) * 0.08;
     }
 
-    // 5c. Notify Camera Viewfinder aim target if subscribed
+    // 6c. Notify Camera Viewfinder aim target if subscribed
     if (this.onCameraAimUpdate) {
       this.onCameraAimUpdate(this.findClueInViewfinder());
     }
 
-    // 6. Render
+    // 7. Render
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -332,6 +402,24 @@ export class SceneManager {
    *  - Third-Person Perspective (TPP) when outside on street/porch/stairs/rooftop
    */
   private updateDynamicCamera(delta: number) {
+    // --- VEHICLE CHASE CAMERA MODE ---
+    if (this.activeCar) {
+      const fwd = this.activeCar.getForwardDirection();
+      const targetCamPos = this.activeCar.position
+        .clone()
+        .addScaledVector(fwd, -8.2)
+        .add(new THREE.Vector3(0, 5.2, 0));
+      const targetLookAt = this.activeCar.position
+        .clone()
+        .addScaledVector(fwd, 2.5)
+        .add(new THREE.Vector3(0, 1.0, 0));
+
+      this.camera.position.lerp(targetCamPos, Math.min(1.0, 5.5 * delta));
+      this.orbitControls.target.lerp(targetLookAt, Math.min(1.0, 8.5 * delta));
+      this.orbitControls.update();
+      return;
+    }
+
     const isInsideRoom = this.player.position.z > 0.8 && Math.abs(this.player.position.x) < 5.0 && this.player.position.y < 2.0;
     const shouldBeFPP = isInsideRoom && this.cameraModePreference === 'auto';
 

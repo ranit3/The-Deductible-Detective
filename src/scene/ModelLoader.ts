@@ -233,7 +233,11 @@ export class ModelLoader {
       case 'park_bench':
         return this.createParkBench();
       case 'car_sedan':
-        return this.createCarSedan();
+        return this.createCarSedan('red');
+      case 'car_sedan_navy':
+        return this.createCarSedan('navy');
+      case 'car_sedan_cream':
+        return this.createCarSedan('cream');
       case 'mailbox':
         return this.createMailbox();
       default:
@@ -864,16 +868,34 @@ export class ModelLoader {
   }
 
   /**
-   * Low-Poly Stylized Sedan Car (Sculpted hood, bumpers, headlights, taillights, hubcaps)
+   * Low-Poly Stylized Sedan Car (Sculpted hood, bumpers, headlights, brake lights, articulated steering & wheels)
    */
-  private createCarSedan(): THREE.Group {
+  private createCarSedan(variant: 'red' | 'navy' | 'cream' = 'red'): THREE.Group {
     const root = new THREE.Group();
+    const colorMap = {
+      red: 0xDC2626,
+      navy: 0x1E3A8A,
+      cream: 0xF59E0B
+    };
+    const bodyMat = new THREE.MeshStandardMaterial({ color: colorMap[variant], roughness: 0.25, metalness: 0.45 });
 
     // Lower Chassis
-    const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.50, 3.85), this.palette.carBodyRed);
+    const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.50, 3.85), bodyMat);
     lowerBody.position.y = 0.52;
     lowerBody.castShadow = true;
     root.add(lowerBody);
+
+    // Detective Gold Side Stripe for Bureau Cruiser
+    if (variant === 'navy') {
+      [-0.93, 0.93].forEach(sx => {
+        const stripe = new THREE.Mesh(
+          new THREE.BoxGeometry(0.02, 0.12, 3.4),
+          new THREE.MeshStandardMaterial({ color: 0xFBBF24, roughness: 0.3, metalness: 0.6 })
+        );
+        stripe.position.set(sx, 0.54, 0);
+        root.add(stripe);
+      });
+    }
 
     // Chrome Front & Rear Bumpers
     [-1.95, 1.95].forEach(bz => {
@@ -882,8 +904,8 @@ export class ModelLoader {
       root.add(bumper);
     });
 
-    // Cabin / Greenhouse (slightly tapered look)
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.58, 1.95), this.palette.carBodyRed);
+    // Cabin / Greenhouse
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.58, 1.95), bodyMat);
     cabin.position.set(0, 1.04, -0.22);
     cabin.castShadow = true;
     root.add(cabin);
@@ -904,33 +926,59 @@ export class ModelLoader {
     grille.position.set(0, 0.52, 1.94);
     root.add(grille);
 
-    [-0.64, 0.64].forEach(lx => {
+    const brakeMat = new THREE.MeshStandardMaterial({
+      color: 0xDC2626,
+      emissive: 0xEF4444,
+      emissiveIntensity: 0.25,
+      roughness: 0.3
+    });
+
+    [-0.64, 0.64].forEach((lx, idx) => {
       const hl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.06), this.palette.lampGlow);
       hl.position.set(lx, 0.56, 1.94);
       root.add(hl);
 
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.06), this.palette.hydrantRed);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.06), brakeMat);
+      tl.name = `taillight_${idx}`;
       tl.position.set(lx, 0.58, -1.94);
       root.add(tl);
     });
 
-    // 4 Wheels with Silver Alloy Hubcaps
-    [
-      [-0.95, 0.32, -1.15],
-      [0.95, 0.32, -1.15],
-      [-0.95, 0.32, 1.15],
-      [0.95, 0.32, 1.15]
-    ].forEach(([tx, ty, tz]) => {
+    // 4 Articulated Wheels (Front wheels sit inside steering knuckles)
+    const wheelSpecs: Array<{ name: string; steerName?: string; x: number; y: number; z: number }> = [
+      { name: 'wheelRL', x: -0.95, y: 0.32, z: -1.15 },
+      { name: 'wheelRR', x: 0.95, y: 0.32, z: -1.15 },
+      { name: 'wheelFL', steerName: 'steerFL', x: -0.95, y: 0.32, z: 1.15 },
+      { name: 'wheelFR', steerName: 'steerFR', x: 0.95, y: 0.32, z: 1.15 }
+    ];
+
+    wheelSpecs.forEach(ws => {
+      const wheelPivot = new THREE.Group();
+      wheelPivot.name = ws.name;
+
       const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 14), this.palette.carTire);
       tire.rotation.z = Math.PI / 2;
-      tire.position.set(tx, ty, tz);
       tire.castShadow = true;
-      root.add(tire);
+      wheelPivot.add(tire);
 
       const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.24, 12), this.palette.metalChrome);
       hub.rotation.z = Math.PI / 2;
-      hub.position.set(tx, ty, tz);
-      root.add(hub);
+      wheelPivot.add(hub);
+
+      // Spoke bar so wheel rotation is clearly visible!
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.28, 0.05), this.palette.metalIron);
+      wheelPivot.add(spoke);
+
+      if (ws.steerName) {
+        const steerPivot = new THREE.Group();
+        steerPivot.name = ws.steerName;
+        steerPivot.position.set(ws.x, ws.y, ws.z);
+        steerPivot.add(wheelPivot);
+        root.add(steerPivot);
+      } else {
+        wheelPivot.position.set(ws.x, ws.y, ws.z);
+        root.add(wheelPivot);
+      }
     });
 
     return root;

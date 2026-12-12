@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ModelLoader } from './ModelLoader';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
+import { DrivableCar } from './DrivableCar';
 
 /**
  * LAYER 2: TOWN ENVIRONMENT (KENNEY CITY KITS LAYOUT)
@@ -15,6 +16,7 @@ export class TownEnvironment {
   private scene: THREE.Scene;
   private modelLoader: ModelLoader;
   public colliders: BoundingBox2D[] = [];
+  public cars: DrivableCar[] = [];
 
   constructor(scene: THREE.Scene, modelLoader: ModelLoader) {
     this.scene = scene;
@@ -413,15 +415,48 @@ export class TownEnvironment {
     });
     this.scene.add(mailbox);
 
-    // 5. Parked Red Town Sedan in Case 1 Driveway
-    const car = this.modelLoader.instantiate('car_sedan', {
-      position: [-10.2, 0.05, -0.6],
-      rotation: [0, 0, 0],
+    // 5. Drivable Vehicles across the Town
+    // A. Claims Bureau Inspector Cruiser (Navy/Gold) parked along Main Street curb
+    const cruiserModel = this.modelLoader.instantiate('car_sedan_navy', {
       castShadow: true,
       receiveShadow: true
     });
-    this.scene.add(car);
-    this.colliders.push({ minX: -11.4, maxX: -9.0, minZ: -2.8, maxZ: 1.6 });
+    this.scene.add(cruiserModel);
+    this.cars.push(new DrivableCar({
+      id: 'car_bureau_cruiser',
+      name: 'Claims Bureau Inspector Cruiser',
+      model: cruiserModel,
+      position: [-4.2, 0.03, -4.8],
+      heading: Math.PI / 2 // Facing East along Main Street
+    }));
+
+    // B. Claimant's Red Town Sedan parked in Case 1 Driveway
+    const drivewayCarModel = this.modelLoader.instantiate('car_sedan', {
+      castShadow: true,
+      receiveShadow: true
+    });
+    this.scene.add(drivewayCarModel);
+    this.cars.push(new DrivableCar({
+      id: 'car_driveway_sedan',
+      name: "Pierre's Red Sedan",
+      model: drivewayCarModel,
+      position: [-10.2, 0.04, -0.6],
+      heading: Math.PI // Facing South out of driveway toward Main Street
+    }));
+
+    // C. Amber Town Coupe parked along Boulevard de l'Étoile
+    const avenueCarModel = this.modelLoader.instantiate('car_sedan_cream', {
+      castShadow: true,
+      receiveShadow: true
+    });
+    this.scene.add(avenueCarModel);
+    this.cars.push(new DrivableCar({
+      id: 'car_avenue_coupe',
+      name: 'Amber Town Sedan',
+      model: avenueCarModel,
+      position: [15.2, 0.03, -15.0],
+      heading: 0 // Facing North toward Crossroad
+    }));
 
     // 6. Street Name Signpost ("Rue de la Boulangerie / Blvd de l'Étoile")
     const signGroup = new THREE.Group();

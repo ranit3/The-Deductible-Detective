@@ -335,4 +335,54 @@ if (roadH !== 0.03) {
 }
 console.log(`✓ Town ground elevations verified: Sidewalk = ${sidewalkH.toFixed(2)}m, Main Street Road = ${roadH.toFixed(2)}m.`);
 
+// 10. Test Drivable Vehicles (Acceleration, Ackermann Steering, Braking, Exit)
+console.log('Testing Drivable Town Vehicles...');
+if (!env.town.cars || env.town.cars.length < 2) {
+  throw new Error(`Expected multiple drivable cars in TownEnvironment, found ${env.town.cars?.length}`);
+}
+
+const cruiser = env.town.cars[0];
+const startCarPos = cruiser.position.clone();
+const startHeading = cruiser.heading;
+
+// Enter vehicle
+cruiser.setOccupied(true);
+cruiser.setInputs(true, false, false, false, false); // Accelerate forward (W)
+for (let i = 0; i < 10; i++) {
+  cruiser.update(0.1, env.colliders, envGroundSampler);
+}
+
+if (cruiser.speed <= 0 || cruiser.position.distanceTo(startCarPos) < 1.0) {
+  throw new Error(`Expected drivable car to accelerate forward! speed=${cruiser.speed}, pos=${JSON.stringify(cruiser.position)}`);
+}
+console.log(`✓ Drivable car '${cruiser.name}' accelerated to ${cruiser.getSpeedKmh()} km/h.`);
+
+// Steer left (A) while driving forward
+cruiser.setInputs(true, false, true, false, false);
+for (let i = 0; i < 5; i++) {
+  cruiser.update(0.1, env.colliders, envGroundSampler);
+}
+if (cruiser.heading <= startHeading || cruiser.steerAngle <= 0) {
+  throw new Error(`Expected pressing A to steer left (+heading & +steerAngle)! heading=${cruiser.heading}, steer=${cruiser.steerAngle}`);
+}
+console.log(`✓ Ackermann steering verified: Front wheels turned (${cruiser.steerAngle.toFixed(2)} rad) & heading shifted.`);
+
+// Handbrake stop (Space)
+cruiser.setInputs(false, false, false, false, true);
+for (let i = 0; i < 15; i++) {
+  cruiser.update(0.1, env.colliders, envGroundSampler);
+}
+if (cruiser.speed !== 0) {
+  throw new Error(`Expected handbrake to bring car to full stop, speed=${cruiser.speed}`);
+}
+console.log('✓ Handbrake brought vehicle to complete stop (0 km/h).');
+
+// Exit driver-side offset
+const exitPos = cruiser.getExitPosition();
+if (exitPos.distanceTo(cruiser.position) < 1.0) {
+  throw new Error('Driver exit position too close to car center');
+}
+cruiser.setOccupied(false);
+console.log(`✓ Driver-side exit offset verified (${exitPos.x.toFixed(2)}, ${exitPos.z.toFixed(2)}).`);
+
 console.log('--- ALL CHARACTER LOCOMOTION & VISUALS TESTS PASSED SUCCESSFULLY! ---');

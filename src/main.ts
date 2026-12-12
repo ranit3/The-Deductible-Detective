@@ -3,6 +3,7 @@ import { CaseManager } from './logic/CaseManager';
 import { Clue } from './logic/types';
 import { SceneManager } from './scene/SceneManager';
 import { RaycastHitInfo } from './scene/InteractionRaycaster';
+import { DrivableCar } from './scene/DrivableCar';
 import { UIManager } from './ui/UIManager';
 
 // Import CSS
@@ -29,6 +30,7 @@ class App {
   private currentNearClue: Clue | null = null;
   private isNearNPC: boolean = false;
   private nearNPCName: string = '';
+  private currentNearCar: DrivableCar | null = null;
   private hoveredClueHit: RaycastHitInfo | null = null;
 
   constructor() {
@@ -76,6 +78,15 @@ class App {
       this.isNearNPC = isNear;
       this.nearNPCName = name;
       this.updateInteractionPrompt();
+    };
+
+    this.sceneManager.onNearCar = (car) => {
+      this.currentNearCar = car;
+      this.updateInteractionPrompt();
+    };
+
+    this.sceneManager.onDrivingUpdate = (car, speedKmh) => {
+      this.ui.updateDrivingHUD(car ? car.name : null, speedKmh);
     };
 
     // Step 4: Raycasted Hover & Click Clue Interaction
@@ -185,6 +196,7 @@ class App {
     // City Map Dispatch Event (Treat City as a Menu)
     this.ui.cityMapView.onDispatchCase = (selectedCase) => {
       this.sound.playPageFlip();
+      if (this.sceneManager.activeCar) this.sceneManager.toggleEnterExitCar();
       this.ui.hideClueCard();
       this.caseManager.selectCaseById(selectedCase.id);
       this.sceneManager.setupCaseScene(selectedCase.claimantName, selectedCase.clues);
@@ -202,6 +214,7 @@ class App {
     };
 
     this.ui.scoreView.onRetryCase = () => {
+      if (this.sceneManager.activeCar) this.sceneManager.toggleEnterExitCar();
       this.ui.hideClueCard();
       this.caseManager.restartCurrentCase();
       const current = this.caseManager.getCurrentCase();
@@ -211,7 +224,7 @@ class App {
   }
 
   private updateInteractionPrompt() {
-    if (this.ui.isAnyModalOpen()) {
+    if (this.ui.isAnyModalOpen() || this.sceneManager.activeCar) {
       this.ui.showPrompt(false);
       return;
     }
@@ -231,6 +244,11 @@ class App {
       this.ui.showPrompt(
         true,
         `<span class="kbd">E</span> Question Insured: <strong>${this.nearNPCName}</strong>`
+      );
+    } else if (this.currentNearCar) {
+      this.ui.showPrompt(
+        true,
+        `<span class="kbd">F</span> Drive Vehicle: <strong>${this.currentNearCar.name}</strong>`
       );
     } else {
       this.ui.showPrompt(false);
@@ -285,6 +303,26 @@ class App {
       // 3. Toggle Camera Perspective (V)
       else if (e.code === 'KeyV') {
         this.ui.onToggleView?.();
+      }
+
+      // 3b. Enter or Exit Vehicle (F)
+      else if (e.code === 'KeyF') {
+        const res = this.sceneManager.toggleEnterExitCar();
+        if (res.action === 'entered' && res.car) {
+          this.sound.playCarStart();
+          this.ui.hideClueCard();
+          this.ui.showToast(`🚗 Driving ${res.car.name} • [WASD] Drive • [Space] Brake • [H] Horn • [F] Exit`);
+          this.updateInteractionPrompt();
+        } else if (res.action === 'exited' && res.car) {
+          this.sound.playPageFlip();
+          this.ui.showToast(`🚶 Exited ${res.car.name}`);
+          this.updateInteractionPrompt();
+        }
+      }
+
+      // 3c. Car Horn while driving (H)
+      else if (e.code === 'KeyH' && this.sceneManager.activeCar) {
+        this.sound.playCarHorn();
       }
 
       // 4. Open Notebook (N)

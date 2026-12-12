@@ -817,4 +817,54 @@ body {
   gap: 8px;
 }
 
+/* DRIVING HUD SPEEDOMETER PILL */
+.driving-hud {
+  display: none;
+  position: fixed;
+  bottom: 64px;
+  right: 20px;
+  background: rgba(15, 23, 42, 0.90);
+  backdrop-filter: blur(8px);
+  color: #F8FAFC;
+  border: 2.5px solid #38BDF8;
+  border-radius: 14px;
+  padding: 10px 16px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.45);
+  z-index: 12;
+  min-width: 240px;
+}
+
+.driving-hud.active {
+  display: block;
+}
+
+.driving-hud-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.driving-car-name {
+  font-size: 11px;
+  font-weight: 900;
+  color: #38BDF8;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.driving-speed {
+  font-size: 20px;
+  font-weight: 900;
+  color: #FDE047;
+  font-variant-numeric: tabular-nums;
+}
+
+.driving-hints {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #CBD5E1;
+}
+
 

@@ -33,6 +33,7 @@ export class UIManager {
   private checklistEl: HTMLElement | null;
   private clueCardEl: HTMLElement | null;
   private reticleEl: HTMLElement | null;
+  private drivingHudEl: HTMLElement | null;
 
   public onToggleView?: () => void;
   public onOpenCameraClick?: () => void;
@@ -54,6 +55,7 @@ export class UIManager {
     this.checklistEl = document.getElementById('objectiveChecklist');
     this.clueCardEl = document.getElementById('clueInspectCard');
     this.reticleEl = document.getElementById('fppReticle');
+    this.drivingHudEl = document.getElementById('drivingHud');
 
     this.bindHUDControls();
   }
@@ -139,6 +141,22 @@ export class UIManager {
 
   public hideClueCard() {
     this.clueCardEl?.classList.remove('open');
+  }
+
+  public updateDrivingHUD(carName: string | null, speedKmh: number) {
+    if (!this.drivingHudEl) return;
+    if (!carName) {
+      this.drivingHudEl.classList.remove('active');
+      return;
+    }
+    this.drivingHudEl.classList.add('active');
+    this.drivingHudEl.innerHTML = `
+      <div class="driving-hud-top">
+        <span class="driving-car-name">🚗 ${carName}</span>
+        <span class="driving-speed">${speedKmh} <small style="font-size:11px; color:#94A3B8;">km/h</small></span>
+      </div>
+      <div class="driving-hints">[W/S] Drive &nbsp;•&nbsp; [A/D] Steer &nbsp;•&nbsp; [Space] Brake &nbsp;•&nbsp; [H] Horn &nbsp;•&nbsp; [F] Exit</div>
+    `;
   }
 
   public updateHUD() {
