@@ -66,6 +66,11 @@ export class Environment {
       return 0.10;
     }
 
+    // Case 1 Driveway slab at (-10.2, 0.04, -0.8), top surface 0.07:
+    if (x >= -12.1 && x <= -8.3 && z >= -3.5 && z <= 1.9) {
+      return 0.07;
+    }
+
     // 4. Speed Bumps on Roadways (Smooth cylindrical arc profile for car suspension)
     if (this.town?.speedBumps) {
       for (const sb of this.town.speedBumps) {

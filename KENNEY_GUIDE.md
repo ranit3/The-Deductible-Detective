@@ -87,3 +87,4 @@ public/
 ```
 
 When files exist at these paths, `ModelLoader.load()` will load the Kenney GLB meshes. When omitted, the built-in procedural fallbacks ensure everything renders immediately.
+

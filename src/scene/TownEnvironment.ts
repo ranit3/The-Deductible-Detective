@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ModelLoader } from './ModelLoader';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
-import { DrivableCar } from './DrivableCar';
+import { DrivableCar, CarBodyType } from './DrivableCar';
 
 export interface SpeedBumpZone {
   cx: number;
@@ -29,11 +29,11 @@ export class TownEnvironment {
   public colliders: BoundingBox2D[] = [];
   public cars: DrivableCar[] = [];
   public speedBumps: SpeedBumpZone[] = [
-    { cx: -15.5, cz: -6.5, axis: 'x', halfWidth: 0.65, length: 5.6, height: 0.14 },
-    { cx: 5.0, cz: -6.5, axis: 'x', halfWidth: 0.65, length: 5.6, height: 0.14 },
-    { cx: -8.0, cz: 24.0, axis: 'x', halfWidth: 0.65, length: 5.6, height: 0.14 },
-    { cx: 14.0, cz: 8.5, axis: 'z', halfWidth: 0.65, length: 5.6, height: 0.14 },
-    { cx: 14.0, cz: -17.5, axis: 'z', halfWidth: 0.65, length: 5.6, height: 0.14 }
+    { cx: -15.5, cz: -6.5, axis: 'x', halfWidth: 0.48, length: 5.4, height: 0.085 },
+    { cx: 5.0, cz: -6.5, axis: 'x', halfWidth: 0.48, length: 5.4, height: 0.085 },
+    { cx: -8.0, cz: 24.0, axis: 'x', halfWidth: 0.48, length: 5.4, height: 0.085 },
+    { cx: 14.0, cz: 8.5, axis: 'z', halfWidth: 0.48, length: 5.4, height: 0.085 },
+    { cx: 14.0, cz: -17.5, axis: 'z', halfWidth: 0.48, length: 5.4, height: 0.085 }
   ];
 
   constructor(scene: THREE.Scene, modelLoader: ModelLoader) {
@@ -225,33 +225,30 @@ export class TownEnvironment {
     const bumpMat = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.8 });
     const stripeMat = new THREE.MeshStandardMaterial({ color: 0xFACC15, roughness: 0.5 });
 
-    this.speedBumps.forEach(sb => {
+    this.speedBumps.forEach((sb, idx) => {
       const grp = new THREE.Group();
+      grp.name = `speedBump_${idx}`;
       grp.position.set(sb.cx, 0.03, sb.cz);
+      // Canonical bump spans X (across Z-running roads); rotate 90° around Y for X-running roads
+      grp.rotation.y = sb.axis === 'x' ? Math.PI / 2 : 0;
 
-      const bumpGeo = new THREE.CylinderGeometry(sb.halfWidth, sb.halfWidth, sb.length, 12, 1, false, 0, Math.PI);
+      // CylinderGeometry axis is Y (length), half-arc (0..PI) bulges in +X (halfWidth).
+      // Scale local X to exact bump height, then rotate +90° around Z so +X -> +Y (up) and Y -> -X (span).
+      const bumpGeo = new THREE.CylinderGeometry(sb.halfWidth, sb.halfWidth, sb.length, 14, 1, false, 0, Math.PI);
       const bump = new THREE.Mesh(bumpGeo, bumpMat);
-      bump.scale.set(1, sb.height / sb.halfWidth, 1);
+      bump.scale.set(sb.height / sb.halfWidth, 1, 1);
+      bump.rotation.z = Math.PI / 2;
       bump.castShadow = true;
       bump.receiveShadow = true;
-
-      if (sb.axis === 'x') {
-        // Road runs along X, speed bump ridge runs along Z
-        bump.rotation.x = Math.PI / 2;
-        bump.rotation.z = Math.PI / 2;
-      } else {
-        // Road runs along Z, speed bump ridge runs along X
-        bump.rotation.z = Math.PI / 2;
-      }
       grp.add(bump);
 
-      // Yellow visibility warning bars across bump
+      // Yellow visibility warning bars running cleanly across the bump crest
       for (let i = -2.0; i <= 2.0; i += 1.0) {
         const mark = new THREE.Mesh(
-          sb.axis === 'x' ? new THREE.BoxGeometry(0.45, 0.02, 0.32) : new THREE.BoxGeometry(0.32, 0.02, 0.45),
+          new THREE.BoxGeometry(0.28, 0.015, sb.halfWidth * 0.9),
           stripeMat
         );
-        mark.position.set(sb.axis === 'x' ? 0 : i, sb.height - 0.01, sb.axis === 'x' ? i : 0);
+        mark.position.set(i, sb.height - 0.002, 0);
         grp.add(mark);
       }
 
@@ -346,7 +343,7 @@ export class TownEnvironment {
   }
 
   /**
-   * Traffic Signals, Streetlights, Street Signs, Road Loop Trees & 3 Drivable Vehicles
+   * Traffic Signals, Streetlights, Street Signs, Road Loop Trees & Varied Drivable Vehicles (Sedans, SUVs, Hatchbacks)
    */
   private buildStreetFurniture() {
     // 1. 4-Way Traffic Signal Gantries at Central Crossroad (14, -6.5)
@@ -428,38 +425,111 @@ export class TownEnvironment {
     this.scene.add(this.modelLoader.instantiate('fire_hydrant', { position: [10.2, 0.10, -2.8], castShadow: true }));
     this.scene.add(this.modelLoader.instantiate('mailbox', { position: [2.2, 0.10, -2.6], castShadow: true }));
 
-    // 5. Drivable Vehicles Across the Road Network
-    // A. Claims Bureau Inspector Cruiser parked right outside Bakery on Main Street
-    const cruiserModel = this.modelLoader.instantiate('car_sedan_navy', { castShadow: true, receiveShadow: true });
-    this.scene.add(cruiserModel);
-    this.cars.push(new DrivableCar({
-      id: 'car_bureau_cruiser',
-      name: 'Claims Bureau Inspector Cruiser',
-      model: cruiserModel,
-      position: [-4.2, 0.03, -4.8],
-      heading: Math.PI / 2 // Facing East along Main Street toward speed bumps & crossroad!
-    }));
+    // 5. Drivable Vehicles Across the Road Network (Sedans, SUVs & Small Hatchbacks)
+    const vehicleFleet: Array<{
+      id: string;
+      name: string;
+      modelKey: string;
+      bodyType: CarBodyType;
+      position: [number, number, number];
+      heading: number;
+    }> = [
+      // Sedans
+      {
+        id: 'car_bureau_cruiser',
+        name: 'Claims Bureau Inspector Cruiser (Sedan)',
+        modelKey: 'car_sedan_navy',
+        bodyType: 'sedan',
+        position: [-4.2, 0.03, -4.8],
+        heading: Math.PI / 2 // Facing East along Main Street toward speed bumps & crossroad
+      },
+      {
+        id: 'car_driveway_sedan',
+        name: "Pierre's Sport Sedan",
+        modelKey: 'car_sedan',
+        bodyType: 'sedan',
+        position: [-10.2, 0.07, -0.6],
+        heading: Math.PI
+      },
+      {
+        id: 'car_avenue_coupe',
+        name: 'Amber Town Sedan',
+        modelKey: 'car_sedan_cream',
+        bodyType: 'sedan',
+        position: [15.4, 0.03, -13.2],
+        heading: 0
+      },
+      {
+        id: 'car_harbor_sedan',
+        name: 'Silver Executive Sedan',
+        modelKey: 'car_sedan_silver',
+        bodyType: 'sedan',
+        position: [2.0, 0.03, -26.4],
+        heading: Math.PI / 2
+      },
+      // SUVs
+      {
+        id: 'car_urban_suv',
+        name: 'Pearl Urban Crossover SUV',
+        modelKey: 'car_suv_white',
+        bodyType: 'suv',
+        position: [15.4, 0.03, 1.8],
+        heading: 0
+      },
+      {
+        id: 'car_trail_suv',
+        name: 'Highland Trail 4x4 SUV',
+        modelKey: 'car_suv_green',
+        bodyType: 'suv',
+        position: [-21.5, 0.03, -8.2],
+        heading: -Math.PI / 2
+      },
+      {
+        id: 'car_dockside_suv',
+        name: 'Dockside Patrol 4x4 SUV',
+        modelKey: 'car_suv_charcoal',
+        bodyType: 'suv',
+        position: [32.6, 0.03, -16.5],
+        heading: Math.PI
+      },
+      // Small Hatchbacks
+      {
+        id: 'car_bakery_hatch',
+        name: 'Mint City Hatchback',
+        modelKey: 'car_hatchback_mint',
+        bodyType: 'hatchback',
+        position: [-0.8, 0.03, -8.2],
+        heading: -Math.PI / 2
+      },
+      {
+        id: 'car_pocket_hatch',
+        name: 'Sunburst Pocket Hatchback',
+        modelKey: 'car_hatchback_yellow',
+        bodyType: 'hatchback',
+        position: [12.6, 0.03, 15.2],
+        heading: Math.PI
+      },
+      {
+        id: 'car_oakridge_hatch',
+        name: 'Coral Compact Hatchback',
+        modelKey: 'car_hatchback_coral',
+        bodyType: 'hatchback',
+        position: [-16.0, 0.03, 22.4],
+        heading: Math.PI / 2
+      }
+    ];
 
-    // B. Claimant's Red Sport Sedan in Case 1 Driveway
-    const drivewayCarModel = this.modelLoader.instantiate('car_sedan', { castShadow: true, receiveShadow: true });
-    this.scene.add(drivewayCarModel);
-    this.cars.push(new DrivableCar({
-      id: 'car_driveway_sedan',
-      name: "Pierre's Sport Sedan",
-      model: drivewayCarModel,
-      position: [-10.2, 0.04, -0.6],
-      heading: Math.PI
-    }));
-
-    // C. Amber Town Sedan on Boulevard de l'Étoile
-    const avenueCarModel = this.modelLoader.instantiate('car_sedan_cream', { castShadow: true, receiveShadow: true });
-    this.scene.add(avenueCarModel);
-    this.cars.push(new DrivableCar({
-      id: 'car_avenue_coupe',
-      name: 'Amber Town Sedan',
-      model: avenueCarModel,
-      position: [15.2, 0.03, -15.0],
-      heading: 0
-    }));
+    vehicleFleet.forEach((v) => {
+      const carModel = this.modelLoader.instantiate(v.modelKey, { castShadow: true, receiveShadow: true });
+      this.scene.add(carModel);
+      this.cars.push(new DrivableCar({
+        id: v.id,
+        name: v.name,
+        bodyType: v.bodyType,
+        model: carModel,
+        position: v.position,
+        heading: v.heading
+      }));
+    });
   }
 }

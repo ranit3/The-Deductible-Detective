@@ -305,4 +305,83 @@ export class Textures {
       ctx.fill();
     }, 1, 1);
   }
+
+  /**
+   * Procedural automotive laminated glass spiderweb crack texture.
+   */
+  public static createCrackedGlassTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('cracked_glass', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, 0, w, h);
+
+      // Frosted impact halo
+      const cx = w * 0.48;
+      const cy = h * 0.52;
+      const halo = ctx.createRadialGradient(cx, cy, 4, cx, cy, 96);
+      halo.addColorStop(0, 'rgba(248, 250, 252, 0.85)');
+      halo.addColorStop(0.28, 'rgba(226, 232, 240, 0.42)');
+      halo.addColorStop(1, 'rgba(30, 41, 59, 0.05)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, w, h);
+
+      // Radial fracture spokes
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.92)';
+      const spokes = 14;
+      for (let i = 0; i < spokes; i++) {
+        const a = (i / spokes) * Math.PI * 2 + (i % 2 ? 0.14 : -0.1);
+        const len = 70 + ((i * 37) % 75);
+        ctx.lineWidth = i % 3 === 0 ? 2.2 : 1.2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        const midX = cx + Math.cos(a + 0.06) * (len * 0.48);
+        const midY = cy + Math.sin(a + 0.06) * (len * 0.48);
+        ctx.lineTo(midX, midY);
+        ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
+        ctx.stroke();
+      }
+
+      // Concentric spiderweb shatter rings
+      [18, 36, 58, 84].forEach((r, idx) => {
+        ctx.lineWidth = idx < 2 ? 1.6 : 1.0;
+        ctx.strokeStyle = idx < 2 ? 'rgba(248, 250, 252, 0.85)' : 'rgba(226, 232, 240, 0.65)';
+        ctx.beginPath();
+        for (let i = 0; i <= spokes; i++) {
+          const a = (i / spokes) * Math.PI * 2 + (i % 2 ? 0.14 : -0.1);
+          const jitter = r + ((i * 13 + idx * 7) % 7) - 3;
+          const px = cx + Math.cos(a) * jitter;
+          const py = cy + Math.sin(a) * jitter;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      });
+    }, 1, 1);
+  }
+
+  /**
+   * Procedural rubber tire tread texture for realistic wheel cylinders.
+   */
+  public static createTireTreadTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('tire_tread', 128, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(0, 0, w, h);
+
+      // Circumferential rain grooves
+      ctx.fillStyle = '#020617';
+      [34, 62, 90].forEach(x => ctx.fillRect(x, 0, 5, h));
+
+      // Angled tread sipes
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 4;
+      for (let y = -16; y < h + 16; y += 16) {
+        ctx.beginPath();
+        ctx.moveTo(8, y);
+        ctx.lineTo(56, y + 10);
+        ctx.moveTo(w - 8, y);
+        ctx.lineTo(w - 56, y + 10);
+        ctx.stroke();
+      }
+    }, 1, 3);
+  }
 }

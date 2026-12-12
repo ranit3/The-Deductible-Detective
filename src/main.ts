@@ -86,7 +86,52 @@ class App {
     };
 
     this.sceneManager.onDrivingUpdate = (car, speedKmh) => {
-      this.ui.updateDrivingHUD(car ? car.name : null, speedKmh);
+      this.ui.updateDrivingHUD(car ? car.name : null, speedKmh, car ? car.damage : 0);
+      if (car) {
+        this.sound.updateEngineAudio(
+          speedKmh,
+          car.getMaxForwardSpeedKmh(),
+          car.isThrottlePressed(),
+          car.damage
+        );
+      } else {
+        this.sound.stopEngineAudio();
+      }
+    };
+
+    this.sceneManager.onCarCrash = (car, intensity, dmgAdded, otherCar) => {
+      if (
+        car === this.sceneManager.activeCar ||
+        otherCar === this.sceneManager.activeCar ||
+        intensity > 0.12 ||
+        dmgAdded >= 3
+      ) {
+        this.sound.playCarCrash(intensity, dmgAdded);
+      }
+      if (car === this.sceneManager.activeCar && dmgAdded >= 8) {
+        this.ui.showToast(`💥 Impact! ${car.name} Damage: ${Math.round(car.damage)}%`);
+      }
+    };
+
+    this.sceneManager.onCarGlassDamage = (car, zone, state) => {
+      if (state === 1) {
+        this.sound.playGlassCrack();
+      } else if (state === 2) {
+        this.sound.playGlassBreak();
+      }
+      if (car === this.sceneManager.activeCar) {
+        const glassLabel = zone === 'front' ? 'Windshield' : (zone === 'rear' ? 'Rear glass' : 'Side window');
+        this.ui.showToast(state === 1 ? `🕸️ ${glassLabel} cracked!` : `💎 ${glassLabel} shattered!`);
+      }
+    };
+
+    this.sceneManager.onCarHeadlightDamage = (car, side, state) => {
+      if (car === this.sceneManager.activeCar) {
+        if (state === 1) this.sound.playGlassCrack();
+        else this.sound.playGlassBreak();
+        const sideLabel = side === 'left' ? 'Left' : 'Right';
+        this.ui.showToast(state === 1 ? `💡 ${sideLabel} headlight cracked!` : `💥 ${sideLabel} headlight smashed!`);
+      }
     };
 
     // Step 4: Raycasted Hover & Click Clue Interaction
@@ -125,20 +170,16 @@ class App {
     // Dynamic FPP / TPP View Transition Feedback
     this.sceneManager.onModeChange = (isFPP) => {
       this.ui.setFppReticleVisible(isFPP);
-      if (isFPP) {
-        this.ui.showToast('👁️ Interior First-Person Mode • Drag/Arrows to Look • [V] for 2.5D Cutaway');
-      } else {
-        this.ui.showToast('🏃 Exterior 2.5D View');
-      }
+      this.ui.setViewModeLabel(isFPP ? 'fpp' : 'tpp');
     };
 
     this.ui.onToggleView = () => {
       const mode = this.sceneManager.toggleCameraMode();
       this.ui.setViewModeLabel(mode);
       this.ui.showToast(
-        mode === 'tpp_cutaway'
-          ? '📐 Switched to 2.5D Top-Down Cutaway View'
-          : '👁️ Switched to Auto First-Person Interior View'
+        mode === 'fpp'
+          ? '👁️ First-Person View (FPP) • Drag to Look Around • [V] Switch to Third-Person'
+          : '🎥 Third-Person GTA View (TPP) • Drag Mouse to Orbit 360° • [V] Switch to FPP'
       );
     };
 
@@ -193,14 +234,26 @@ class App {
       this.ui.cameraView.open(aimClue);
     };
 
+    this.ui.onRepairVehicle = () => {
+      this.repairTargetVehicle();
+    };
+
+    this.ui.onBeforeOpenInventory = () => {
+      this.syncInventoryContext();
+    };
+
     // City Map Dispatch Event (Treat City as a Menu)
     this.ui.cityMapView.onDispatchCase = (selectedCase) => {
       this.sound.playPageFlip();
-      if (this.sceneManager.activeCar) this.sceneManager.toggleEnterExitCar();
+      if (this.sceneManager.activeCar) {
+        this.sound.stopEngineAudio();
+        this.sceneManager.toggleEnterExitCar();
+      }
       this.ui.hideClueCard();
       this.caseManager.selectCaseById(selectedCase.id);
       this.sceneManager.setupCaseScene(selectedCase.claimantName, selectedCase.clues);
       this.sceneManager.player.setPosition(0, 0.10, -2.5);
+      this.sceneManager.resetOrbitBehindPlayer(0);
       this.ui.briefingView.show(selectedCase, () => {
         this.caseManager.setPhase('investigation');
         this.ui.showToast(`Arrived at ${selectedCase.propertyAddress}. Inspect the scene for clues.`);
@@ -214,12 +267,16 @@ class App {
     };
 
     this.ui.scoreView.onRetryCase = () => {
-      if (this.sceneManager.activeCar) this.sceneManager.toggleEnterExitCar();
+      if (this.sceneManager.activeCar) {
+        this.sound.stopEngineAudio();
+        this.sceneManager.toggleEnterExitCar();
+      }
       this.ui.hideClueCard();
       this.caseManager.restartCurrentCase();
       const current = this.caseManager.getCurrentCase();
       this.sceneManager.setupCaseScene(current.claimantName, current.clues);
       this.sceneManager.player.setPosition(0, 0.10, -2.5);
+      this.sceneManager.resetOrbitBehindPlayer(0);
     };
   }
 
@@ -246,25 +303,82 @@ class App {
         `<span class="kbd">E</span> Question Insured: <strong>${this.nearNPCName}</strong>`
       );
     } else if (this.currentNearCar) {
+      const car = this.currentNearCar;
+      const zone = car.getNearbyInteractZone(
+        this.sceneManager.player.position.x,
+        this.sceneManager.player.position.z
+      );
+      let actionLabel = '';
+      if (zone === 'hood') {
+        actionLabel = `${car.hoodOpen ? 'Close' : 'Open'} Hood`;
+      } else if (zone === 'trunk') {
+        const rearName = car.bodyType === 'sedan' ? 'Trunk' : 'Tailgate';
+        actionLabel = `${car.trunkOpen ? 'Close' : 'Open'} ${rearName}`;
+      } else {
+        actionLabel = `${(car.doorFLOpen || car.doorFROpen) ? 'Close' : 'Open'} Doors`;
+      }
+      const repairHint = car.hasDamage()
+        ? ` &nbsp;•&nbsp; <span class="kbd">X</span> Repair (${Math.round(car.damage)}%)`
+        : '';
       this.ui.showPrompt(
         true,
-        `<span class="kbd">F</span> Drive Vehicle: <strong>${this.currentNearCar.name}</strong>`
+        `<span class="kbd">F</span> Drive Vehicle: <strong>${car.name}</strong> &nbsp;•&nbsp; <span class="kbd">O</span> ${actionLabel}${repairHint}`
       );
     } else {
       this.ui.showPrompt(false);
     }
   }
 
+  private syncInventoryContext() {
+    const targetCar = this.sceneManager.activeCar || this.currentNearCar;
+    this.ui.inventoryView.setContext({
+      viewMode: this.sceneManager.cameraModePreference,
+      isMuted: this.sound.muted,
+      vehicleName: targetCar ? targetCar.name : null,
+      vehicleDamagePct: targetCar ? targetCar.damage : 0,
+      vehicleCanRepair: targetCar ? targetCar.hasDamage() : false
+    });
+  }
+
+  private repairTargetVehicle() {
+    const targetCar = this.sceneManager.activeCar || this.currentNearCar;
+    if (!targetCar) {
+      this.ui.showToast('🚗 Stand near or sit inside a vehicle to repair it.');
+      return;
+    }
+    if (targetCar.repair()) {
+      this.sound.playCarRepair();
+      this.ui.showToast(`🔧 Repaired ${targetCar.name} to 100% mint condition!`);
+      if (this.sceneManager.activeCar === targetCar) {
+        this.ui.updateDrivingHUD(targetCar.name, targetCar.getSpeedKmh(), targetCar.damage);
+      }
+      this.updateInteractionPrompt();
+      this.syncInventoryContext();
+    } else {
+      this.ui.showToast(`✨ ${targetCar.name} has no damage.`);
+    }
+  }
+
   private bindEvents() {
     window.addEventListener('keydown', (e) => {
-      // If modal is open, ESC closes it
+      // If modal is open, ESC closes it (and I/Tab toggles Inventory)
       if (e.code === 'Escape') {
         this.ui.hideClueCard();
+        if (this.ui.inventoryView.isOpen) this.ui.inventoryView.hide();
         if (this.ui.cityMapView.isOpen) this.ui.cityMapView.hide();
         if (this.ui.cameraView.isOpen) this.ui.cameraView.close();
         if (this.ui.notebookView.isOpen) this.ui.notebookView.hide();
         if (this.ui.dialogueView.isOpen) this.ui.dialogueView.close();
         if (this.ui.reportView.isOpen) this.ui.reportView.hide();
+        return;
+      }
+
+      if (e.code === 'KeyI' || e.code === 'Tab') {
+        e.preventDefault();
+        if (!this.ui.inventoryView.isOpen && this.ui.isAnyModalOpen()) return;
+        this.sound.playPageFlip();
+        this.syncInventoryContext();
+        this.ui.inventoryView.toggle();
         return;
       }
 
@@ -310,10 +424,12 @@ class App {
         const res = this.sceneManager.toggleEnterExitCar();
         if (res.action === 'entered' && res.car) {
           this.sound.playCarStart();
+          this.sound.startEngineAudio(res.car.bodyType);
           this.ui.hideClueCard();
-          this.ui.showToast(`🚗 Driving ${res.car.name} • [WASD] Drive • [Space] Brake • [H] Horn • [F] Exit`);
+          this.ui.showToast(`🚗 Driving ${res.car.name} • [WASD] Drive • [O] Doors • [X] Repair • [F] Exit`);
           this.updateInteractionPrompt();
         } else if (res.action === 'exited' && res.car) {
+          this.sound.stopEngineAudio();
           this.sound.playPageFlip();
           this.ui.showToast(`🚶 Exited ${res.car.name}`);
           this.updateInteractionPrompt();
@@ -323,6 +439,38 @@ class App {
       // 3c. Car Horn while driving (H)
       else if (e.code === 'KeyH' && this.sceneManager.activeCar) {
         this.sound.playCarHorn();
+      }
+
+      // 3d. Open / Close Car Hood (front), Trunk (back), or Doors (side / inside) with (O)
+      else if (e.code === 'KeyO') {
+        if (this.sceneManager.activeCar) {
+          const car = this.sceneManager.activeCar;
+          const opened = car.toggleDoors();
+          this.sound.playCarDoor(opened);
+          this.ui.showToast(`${opened ? '🚪 Doors opened' : '🔒 Doors closed'} on ${car.name}`);
+          this.updateInteractionPrompt();
+        } else if (this.currentNearCar) {
+          const car = this.currentNearCar;
+          const res = car.toggleZoneAt(
+            this.sceneManager.player.position.x,
+            this.sceneManager.player.position.z
+          );
+          this.sound.playCarDoor(res.opened);
+          const zoneLabel =
+            res.zone === 'hood'
+              ? 'Hood'
+              : res.zone === 'trunk'
+                ? (car.bodyType === 'sedan' ? 'Trunk' : 'Tailgate')
+                : 'Doors';
+          const icon = res.opened ? (res.zone === 'hood' ? '🔧' : res.zone === 'trunk' ? '🧳' : '🚪') : '🔒';
+          this.ui.showToast(`${icon} ${zoneLabel} ${res.opened ? 'opened' : 'closed'} on ${car.name}`);
+          this.updateInteractionPrompt();
+        }
+      }
+
+      // 3e. Repair Damaged Vehicle while inside or near vehicle (X)
+      else if (e.code === 'KeyX') {
+        this.repairTargetVehicle();
       }
 
       // 4. Open Notebook (N)

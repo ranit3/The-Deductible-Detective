@@ -5,14 +5,34 @@
 export class SoundEffects {
   private ctx: AudioContext | null = null;
   public muted: boolean = false;
+  private crashNoiseBuffer: AudioBuffer | null = null;
+
+  // Continuous procedural engine loop nodes
+  private engineActive: boolean = false;
+  private engineBodyScale: number = 1.0;
+  private engineLowOsc: OscillatorNode | null = null;
+  private engineMidOsc: OscillatorNode | null = null;
+  private engineHighOsc: OscillatorNode | null = null;
+  private engineFilter: BiquadFilterNode | null = null;
+  private engineMasterGain: GainNode | null = null;
+  private enginePhase: number = 0;
 
   private init() {
+    if (typeof window === 'undefined') return;
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       this.ctx = new AudioCtx();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume();
+    }
+  }
+
+  public setMuted(muted: boolean) {
+    this.muted = muted;
+    if (muted) {
+      this.stopEngineAudio();
     }
   }
 
@@ -187,6 +207,310 @@ export class SoundEffects {
     gain.connect(this.ctx.destination);
     osc.start(t);
     osc.stop(t + 0.38);
+  }
+
+  // Crisp mechanical latch/thud for opening or closing car doors
+  public playCarDoor(open: boolean) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    if (open) {
+      osc.frequency.setValueAtTime(160, t);
+      osc.frequency.exponentialRampToValueAtTime(320, t + 0.08);
+    } else {
+      osc.frequency.setValueAtTime(140, t);
+      osc.frequency.exponentialRampToValueAtTime(52, t + 0.11);
+    }
+    gain.gain.setValueAtTime(0.14, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.14);
+  }
+
+  // Multi-layered metallic crash impact, crumple noise burst, and frame rattle scaled by crash severity
+  public playCarCrash(intensity: number = 0.6, damageAdded: number = 12) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const power = Math.max(intensity, Math.min(1, damageAdded / 32));
+    const amp = Math.max(0.08, Math.min(0.45, 0.11 + power * 0.34));
+
+    // 1. Deep chassis thud
+    const thud = this.ctx.createOscillator();
+    const thudGain = this.ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(115 + power * 45, t);
+    thud.frequency.exponentialRampToValueAtTime(28, t + 0.26);
+    thudGain.gain.setValueAtTime(amp, t);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, t + 0.29);
+    thud.connect(thudGain);
+    thudGain.connect(this.ctx.destination);
+    thud.start(t);
+    thud.stop(t + 0.30);
+
+    // 2. Bandpass-filtered metallic sheet-metal crumple & debris burst (cached noise buffer)
+    if (!this.crashNoiseBuffer || this.crashNoiseBuffer.sampleRate !== this.ctx.sampleRate) {
+      const len = Math.floor(this.ctx.sampleRate * 0.45);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.36));
+      }
+      this.crashNoiseBuffer = buf;
+    }
+
+    const noiseSrc = this.ctx.createBufferSource();
+    noiseSrc.buffer = this.crashNoiseBuffer;
+    const crunchFilter = this.ctx.createBiquadFilter();
+    crunchFilter.type = 'bandpass';
+    crunchFilter.frequency.setValueAtTime(950 + power * 700, t);
+    crunchFilter.Q.setValueAtTime(1.1, t);
+    const noiseGain = this.ctx.createGain();
+    const noiseDur = 0.18 + power * 0.24;
+    noiseGain.gain.setValueAtTime(amp * 0.95, t);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, t + noiseDur);
+    noiseSrc.connect(crunchFilter);
+    crunchFilter.connect(noiseGain);
+    noiseGain.connect(this.ctx.destination);
+    noiseSrc.start(t);
+    noiseSrc.stop(t + noiseDur + 0.02);
+
+    // 3. Mechanical bumper/panel snap & secondary scrape rattle
+    const crunch = this.ctx.createOscillator();
+    const crunchGain = this.ctx.createGain();
+    crunch.type = 'sawtooth';
+    crunch.frequency.setValueAtTime(280 + power * 210, t);
+    crunch.frequency.exponentialRampToValueAtTime(62, t + 0.19);
+    crunchGain.gain.setValueAtTime(amp * 0.55, t);
+    crunchGain.gain.exponentialRampToValueAtTime(0.001, t + 0.21);
+    crunch.connect(crunchGain);
+    crunchGain.connect(this.ctx.destination);
+    crunch.start(t);
+    crunch.stop(t + 0.22);
+  }
+
+  /**
+   * Starts a continuous procedural idle-to-redline Web Audio engine loop for the driven vehicle.
+   */
+  public startEngineAudio(bodyType: 'sedan' | 'suv' | 'hatchback' = 'sedan') {
+    this.stopEngineAudio();
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+
+    this.engineBodyScale = bodyType === 'suv' ? 0.80 : (bodyType === 'hatchback' ? 1.22 : 1.0);
+    const t = this.ctx.currentTime;
+    const idleFreq = 46 * this.engineBodyScale;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(190, t);
+    filter.Q.setValueAtTime(2.2, t);
+
+    const masterGain = this.ctx.createGain();
+    masterGain.gain.setValueAtTime(0.001, t);
+    masterGain.gain.exponentialRampToValueAtTime(0.036, t + 0.18);
+
+    filter.connect(masterGain);
+    masterGain.connect(this.ctx.destination);
+
+    // Sub-harmonic cylinder rumble
+    const lowOsc = this.ctx.createOscillator();
+    const lowGain = this.ctx.createGain();
+    lowOsc.type = 'triangle';
+    lowOsc.frequency.setValueAtTime(idleFreq * 0.5, t);
+    lowGain.gain.setValueAtTime(0.75, t);
+    lowOsc.connect(lowGain);
+    lowGain.connect(filter);
+
+    // Primary firing frequency
+    const midOsc = this.ctx.createOscillator();
+    const midGain = this.ctx.createGain();
+    midOsc.type = 'sawtooth';
+    midOsc.frequency.setValueAtTime(idleFreq, t);
+    midGain.gain.setValueAtTime(0.55, t);
+    midOsc.connect(midGain);
+    midGain.connect(filter);
+
+    // Exhaust harmonic overtone
+    const highOsc = this.ctx.createOscillator();
+    const highGain = this.ctx.createGain();
+    highOsc.type = 'sawtooth';
+    highOsc.frequency.setValueAtTime(idleFreq * 1.5, t);
+    highGain.gain.setValueAtTime(0.22, t);
+    highOsc.connect(highGain);
+    highGain.connect(filter);
+
+    lowOsc.start(t);
+    midOsc.start(t);
+    highOsc.start(t);
+
+    this.engineLowOsc = lowOsc;
+    this.engineMidOsc = midOsc;
+    this.engineHighOsc = highOsc;
+    this.engineFilter = filter;
+    this.engineMasterGain = masterGain;
+    this.engineActive = true;
+    this.enginePhase = 0;
+  }
+
+  /**
+   * Modulates live engine RPM, multi-gear cadence, filter cutoff & damaged misfire sputter.
+   */
+  public updateEngineAudio(
+    speedKmh: number,
+    maxForwardSpeedKmh: number = 65,
+    isAccelerating: boolean = false,
+    damagePct: number = 0
+  ) {
+    if (this.muted) {
+      if (this.engineActive) this.stopEngineAudio();
+      return;
+    }
+    if (!this.engineActive || !this.ctx || !this.engineLowOsc || !this.engineMidOsc || !this.engineHighOsc || !this.engineFilter || !this.engineMasterGain) {
+      return;
+    }
+
+    const u = Math.max(0, Math.min(1, Math.abs(speedKmh) / Math.max(25, maxForwardSpeedKmh)));
+    // 4-speed automatic gear cadence + speed progression
+    const gearU = (u * 3.4) % 1.0;
+    const throttleBoost = isAccelerating ? 16 : 0;
+    let rpmFreq = (46 + u * 62 + gearU * 38 + throttleBoost) * this.engineBodyScale;
+
+    // Audible misfire/sputter when engine/chassis damage is heavy (>= 45%)
+    this.enginePhase += 0.28;
+    let sputterGain = 1.0;
+    if (damagePct >= 45) {
+      const dmgNorm = (damagePct - 45) / 55;
+      const flutter = Math.sin(this.enginePhase * 3.7) * Math.cos(this.enginePhase * 1.9);
+      rpmFreq += flutter * 8.5 * dmgNorm;
+      sputterGain = 1.0 - Math.max(0, flutter) * 0.24 * dmgNorm;
+    }
+
+    const t = this.ctx.currentTime;
+    this.engineLowOsc.frequency.setTargetAtTime(rpmFreq * 0.5, t, 0.045);
+    this.engineMidOsc.frequency.setTargetAtTime(rpmFreq, t, 0.045);
+    this.engineHighOsc.frequency.setTargetAtTime(rpmFreq * 1.5, t, 0.045);
+
+    const cutoff = 185 + u * 520 + (isAccelerating ? 260 : 0);
+    this.engineFilter.frequency.setTargetAtTime(cutoff, t, 0.05);
+
+    const targetGain = (0.030 + u * 0.026 + (isAccelerating ? 0.020 : 0)) * sputterGain;
+    this.engineMasterGain.gain.setTargetAtTime(targetGain, t, 0.06);
+  }
+
+  /**
+   * Smoothly stops and tears down the continuous vehicle engine sound loop.
+   */
+  public stopEngineAudio() {
+    if (!this.engineActive && !this.engineLowOsc) return;
+    this.engineActive = false;
+    const low = this.engineLowOsc;
+    const mid = this.engineMidOsc;
+    const high = this.engineHighOsc;
+    const gain = this.engineMasterGain;
+    const filter = this.engineFilter;
+    this.engineLowOsc = null;
+    this.engineMidOsc = null;
+    this.engineHighOsc = null;
+    this.engineFilter = null;
+    this.engineMasterGain = null;
+
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    try {
+      if (gain) {
+        gain.gain.setTargetAtTime(0.0001, t, 0.025);
+      }
+      const stopAt = t + 0.09;
+      low?.stop(stopAt);
+      mid?.stop(stopAt);
+      high?.stop(stopAt);
+      setTimeout(() => {
+        try {
+          low?.disconnect();
+          mid?.disconnect();
+          high?.disconnect();
+          filter?.disconnect();
+          gain?.disconnect();
+        } catch {
+          // Ignore already disconnected nodes
+        }
+      }, 130);
+    } catch {
+      // Ignore oscillator cleanup races
+    }
+  }
+
+  // Sharp windshield/window fracture crack
+  public playGlassCrack() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    [1850, 2600].forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t + i * 0.02);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.45, t + i * 0.02 + 0.08);
+      gain.gain.setValueAtTime(0.11, t + i * 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + i * 0.02 + 0.09);
+      osc.connect(gain);
+      gain.connect(this.ctx!.destination);
+      osc.start(t + i * 0.02);
+      osc.stop(t + i * 0.02 + 0.1);
+    });
+  }
+
+  // Cascading crystalline glass shatter burst
+  public playGlassBreak() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    [2200, 3150, 1720, 3900, 2650].forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = 'sine';
+      const start = t + i * 0.025;
+      osc.frequency.setValueAtTime(freq, start);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.55, start + 0.11);
+      gain.gain.setValueAtTime(0.09, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.13);
+      osc.connect(gain);
+      gain.connect(this.ctx!.destination);
+      osc.start(start);
+      osc.stop(start + 0.14);
+    });
+  }
+
+  // Ratchet wrench clicks + crisp repair chime
+  public playCarRepair() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    [523.25, 659.25, 783.99].forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = 'triangle';
+      const start = t + i * 0.055;
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.11, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+      osc.connect(gain);
+      gain.connect(this.ctx!.destination);
+      osc.start(start);
+      osc.stop(start + 0.15);
+    });
   }
 }
 

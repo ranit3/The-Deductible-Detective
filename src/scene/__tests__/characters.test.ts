@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PlayerCharacter } from '../PlayerCharacter';
 import { NPCClaimant } from '../NPCClaimant';
+import { SoundEffects } from '../../audio/SoundEffects';
 
 console.log('--- RUNNING CHARACTER LOCOMOTION & VISUALS TEST SUITE ---');
 
@@ -310,7 +311,18 @@ console.log('Testing ModelLoader & Kenney Town Environment...');
 import { ModelLoader } from '../ModelLoader';
 const loader = ModelLoader.getInstance();
 
-const testKeys = ['road_straight', 'road_crossroad', 'suburban_house_green', 'commercial_shop_cafe', 'tree_oak', 'car_sedan'];
+const testKeys = [
+  'road_straight',
+  'road_crossroad',
+  'suburban_house_green',
+  'commercial_shop_cafe',
+  'tree_oak',
+  'car_sedan',
+  'car_suv_green',
+  'car_suv_white',
+  'car_hatchback_mint',
+  'car_hatchback_yellow'
+];
 testKeys.forEach(k => {
   const model = loader.instantiate(k);
   if (!model || !(model as any).isGroup) {
@@ -402,5 +414,488 @@ console.log(`✓ 4-corner spring-damper suspension verified over speed bump (max
 
 cruiser.setOccupied(false);
 console.log(`✓ Driver-side exit offset verified (${exitPos.x.toFixed(2)}, ${exitPos.z.toFixed(2)}).`);
+
+// 11. Test Vehicle Body Variety (Sedan vs SUV vs Small Hatchback)
+console.log('Testing Vehicle Body Variety (Sedans, SUVs, Hatchbacks)...');
+const sedans = env.town.cars.filter(c => c.bodyType === 'sedan');
+const suvs = env.town.cars.filter(c => c.bodyType === 'suv');
+const hatchbacks = env.town.cars.filter(c => c.bodyType === 'hatchback');
+
+if (sedans.length < 2 || suvs.length < 2 || hatchbacks.length < 2) {
+  throw new Error(`Expected variety of sedans, SUVs, and hatchbacks! Got sedan=${sedans.length}, suv=${suvs.length}, hatchback=${hatchbacks.length}`);
+}
+
+const getModelDims = (group: THREE.Group) => {
+  group.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(group);
+  const size = box.getSize(new THREE.Vector3());
+  return {
+    length: Math.max(size.x, size.z),
+    width: Math.min(size.x, size.z),
+    height: size.y
+  };
+};
+
+const sedanDims = getModelDims(loader.instantiate('car_sedan_cream'));
+const suvDims = getModelDims(loader.instantiate('car_suv_green'));
+const hatchDims = getModelDims(loader.instantiate('car_hatchback_mint'));
+
+if (suvDims.height <= sedanDims.height + 0.15) {
+  throw new Error(`Expected SUV to be noticeably taller than Sedan! suvY=${suvDims.height.toFixed(2)}, sedanY=${sedanDims.height.toFixed(2)}`);
+}
+if (hatchDims.length >= sedanDims.length - 0.5) {
+  throw new Error(`Expected Hatchback to be noticeably shorter than Sedan! hatchL=${hatchDims.length.toFixed(2)}, sedanL=${sedanDims.length.toFixed(2)}`);
+}
+
+// Verify SUV and Hatchback driving & wheel articulation
+const testSuv = suvs[0];
+const testHatch = hatchbacks[0];
+[testSuv, testHatch].forEach(car => {
+  const initPos = car.position.clone();
+  car.setOccupied(true);
+  car.setInputs(true, false, true, false, false);
+  for (let i = 0; i < 6; i++) {
+    car.update(0.08, env.colliders, envGroundSampler);
+  }
+  if (car.speed <= 0 || car.position.distanceTo(initPos) < 0.3 || car.steerAngle <= 0) {
+    throw new Error(`Vehicle '${car.name}' (${car.bodyType}) failed to drive/steer!`);
+  }
+  car.setOccupied(false);
+});
+
+console.log(
+  `✓ Vehicle variety verified: ${sedans.length} Sedans (len ${sedanDims.length.toFixed(2)}m, h ${sedanDims.height.toFixed(2)}m), ` +
+  `${suvs.length} SUVs (len ${suvDims.length.toFixed(2)}m, h ${suvDims.height.toFixed(2)}m), ` +
+  `${hatchbacks.length} Hatchbacks (len ${hatchDims.length.toFixed(2)}m, h ${hatchDims.height.toFixed(2)}m).`
+);
+
+// 12. Test Openable Hinged Doors & Zero-Gap 2D OBB Vehicle Collision
+console.log('Testing Openable Hinged Doors & Zero-Gap OBB Collision...');
+
+// 12a. Verify all 3 vehicle classes have hinged doorFL & doorFR pivots and animate open/closed
+[sedans[0], suvs[0], hatchbacks[0]].forEach(car => {
+  const doorFL = car.group.getObjectByName('doorFL');
+  const doorFR = car.group.getObjectByName('doorFR');
+  if (!doorFL || !doorFR) {
+    throw new Error(`Missing hinged doorFL/doorFR on ${car.name} (${car.bodyType})`);
+  }
+
+  const opened = car.toggleDoors();
+  if (!opened) throw new Error(`Expected toggleDoors() to open doors on ${car.name}`);
+  for (let i = 0; i < 15; i++) {
+    car.update(0.05, env.colliders, envGroundSampler);
+  }
+  if (doorFL.rotation.y >= -0.7 || doorFR.rotation.y <= 0.7) {
+    throw new Error(`Doors did not swing open on ${car.name}: FL=${doorFL.rotation.y.toFixed(2)}, FR=${doorFR.rotation.y.toFixed(2)}`);
+  }
+
+  const closed = car.toggleDoors();
+  if (closed) throw new Error(`Expected toggleDoors() to close doors on ${car.name}`);
+  for (let i = 0; i < 15; i++) {
+    car.update(0.05, env.colliders, envGroundSampler);
+  }
+  if (Math.abs(doorFL.rotation.y) > 0.05 || Math.abs(doorFR.rotation.y) > 0.05) {
+    throw new Error(`Doors did not close cleanly on ${car.name}: FL=${doorFL.rotation.y.toFixed(2)}, FR=${doorFR.rotation.y.toFixed(2)}`);
+  }
+});
+console.log('✓ Hinged openable driver & passenger doors verified across Sedan, SUV, and Hatchback.');
+
+// 12b. Verify adjacent passing cars with a real 0.25m gap do NOT hit any phantom invisible gap or lose speed
+const parkedSedan = sedans[2]; // Amber Town Sedan
+parkedSedan.position.set(0, 0.03, -5.0);
+parkedSedan.heading = Math.PI / 2;
+parkedSedan.speed = 0;
+
+const passingHatch = hatchbacks[0];
+const closeClearance = parkedSedan.halfWidth + passingHatch.halfWidth + 0.25; // Only 25cm side gap!
+passingHatch.position.set(-4.0, 0.03, -5.0 - closeClearance);
+passingHatch.heading = Math.PI / 2;
+passingHatch.speed = 12.0;
+passingHatch.setOccupied(true);
+passingHatch.setInputs(true, false, false, false, false);
+
+for (let i = 0; i < 16; i++) {
+  passingHatch.update(0.05, [], envGroundSampler, [parkedSedan]);
+}
+if (passingHatch.speed < 12.0 || passingHatch.position.x < 3.0) {
+  throw new Error(
+    `Passing car was blocked/slowed by transparent gap! speed=${passingHatch.speed.toFixed(2)}, x=${passingHatch.position.x.toFixed(2)}`
+  );
+}
+passingHatch.setOccupied(false);
+console.log(`✓ Adjacent car passed cleanly with 0.25m clearance at ${passingHatch.getSpeedKmh()} km/h (no phantom gap).`);
+
+// 13. Test IRL Car Crash Impulse, Drag-Away, Torque Spin & Visual Damage
+console.log('Testing IRL Car Crash Momentum Transfer, Drag-Away & Progressive Damage...');
+
+const ramSuv = suvs[1];
+const targetHatch = hatchbacks[1];
+
+// Reset positions cleanly on open asphalt
+targetHatch.position.set(14.0, 0.03, 0.0);
+targetHatch.heading = 0; // Facing North (+Z)
+targetHatch.speed = 0;
+targetHatch.impactVelX = 0;
+targetHatch.impactVelZ = 0;
+targetHatch.impactAngVel = 0;
+targetHatch.damage = 0;
+
+// Heavy SUV approaches East (+X) at 13.5 m/s (~49 km/h) toward rear-left quarter of parked Hatchback
+ramSuv.position.set(9.8, 0.03, -0.75);
+ramSuv.heading = Math.PI / 2;
+ramSuv.speed = 13.5;
+ramSuv.impactVelX = 0;
+ramSuv.impactVelZ = 0;
+ramSuv.impactAngVel = 0;
+ramSuv.damage = 0;
+ramSuv.setOccupied(true);
+ramSuv.setInputs(true, false, false, false, false);
+
+const hatchStartPos = targetHatch.position.clone();
+const hatchStartHeading = targetHatch.heading;
+const pairCars = [ramSuv, targetHatch];
+
+for (let i = 0; i < 30; i++) {
+  ramSuv.update(0.04, [], envGroundSampler, pairCars);
+  targetHatch.update(0.04, [], envGroundSampler, pairCars);
+}
+ramSuv.setOccupied(false);
+
+const dragDist = targetHatch.position.distanceTo(hatchStartPos);
+const spinDelta = Math.abs(targetHatch.heading - hatchStartHeading);
+if (dragDist < 1.2 || spinDelta < 0.08) {
+  throw new Error(
+    `Expected SUV T-bone to drag & spin Hatchback! dragDist=${dragDist.toFixed(2)}m, spin=${spinDelta.toFixed(3)} rad`
+  );
+}
+if (targetHatch.damage <= ramSuv.damage || targetHatch.damage < 15 || ramSuv.damage <= 0) {
+  throw new Error(
+    `Expected lighter Hatchback to take more damage than heavy SUV! hatchDmg=${targetHatch.damage.toFixed(1)}, suvDmg=${ramSuv.damage.toFixed(1)}`
+  );
+}
+
+// Verify severe front crash triggers smoke pool and bumper crumple
+ramSuv.applyImpactDamage(16.0, ramSuv.position.x + Math.sin(ramSuv.heading) * 2.0, ramSuv.position.z + Math.cos(ramSuv.heading) * 2.0, 2.0);
+ramSuv.update(0.04, [], envGroundSampler, []);
+const suvSmoke = ramSuv.group.getObjectByName('smokeGroup');
+const suvFrontBumper = ramSuv.group.getObjectByName('frontBumper');
+if (!suvSmoke || !suvSmoke.visible) {
+  throw new Error(`Expected smokeGroup to become visible on heavily damaged SUV (damage=${ramSuv.damage.toFixed(1)}%)`);
+}
+if (!suvFrontBumper || suvFrontBumper.rotation.z === 0) {
+  throw new Error('Expected frontBumper to deform/tilt after heavy front impact');
+}
+
+console.log(
+  `✓ IRL crash verified: Hatch dragged ${dragDist.toFixed(2)}m & spun ${spinDelta.toFixed(2)} rad ` +
+  `(Hatch DMG ${targetHatch.damage.toFixed(1)}% vs SUV DMG ${ramSuv.damage.toFixed(1)}%, smoke=${suvSmoke.visible}).`
+);
+
+// 14. Test GTA-Style Arbitrary Orbit Camera Locomotion & World FPP Look Direction
+console.log('Testing GTA Orbit-Relative Locomotion & World FPP Look...');
+const camOrbit = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+// Suppose player dragged camera to look from East toward West (-X)
+camOrbit.position.set(player.position.x + 7, player.position.y + 4, player.position.z);
+camOrbit.lookAt(player.position.x, player.position.y + 1.35, player.position.z);
+
+(player as any).keys.w = true;
+(player as any).keys.a = false;
+(player as any).keys.s = false;
+(player as any).keys.d = false;
+const moveEastToWest = player.update(0.1, camOrbit, [], true);
+if (moveEastToWest.x >= -0.1 || Math.abs(moveEastToWest.z) > 0.05) {
+  throw new Error(`Expected W to walk along dragged camera (-X), got ${JSON.stringify(moveEastToWest)}`);
+}
+
+// Verify FPP look direction anywhere in world (yaw = -Math.PI/2 faces +X)
+player.setFirstPerson(true);
+const fppCam = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+fppCam.quaternion.setFromEuler(new THREE.Euler(-0.05, -Math.PI / 2, 0, 'YXZ'));
+(player as any).keys.w = true;
+const moveFppEast = player.update(0.1, fppCam, [], true);
+if (moveFppEast.x <= 0.1 || Math.abs(moveFppEast.z) > 0.05) {
+  throw new Error(`Expected W in World FPP looking +X to move +X, got ${JSON.stringify(moveFppEast)}`);
+}
+player.setFirstPerson(false);
+(player as any).keys.w = false;
+console.log('✓ GTA 360° orbit-relative walking and World FPP directional locomotion verified.');
+
+// 15. Test Speed Bump 3D Orientation & Scale across X- and Z-running Roads
+console.log('Testing Speed Bump 3D Orientation & Dimensions...');
+const ewBump = scene.getObjectByName('speedBump_0'); // Main Street (axis: 'x')
+const nsBump = scene.getObjectByName('speedBump_3'); // Blvd de l'Étoile (axis: 'z')
+if (!ewBump || !nsBump) {
+  throw new Error('Missing speedBump_0 or speedBump_3 in scene');
+}
+ewBump.updateMatrixWorld(true);
+nsBump.updateMatrixWorld(true);
+const ewSize = new THREE.Box3().setFromObject(ewBump).getSize(new THREE.Vector3());
+const nsSize = new THREE.Box3().setFromObject(nsBump).getSize(new THREE.Vector3());
+
+if (ewSize.z < 5.0 || ewSize.x > 1.2 || ewSize.y > 0.14) {
+  throw new Error(`Invalid E-W speed bump dimensions: ${JSON.stringify(ewSize)}`);
+}
+if (nsSize.x < 5.0 || nsSize.z > 1.2 || nsSize.y > 0.14) {
+  throw new Error(`Invalid N-S speed bump dimensions: ${JSON.stringify(nsSize)}`);
+}
+console.log(
+  `✓ Speed bumps oriented & scaled cleanly: E-W (${ewSize.x.toFixed(2)}×${ewSize.y.toFixed(2)}×${ewSize.z.toFixed(2)}m), ` +
+  `N-S (${nsSize.x.toFixed(2)}×${nsSize.y.toFixed(2)}×${nsSize.z.toFixed(2)}m).`
+);
+
+// 16. Test Openable Hood (front) & Trunk/Tailgate (rear) Across Sedan, SUV, Hatchback
+console.log('Testing Openable Hood & Trunk/Tailgate Proximity Zones...');
+[sedans[1], suvs[0], hatchbacks[0]].forEach(car => {
+  const hoodPivot = car.group.getObjectByName('hoodPivot');
+  const trunkPivot = car.group.getObjectByName('trunkPivot');
+  if (!hoodPivot || !trunkPivot) {
+    throw new Error(`Missing hoodPivot/trunkPivot on ${car.name} (${car.bodyType})`);
+  }
+
+  car.position.set(0, 0.03, 0);
+  car.heading = 0; // Facing +Z
+  car.setHoodOpen(false);
+  car.setTrunkOpen(false);
+  car.damage = 0;
+  car.zoneDamage = { front: 0, rear: 0, left: 0, right: 0 };
+
+  const frontX = 0;
+  const frontZ = car.halfLength + 0.65;
+  const rearX = 0;
+  const rearZ = -(car.halfLength + 0.65);
+  const sideX = car.halfWidth + 0.65;
+  const sideZ = 0;
+
+  if (car.getDistanceToPoint(frontX, frontZ) > 1.0 || car.getDistanceToPoint(rearX, rearZ) > 1.0) {
+    throw new Error(`Expected OBB surface distance at bumper < 1.0m on ${car.name}`);
+  }
+  if (car.getNearbyInteractZone(frontX, frontZ) !== 'hood') {
+    throw new Error(`Expected 'hood' zone in front of ${car.name}`);
+  }
+  if (car.getNearbyInteractZone(rearX, rearZ) !== 'trunk') {
+    throw new Error(`Expected 'trunk' zone behind ${car.name}`);
+  }
+  if (car.getNearbyInteractZone(sideX, sideZ) !== 'doors') {
+    throw new Error(`Expected 'doors' zone at side of ${car.name}`);
+  }
+
+  const hoodRes = car.toggleZoneAt(frontX, frontZ);
+  const trunkRes = car.toggleZoneAt(rearX, rearZ);
+  if (hoodRes.zone !== 'hood' || !hoodRes.opened || trunkRes.zone !== 'trunk' || !trunkRes.opened) {
+    throw new Error(`Failed zone toggle on ${car.name}`);
+  }
+
+  for (let i = 0; i < 15; i++) {
+    car.update(0.05, [], envGroundSampler);
+  }
+  if (hoodPivot.rotation.x >= -0.5 || trunkPivot.rotation.x <= 0.6) {
+    throw new Error(
+      `Hood/Trunk failed to swing open on ${car.name}: hoodX=${hoodPivot.rotation.x.toFixed(2)}, trunkX=${trunkPivot.rotation.x.toFixed(2)}`
+    );
+  }
+  car.setHoodOpen(false);
+  car.setTrunkOpen(false);
+});
+console.log('✓ Zone-aware openable Hood (front), Trunk/Tailgate (back), and Doors (side) verified across Sedan, SUV, and Hatchback.');
+
+// 17. Test Two-Stage Progressive Glass Damage (Hit 1 -> Crack, Hit 2 -> Break + Shards)
+console.log('Testing Two-Stage Progressive Glass Damage (Crack -> Break)...');
+[sedans[1], suvs[2], hatchbacks[2]].forEach(car => {
+  car.damage = 0;
+  car.zoneDamage = { front: 0, rear: 0, left: 0, right: 0 };
+  car.glassState = { front: 0, rear: 0, left: 0, right: 0 };
+  const windshield = car.group.getObjectByName('windshieldGlass') as THREE.Mesh | undefined;
+  const windshieldShards = car.group.getObjectByName('windshieldShards');
+  const rearGlass = car.group.getObjectByName('rearGlass') as THREE.Mesh | undefined;
+  const rearShards = car.group.getObjectByName('rearShards');
+
+  if (!windshield || !windshieldShards || !rearGlass || !rearShards) {
+    throw new Error(`Missing glass/shards meshes on ${car.name} (${car.bodyType})`);
+  }
+  if (!windshield.visible || windshieldShards.visible) {
+    throw new Error(`Expected intact windshield & hidden shards initially on ${car.name}`);
+  }
+
+  // First front hit -> CRACKED (state === 1, still visible with frosted/cracked opacity)
+  car.position.set(0, 0.03, 0);
+  car.heading = 0;
+  car.applyImpactDamage(5.5, 0, car.halfLength, 1.0);
+  if (car.glassState.front !== 1 || !windshield.visible || windshieldShards.visible) {
+    throw new Error(`Expected 1st hit to crack windshield on ${car.name}, state=${car.glassState.front}`);
+  }
+
+  // Advance cooldown > 0.22s, then hit front AGAIN -> BROKEN (state === 2, main glass hidden, shards + shatter burst active)
+  for (let i = 0; i < 8; i++) car.update(0.05, [], envGroundSampler);
+  car.applyImpactDamage(5.5, 0, car.halfLength, 1.0);
+  if ((car.glassState.front as number) !== 2 || windshield.visible || !windshieldShards.visible) {
+    throw new Error(`Expected 2nd hit to shatter windshield on ${car.name}, state=${car.glassState.front}, vis=${windshield.visible}, shards=${windshieldShards.visible}`);
+  }
+});
+console.log('✓ Two-stage glass damage (1st hit = cracked, 2nd hit = shattered + shards) verified across Sedan, SUV, and Hatchback.');
+
+// 18. Test Vehicle Repair Restores Body, Lights, Smoke & Shattered Glass
+console.log('Testing Vehicle Repair Restoration...');
+const damagedCar = suvs[2];
+damagedCar.applyImpactDamage(16.0, 0, damagedCar.halfLength, 2.0);
+for (let i = 0; i < 8; i++) damagedCar.update(0.05, [], envGroundSampler);
+damagedCar.applyImpactDamage(16.0, 0, damagedCar.halfLength, 2.0);
+if (!damagedCar.hasDamage() || (damagedCar.glassState.front as number) !== 2) {
+  throw new Error('Expected test car to be damaged with shattered windshield before repair');
+}
+const repaired = damagedCar.repair();
+const repairedWindshield = damagedCar.group.getObjectByName('windshieldGlass');
+const repairedShards = damagedCar.group.getObjectByName('windshieldShards');
+const repairedSmoke = damagedCar.group.getObjectByName('smokeGroup');
+const repairedBumper = damagedCar.group.getObjectByName('frontBumper');
+if (
+  !repaired ||
+  damagedCar.hasDamage() ||
+  damagedCar.damage !== 0 ||
+  damagedCar.glassState.front !== 0 ||
+  !repairedWindshield?.visible ||
+  repairedShards?.visible ||
+  repairedSmoke?.visible ||
+  repairedBumper?.rotation.z !== 0
+) {
+  throw new Error('Vehicle repair() did not fully restore chassis, glass, smoke, and bumper');
+}
+console.log('✓ Vehicle repair() cleanly restored chassis, bumpers, smoke, and shattered glass.');
+
+// 19. Test Engine Bay Closed-Hood Clearance, Pillar Roof Alignment & Driveway Elevation
+console.log('Testing Engine Bay Hood Clearance, Pillar Roof Alignment & Driveway Elevation...');
+[sedans[1], suvs[2], hatchbacks[2]].forEach(car => {
+  car.setHoodOpen(false);
+  const hoodPivot = car.group.getObjectByName('hoodPivot');
+  if (hoodPivot) hoodPivot.rotation.x = 0;
+  car.group.position.set(0, 0, 0);
+  car.group.rotation.set(0, 0, 0);
+  car.group.updateMatrixWorld(true);
+
+  const hoodPanel = car.group.getObjectByName('hoodPanel') as THREE.Mesh | undefined;
+  const roofCap = car.group.getObjectByName('roofCap') as THREE.Mesh | undefined;
+  if (!hoodPanel || !roofCap) {
+    throw new Error(`Missing hoodPanel or roofCap mesh on ${car.name} (${car.bodyType})`);
+  }
+
+  const downRay = new THREE.Raycaster();
+  const enginePartNames = ['engineBlock', 'engineValveCover', 'engineOilCap', 'engineRadiator', 'engineBattery'];
+  for (const partName of enginePartNames) {
+    const part = car.group.getObjectByName(partName);
+    if (!part) throw new Error(`Missing ${partName} on ${car.name}`);
+    const partBox = new THREE.Box3().setFromObject(part);
+    const center = partBox.getCenter(new THREE.Vector3());
+    downRay.set(new THREE.Vector3(center.x, 5, center.z), new THREE.Vector3(0, -1, 0));
+    const hits = downRay.intersectObject(hoodPanel, false);
+    if (hits.length === 0) {
+      throw new Error(`Closed hoodPanel failed to cover ${partName} horizontally on ${car.name}`);
+    }
+    const hoodTopY = hits[0].point.y;
+    if (partBox.max.y >= hoodTopY - 0.04) {
+      throw new Error(
+        `${partName} protrudes near/above closed hood on ${car.name}: partMaxY=${partBox.max.y.toFixed(3)}, hoodTopY=${hoodTopY.toFixed(3)}`
+      );
+    }
+  }
+
+  const roofBox = new THREE.Box3().setFromObject(roofCap);
+  const pillars: THREE.Object3D[] = [];
+  car.group.traverse(obj => {
+    if (obj.name === 'aPillar' || obj.name === 'bPillar' || obj.name === 'cPillar' || obj.name === 'dPillar') {
+      pillars.push(obj);
+    }
+  });
+  if (pillars.length < 6) {
+    throw new Error(`Expected at least 6 pillars on ${car.name}, found ${pillars.length}`);
+  }
+  for (const pillar of pillars) {
+    const pBox = new THREE.Box3().setFromObject(pillar);
+    if (pBox.max.y > roofBox.max.y + 0.01) {
+      throw new Error(`${pillar.name} pokes above roofCap on ${car.name}: pMaxY=${pBox.max.y.toFixed(3)}, roofMaxY=${roofBox.max.y.toFixed(3)}`);
+    }
+    if (pillar.name === 'aPillar' && pBox.min.z > roofBox.max.z) {
+      throw new Error(`aPillar leans away from roofCap instead of connecting on ${car.name}: pMinZ=${pBox.min.z.toFixed(3)}, roofMaxZ=${roofBox.max.z.toFixed(3)}`);
+    }
+    if ((pillar.name === 'cPillar' || pillar.name === 'dPillar') && pBox.max.z < roofBox.min.z) {
+      throw new Error(`${pillar.name} leans away from roofCap instead of connecting on ${car.name}: pMaxZ=${pBox.max.z.toFixed(3)}, roofMinZ=${roofBox.min.z.toFixed(3)}`);
+    }
+  }
+});
+
+const drivewayGroundH = env.getGroundHeight(-10.2, -0.6, 0.07);
+if (Math.abs(drivewayGroundH - 0.07) > 0.001) {
+  throw new Error(`Expected Case 1 driveway elevation 0.07m, got ${drivewayGroundH}`);
+}
+console.log('✓ Engine bay clearance, inward-slanted pillars, and Case 1 driveway elevation verified across Sedan, SUV, and Hatchback.');
+
+// 20. Test Collision-Point Headlight/Taillight Damage & SoundEffects Engine/Crash API
+console.log('Testing Collision-Point Headlight/Taillight Damage & SoundEffects API...');
+[sedans[1], suvs[2], hatchbacks[2]].forEach(car => {
+  car.repair();
+  car.position.set(0, 0.03, 0);
+  car.heading = 0;
+
+  // Front-Left (+X, +Z) impact should crack/smash ONLY left headlight while right stays intact
+  car.applyImpactDamage(12.5, car.halfWidth * 0.78, car.halfLength, 1.0);
+  if (car.headlightState.left === 0 || car.headlightState.right !== 0) {
+    throw new Error(
+      `Expected front-left crash to damage ONLY left headlight on ${car.name}: left=${car.headlightState.left}, right=${car.headlightState.right}`
+    );
+  }
+  const hlLeft = car.group.getObjectByName('headlight_1') as THREE.Mesh;
+  const hlRight = car.group.getObjectByName('headlight_0') as THREE.Mesh;
+  const matLeft = hlLeft?.material as THREE.MeshStandardMaterial;
+  const matRight = hlRight?.material as THREE.MeshStandardMaterial;
+  if (!matLeft || !matRight || matLeft === matRight) {
+    throw new Error(`Expected independent left/right headlight materials on ${car.name}`);
+  }
+  if (matLeft.emissiveIntensity >= matRight.emissiveIntensity) {
+    throw new Error(`Expected left headlight emissive dimmer than intact right headlight on ${car.name}`);
+  }
+
+  // Subsequent Front-Right wall-corner collision should break ONLY right headlight too (angled wall OBB corner check)
+  car.repair();
+  car.position.set(0, 0.03, 0);
+  car.heading = 0.42; // Rotated +Z/+X so Front-Right (-X) leads or hits wall at +Z -> Wait: heading = +0.42 rotates +X toward -Z and -X toward +Z!
+  car.speed = 11.0;
+  const wallBox = { minX: -4, maxX: 4, minZ: car.halfLength * 0.85, maxZ: car.halfLength * 0.85 + 2.0, maxY: 3.0 };
+  let sawCrash = false;
+  car.onCrash = () => { sawCrash = true; };
+  for (let i = 0; i < 4; i++) {
+    car.update(0.05, [wallBox], envGroundSampler);
+  }
+  if (!sawCrash || (car.headlightState.right as number) === 0 || (car.headlightState.left as number) !== 0) {
+    throw new Error(
+      `Expected angled front-right wall impact to damage ONLY right headlight on ${car.name}: sawCrash=${sawCrash}, left=${car.headlightState.left}, right=${car.headlightState.right}`
+    );
+  }
+
+  // Rear-Left (-Z, +X) impact should damage ONLY left taillight
+  car.repair();
+  car.position.set(0, 0.03, 0);
+  car.heading = 0;
+  car.applyImpactDamage(11.0, car.halfWidth * 0.78, -car.halfLength, 1.0);
+  if (car.taillightDamage.left <= 0 || car.taillightDamage.right !== 0) {
+    throw new Error(
+      `Expected rear-left crash to damage ONLY left taillight on ${car.name}: left=${car.taillightDamage.left}, right=${car.taillightDamage.right}`
+    );
+  }
+
+  car.repair();
+  if (
+    (car.headlightState.left as number) !== 0 ||
+    (car.headlightState.right as number) !== 0 ||
+    car.taillightDamage.left !== 0
+  ) {
+    throw new Error(`Expected repair() to reset headlights and taillights on ${car.name}`);
+  }
+});
+
+const sfx = new SoundEffects();
+sfx.startEngineAudio('sedan');
+sfx.updateEngineAudio(45, 65, true, 50);
+sfx.playCarCrash(0.8, 22);
+sfx.setMuted(true);
+sfx.stopEngineAudio();
+console.log('✓ Directional collision-point headlight/taillight damage & SoundEffects API verified.');
 
 console.log('--- ALL CHARACTER LOCOMOTION & VISUALS TESTS PASSED SUCCESSFULLY! ---');

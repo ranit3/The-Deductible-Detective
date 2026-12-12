@@ -5,6 +5,7 @@ import { CameraViewfinder } from './CameraViewfinder';
 import { CaseBriefingView } from './CaseBriefingView';
 import { CityMapView } from './CityMapView';
 import { DialogueBoxView } from './DialogueBoxView';
+import { InventoryView } from './InventoryView';
 import { NotebookView } from './NotebookView';
 import { ReportFormView } from './ReportFormView';
 import { ScoreModalView } from './ScoreModalView';
@@ -25,18 +26,20 @@ export class UIManager {
   public dialogueView: DialogueBoxView;
   public reportView: ReportFormView;
   public scoreView: ScoreModalView;
+  public inventoryView: InventoryView;
 
   // DOM Elements
   private hudPrompt: HTMLElement;
   private toastEl: HTMLElement;
   private toastTimer: any = null;
-  private checklistEl: HTMLElement | null;
   private clueCardEl: HTMLElement | null;
   private reticleEl: HTMLElement | null;
   private drivingHudEl: HTMLElement | null;
 
   public onToggleView?: () => void;
   public onOpenCameraClick?: () => void;
+  public onRepairVehicle?: () => void;
+  public onBeforeOpenInventory?: () => void;
 
   constructor(caseManager: CaseManager, sound: SoundEffects) {
     this.caseManager = caseManager;
@@ -49,10 +52,10 @@ export class UIManager {
     this.dialogueView = new DialogueBoxView(caseManager);
     this.reportView = new ReportFormView(caseManager);
     this.scoreView = new ScoreModalView();
+    this.inventoryView = new InventoryView(caseManager);
 
     this.hudPrompt = document.getElementById('interact-prompt')!;
     this.toastEl = document.getElementById('toastTip')!;
-    this.checklistEl = document.getElementById('objectiveChecklist');
     this.clueCardEl = document.getElementById('clueInspectCard');
     this.reticleEl = document.getElementById('fppReticle');
     this.drivingHudEl = document.getElementById('drivingHud');
@@ -61,47 +64,51 @@ export class UIManager {
   }
 
   private bindHUDControls() {
-    // Toggle Camera Perspective (Auto FPP vs 2.5D Cutaway)
+    // Toggle Camera Perspective (TPP Free vs FPP World)
     document.getElementById('btnToggleView')?.addEventListener('click', () => {
       if (this.onToggleView) this.onToggleView();
     });
 
-    // Open City Map Button
-    document.getElementById('btnOpenCityMap')?.addEventListener('click', () => {
+    // Open Field Inventory Button
+    document.getElementById('btnOpenInventory')?.addEventListener('click', () => {
       this.sound.playPageFlip();
-      this.cityMapView.toggle();
+      this.onBeforeOpenInventory?.();
+      this.inventoryView.toggle();
     });
 
-    // Open Notebook Button
-    document.getElementById('btnOpenNotebook')?.addEventListener('click', () => {
-      this.sound.playPageFlip();
-      this.notebookView.toggle();
-    });
-
-    // Open Camera Button
-    document.getElementById('btnOpenCamera')?.addEventListener('click', () => {
+    this.inventoryView.onOpenCamera = () => {
       if (this.onOpenCameraClick) this.onOpenCameraClick();
       else this.cameraView.open();
-    });
-
-    // File Report Button
-    document.getElementById('btnFileReport')?.addEventListener('click', () => {
+    };
+    this.inventoryView.onOpenNotebook = () => {
+      this.sound.playPageFlip();
+      this.notebookView.show();
+    };
+    this.inventoryView.onOpenCityMap = () => {
+      this.sound.playPageFlip();
+      this.cityMapView.show();
+    };
+    this.inventoryView.onOpenReport = () => {
       this.reportView.show();
-    });
-
-    // Sound Toggle
-    document.getElementById('btnSound')?.addEventListener('click', () => {
-      this.sound.muted = !this.sound.muted;
-      const icon = document.getElementById('soundIcon');
-      if (icon) icon.textContent = this.sound.muted ? '🔇' : '🔊';
-    });
+    };
+    this.inventoryView.onToggleView = () => {
+      if (this.onToggleView) this.onToggleView();
+    };
+    this.inventoryView.onToggleSound = () => {
+      this.sound.setMuted(!this.sound.muted);
+      return this.sound.muted;
+    };
+    this.inventoryView.onRepairVehicle = () => {
+      if (this.onRepairVehicle) this.onRepairVehicle();
+    };
   }
 
-  public setViewModeLabel(mode: 'auto' | 'tpp_cutaway') {
+  public setViewModeLabel(mode: 'tpp' | 'fpp') {
     const labelEl = document.getElementById('viewModeLabel');
     if (labelEl) {
-      labelEl.textContent = mode === 'auto' ? 'AUTO FPP' : '2.5D CUTAWAY';
+      labelEl.textContent = mode === 'fpp' ? 'FPP VIEW' : 'TPP FREE';
     }
+    this.inventoryView.setContext({ viewMode: mode });
   }
 
   public setFppReticleVisible(visible: boolean) {
@@ -143,19 +150,22 @@ export class UIManager {
     this.clueCardEl?.classList.remove('open');
   }
 
-  public updateDrivingHUD(carName: string | null, speedKmh: number) {
+  public updateDrivingHUD(carName: string | null, speedKmh: number, damagePct: number = 0) {
     if (!this.drivingHudEl) return;
     if (!carName) {
       this.drivingHudEl.classList.remove('active');
       return;
     }
+    const dmg = Math.round(damagePct);
+    const dmgColor = dmg >= 50 ? '#EF4444' : (dmg >= 20 ? '#F59E0B' : '#22C55E');
     this.drivingHudEl.classList.add('active');
     this.drivingHudEl.innerHTML = `
       <div class="driving-hud-top">
         <span class="driving-car-name">🚗 ${carName}</span>
+        <span style="font-size:11px; font-weight:800; color:${dmgColor}; margin:0 8px;">DMG ${dmg}%</span>
         <span class="driving-speed">${speedKmh} <small style="font-size:11px; color:#94A3B8;">km/h</small></span>
       </div>
-      <div class="driving-hints">[W/S] Drive &nbsp;•&nbsp; [A/D] Steer &nbsp;•&nbsp; [Space] Brake &nbsp;•&nbsp; [H] Horn &nbsp;•&nbsp; [F] Exit</div>
+      <div class="driving-hints">[W/S] Drive &nbsp;•&nbsp; [A/D] Steer &nbsp;•&nbsp; [Space] Brake &nbsp;•&nbsp; [O] Doors &nbsp;•&nbsp; [X] Repair &nbsp;•&nbsp; [H] Horn &nbsp;•&nbsp; [F] Exit</div>
     `;
   }
 
@@ -163,47 +173,12 @@ export class UIManager {
     const currentCase = this.caseManager.getCurrentCase();
     const discovered = this.caseManager.getDiscoveredClues().length;
     const totalClues = currentCase.clues.length;
-    const requiredPhotos = currentCase.clues.filter(c => c.requiresPhoto).length;
-    const capturedRequired = currentCase.clues.filter(c => c.requiresPhoto && c.photographed).length;
-    const photos = this.caseManager.getPhotographedClueIds().length;
-    const isVerdictDone = this.caseManager.getPhase() === 'evaluation_verdict';
 
-    const caseNumEl = document.getElementById('hudCaseNum');
-    const caseTitleEl = document.getElementById('hudCaseTitle');
-    const cluesValEl = document.getElementById('hudCluesVal');
-    const photosValEl = document.getElementById('hudPhotosVal');
+    const invBadge = document.getElementById('invBadge');
+    if (invBadge) invBadge.textContent = `${discovered}/${totalClues}`;
 
-    if (caseNumEl) caseNumEl.textContent = currentCase.caseNumber;
-    if (caseTitleEl) caseTitleEl.textContent = currentCase.title;
-    if (cluesValEl) cluesValEl.textContent = `${discovered} / ${totalClues}`;
-    if (photosValEl) photosValEl.textContent = `${photos}`;
-
-    if (this.checklistEl) {
-      const allCluesDone = discovered >= totalClues;
-      const allPhotosDone = capturedRequired >= requiredPhotos;
-      const canFile = discovered >= 2;
-      this.checklistEl.innerHTML = `
-        <div class="checklist-header">
-          <span>📋 Case Checklist</span>
-          <span>${Math.round(((discovered / Math.max(1, totalClues)) * 50) + ((capturedRequired / Math.max(1, requiredPhotos)) * 50))}%</span>
-        </div>
-        <div class="checklist-step ${allCluesDone ? 'done' : ''}">
-          <span class="check-box">${allCluesDone ? '✅' : '⬜'}</span>
-          <span>Inspect Clues (${discovered}/${totalClues}) <small>[Click / E]</small></span>
-        </div>
-        <div class="checklist-step ${allPhotosDone ? 'done' : ''}">
-          <span class="check-box">${allPhotosDone ? '✅' : '⬜'}</span>
-          <span>Snap Photos (${capturedRequired}/${requiredPhotos}) <small>[C]</small></span>
-        </div>
-        <div class="checklist-step">
-          <span class="check-box">💬</span>
-          <span>Question ${currentCase.claimantName.split(' ')[0]} <small>[E outside]</small></span>
-        </div>
-        <div class="checklist-step ${isVerdictDone ? 'done' : (canFile ? 'ready' : '')}">
-          <span class="check-box">${isVerdictDone ? '✅' : '⚖️'}</span>
-          <span>File Audit Report <small>[R]</small></span>
-        </div>
-      `;
+    if (this.inventoryView.isOpen) {
+      this.inventoryView.render();
     }
   }
 
@@ -234,6 +209,7 @@ export class UIManager {
 
   public isAnyModalOpen(): boolean {
     return (
+      this.inventoryView.isOpen ||
       this.cityMapView.isOpen ||
       this.notebookView.isOpen ||
       this.cameraView.isOpen ||

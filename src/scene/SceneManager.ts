@@ -7,11 +7,13 @@ import { NPCClaimant } from './NPCClaimant';
 import { PlayerCharacter } from './PlayerCharacter';
 import { InteractionRaycaster, RaycastHitInfo } from './InteractionRaycaster';
 import { DecorativePhysics } from './DecorativePhysics';
-import { DrivableCar } from './DrivableCar';
+import { DrivableCar, GlassZone, GlassState, HeadlightSide } from './DrivableCar';
+
+export type CameraViewMode = 'tpp' | 'fpp';
 
 /**
  * LAYER 2: 3D SCENE MANAGER
- * STEP 3: Fixed / Angled 2.5D Camera & Graybox House Environment
+ * STEP 3: GTA-Style Free-Orbit TPP & World-Wide FPP Camera
  * STEP 4: Raycasted Hover & Click Interaction System
  * STEP 8: Decorative Rapier3D Physics Flavor
  */
@@ -31,13 +33,21 @@ export class SceneManager {
   private isRunning: boolean = true;
   private lastTime: number = performance.now();
 
-  // Dynamic Camera Mode: 'auto' (FPP inside room, TPP outside) or 'tpp_cutaway' (2.5D top-down with roof cutaway)
+  // Dynamic Camera Mode: 'tpp' (GTA-style 360° free-orbit) or 'fpp' (First-Person anywhere in world)
   public isFPP: boolean = false;
-  public cameraModePreference: 'auto' | 'tpp_cutaway' = 'auto';
+  public cameraModePreference: CameraViewMode = 'tpp';
   public fppYaw: number = Math.PI;
   public fppPitch: number = -0.05;
   private isDraggingFPP: boolean = false;
   private lastPointerPos = { x: 0, y: 0 };
+  private lastCarHeading: number = 0;
+  private readonly upAxis = new THREE.Vector3(0, 1, 0);
+  private readonly _camTargetGoal = new THREE.Vector3();
+  private readonly _camPrevTarget = new THREE.Vector3();
+  private readonly _camDeltaTarget = new THREE.Vector3();
+  private readonly _camOffset = new THREE.Vector3();
+  private readonly _fppEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly _lookDir = new THREE.Vector3();
   public onModeChange?: (isFPP: boolean) => void;
 
   private activeClues: Clue[] = [];
@@ -50,6 +60,9 @@ export class SceneManager {
   public onNearNPC: ((isNear: boolean, npcName: string) => void) | null = null;
   public onNearCar: ((car: DrivableCar | null) => void) | null = null;
   public onDrivingUpdate: ((car: DrivableCar | null, speedKmh: number) => void) | null = null;
+  public onCarCrash: ((car: DrivableCar, intensity: number, damageAdded: number, otherCar?: DrivableCar) => void) | null = null;
+  public onCarGlassDamage: ((car: DrivableCar, zone: GlassZone, state: GlassState) => void) | null = null;
+  public onCarHeadlightDamage: ((car: DrivableCar, side: HeadlightSide, state: 1 | 2) => void) | null = null;
   public onClueHovered: ((hit: RaycastHitInfo | null, screenX: number, screenY: number) => void) | null = null;
   public onClueClicked: ((clueId: string, hit: RaycastHitInfo) => void) | null = null;
   public onCameraAimUpdate: ((clue: Clue | null) => void) | null = null;
@@ -60,9 +73,9 @@ export class SceneManager {
     this.scene.background = new THREE.Color(0xBAE6FD); // Crisp daytime pastel sky
     this.scene.fog = new THREE.FogExp2(0xBAE6FD, 0.008);
 
-    // 2. Angled 2.5D Camera (Pitch ~48°, comfortable top-down view into graybox room)
-    this.camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 200);
-    this.camera.position.set(0, 10.5, -9.5);
+    // 2. GTA-Style Third-Person Free Camera (starts behind detective facing bakery)
+    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 220);
+    this.camera.position.set(0, 5.2, -9.2);
 
     // 3. Renderer
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -74,14 +87,24 @@ export class SceneManager {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    // 4. OrbitControls with smooth target tracking
+    // 4. OrbitControls: Full 360° GTA-style free look (drag stays at user's chosen angle)
     this.orbitControls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.orbitControls.target.set(0, 1.2, -2.5);
+    this.orbitControls.target.set(0, 1.35, -2.5);
+    this.orbitControls.enablePan = false;
+    this.orbitControls.enableRotate = true;
+    this.orbitControls.enableZoom = true;
     this.orbitControls.enableDamping = true;
     this.orbitControls.dampingFactor = 0.08;
-    this.orbitControls.maxPolarAngle = Math.PI / 2 - 0.05;
-    this.orbitControls.minDistance = 3.5;
-    this.orbitControls.maxDistance = 40;
+    this.orbitControls.rotateSpeed = 0.8;
+    this.orbitControls.minPolarAngle = 0.14;
+    this.orbitControls.maxPolarAngle = Math.PI / 2 - 0.04;
+    this.orbitControls.minDistance = 2.6;
+    this.orbitControls.maxDistance = 32;
+    this.orbitControls.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.ROTATE
+    };
     this.orbitControls.update();
 
     // 5. Lighting
@@ -89,6 +112,17 @@ export class SceneManager {
 
     // 6. Scene Components (Graybox House, Player, NPC, Clue Markers)
     this.environment = new Environment(this.scene);
+    this.environment.town?.cars.forEach(car => {
+      car.onCrash = (intensity, dmgAdded, otherCar) => {
+        if (this.onCarCrash) this.onCarCrash(car, intensity, dmgAdded, otherCar);
+      };
+      car.onGlassDamage = (zone, state) => {
+        if (this.onCarGlassDamage) this.onCarGlassDamage(car, zone, state);
+      };
+      car.onHeadlightDamage = (side, state) => {
+        if (this.onCarHeadlightDamage) this.onCarHeadlightDamage(car, side, state);
+      };
+    });
     this.claimantNPC = new NPCClaimant(this.scene);
     this.clueMarkers = new ClueMarkers(this.scene);
     this.player = new PlayerCharacter(this.scene, onReady);
@@ -178,11 +212,82 @@ export class SceneManager {
   }
 
   /**
-   * Toggles camera inspection perspective between Auto (FPP inside room) and 2.5D Cutaway Overhead.
+   * Switches camera perspective anywhere in the world between:
+   *  - 'tpp': GTA-style 360° free-orbit Third-Person (with room cutaway when inside buildings)
+   *  - 'fpp': First-Person eye-level / driver-seat view anywhere in the world
    */
-  public toggleCameraMode(): 'auto' | 'tpp_cutaway' {
-    this.cameraModePreference = this.cameraModePreference === 'auto' ? 'tpp_cutaway' : 'auto';
-    return this.cameraModePreference;
+  public toggleCameraMode(): CameraViewMode {
+    const next: CameraViewMode = this.cameraModePreference === 'tpp' ? 'fpp' : 'tpp';
+    this.setCameraMode(next);
+    return next;
+  }
+
+  public setCameraMode(mode: CameraViewMode) {
+    if (this.cameraModePreference === mode && this.isFPP === (mode === 'fpp')) return;
+    this.cameraModePreference = mode;
+
+    if (mode === 'fpp') {
+      // Seed FPP look direction seamlessly from current camera forward
+      this.camera.getWorldDirection(this._lookDir);
+      this.fppYaw = Math.atan2(-this._lookDir.x, -this._lookDir.z);
+      this.fppPitch = Math.max(-1.1, Math.min(1.1, Math.asin(Math.max(-1, Math.min(1, this._lookDir.y)))));
+      this.isFPP = true;
+      this.orbitControls.enabled = false;
+      this.isDraggingFPP = false;
+      if (!this.activeCar) {
+        this.player.setFirstPerson(true);
+      }
+      this.environment.setCutaway(false);
+      if (this.onModeChange) this.onModeChange(true);
+    } else {
+      // Restore TPP orbit behind current FPP look direction
+      this.isFPP = false;
+      this.isDraggingFPP = false;
+      if (!this.activeCar) {
+        this.player.setFirstPerson(false);
+      }
+      this.orbitControls.enabled = true;
+
+      const fx = -Math.sin(this.fppYaw);
+      const fz = -Math.cos(this.fppYaw);
+      if (this.activeCar) {
+        this.orbitControls.target.set(this.activeCar.position.x, this.activeCar.position.y + 1.1, this.activeCar.position.z);
+        this.camera.position.set(
+          this.activeCar.position.x - fx * 7.8,
+          this.activeCar.position.y + 4.0,
+          this.activeCar.position.z - fz * 7.8
+        );
+      } else {
+        this.orbitControls.target.set(this.player.position.x, this.player.position.y + 1.35, this.player.position.z);
+        this.camera.position.set(
+          this.player.position.x - fx * 6.8,
+          this.player.position.y + 4.2,
+          this.player.position.z - fz * 6.8
+        );
+      }
+      this.orbitControls.update();
+      if (this.onModeChange) this.onModeChange(false);
+    }
+  }
+
+  /**
+   * Positions the orbit camera behind a given world point and heading (e.g. after case dispatch).
+   */
+  public resetOrbitBehindPlayer(heading: number = 0) {
+    if (this.isFPP) {
+      this.fppYaw = Math.atan2(-Math.sin(heading), -Math.cos(heading));
+      this.fppPitch = -0.05;
+      return;
+    }
+    const fx = Math.sin(heading);
+    const fz = Math.cos(heading);
+    this.orbitControls.target.set(this.player.position.x, this.player.position.y + 1.35, this.player.position.z);
+    this.camera.position.set(
+      this.player.position.x - fx * 6.8,
+      this.player.position.y + 5.1,
+      this.player.position.z - fz * 6.8
+    );
+    this.orbitControls.update();
   }
 
   /**
@@ -250,14 +355,14 @@ export class SceneManager {
   }
 
   /**
-   * Finds the nearest drivable vehicle within boarding distance (3.2m) of the detective.
+   * Finds the nearest drivable vehicle within interaction distance (1.6m from car body surface).
    */
-  public findNearestCar(maxDist: number = 3.2): DrivableCar | null {
+  public findNearestCar(maxSurfaceDist: number = 1.6): DrivableCar | null {
     const cars = this.environment.town?.cars || [];
     let best: DrivableCar | null = null;
-    let minDist = maxDist;
+    let minDist = maxSurfaceDist;
     for (const car of cars) {
-      const d = Math.hypot(car.position.x - this.player.position.x, car.position.z - this.player.position.z);
+      const d = car.getDistanceToPoint(this.player.position.x, this.player.position.z);
       if (d < minDist) {
         minDist = d;
         best = car;
@@ -278,23 +383,51 @@ export class SceneManager {
       this.player.setPosition(exitPos.x, groundY, exitPos.z);
       this.player.group.visible = true;
       this.activeCar = null;
-      this.orbitControls.enabled = true;
+      if (this.cameraModePreference === 'fpp') {
+        this.isFPP = true;
+        this.player.setFirstPerson(true);
+        this.orbitControls.enabled = false;
+      } else {
+        this.isFPP = false;
+        this.player.setFirstPerson(false);
+        this.orbitControls.enabled = true;
+        this.orbitControls.target.set(this.player.position.x, this.player.position.y + 1.35, this.player.position.z);
+        this.orbitControls.update();
+      }
       if (this.onDrivingUpdate) this.onDrivingUpdate(null, 0);
       return { action: 'exited', car };
     }
 
-    const nearCar = this.findNearestCar(3.2);
+    const nearCar = this.findNearestCar();
     if (!nearCar) {
       return { action: 'none', car: null };
     }
 
     this.activeCar = nearCar;
+    this.lastCarHeading = nearCar.heading;
     nearCar.setOccupied(true);
-    this.isFPP = false;
     this.player.setFirstPerson(false);
     this.player.group.visible = false;
-    this.orbitControls.enabled = true;
-    if (this.onModeChange) this.onModeChange(false);
+
+    if (this.cameraModePreference === 'fpp') {
+      this.isFPP = true;
+      this.orbitControls.enabled = false;
+      this.fppYaw = Math.atan2(-Math.sin(nearCar.heading), -Math.cos(nearCar.heading));
+      this.fppPitch = -0.04;
+    } else {
+      this.isFPP = false;
+      this.orbitControls.enabled = true;
+      const fx = Math.sin(nearCar.heading);
+      const fz = Math.cos(nearCar.heading);
+      this.orbitControls.target.set(nearCar.position.x, nearCar.position.y + 1.1, nearCar.position.z);
+      this.camera.position.set(
+        nearCar.position.x - fx * 8.0,
+        nearCar.position.y + 4.2,
+        nearCar.position.z - fz * 8.0
+      );
+      this.orbitControls.update();
+    }
+
     if (this.onDrivingUpdate) this.onDrivingUpdate(nearCar, nearCar.getSpeedKmh());
     return { action: 'entered', car: nearCar };
   }
@@ -309,10 +442,9 @@ export class SceneManager {
     const groundHeightFn = (x: number, z: number, currentY?: number) => this.environment.getGroundHeight(x, z, currentY);
     const cars = this.environment.town?.cars || [];
 
-    // 1. Update Drivable Vehicles in Town
-    for (const car of cars) {
-      const otherCarColliders = cars.filter(c => c !== car).map(c => c.getCollider());
-      car.update(delta, [...this.environment.colliders, ...otherCarColliders], groundHeightFn);
+    // 1. Update Drivable Vehicles in Town (zero per-frame array allocation)
+    for (let i = 0; i < cars.length; i++) {
+      cars[i].update(delta, this.environment.colliders, groundHeightFn, cars);
     }
 
     // 2. Update Player Locomotion OR Sync Position to Driven Car
@@ -323,7 +455,7 @@ export class SceneManager {
     } else {
       const parkedCarColliders = cars.map(c => c.getCollider());
       this.player.update(delta, this.camera, [...this.environment.colliders, ...parkedCarColliders], true, groundHeightFn);
-      if (this.onNearCar) this.onNearCar(this.findNearestCar(3.2));
+      if (this.onNearCar) this.onNearCar(this.findNearestCar());
     }
 
     // 3. Dynamic Adaptive Camera (Driving Chase Cam vs FPP Room vs 2.5D Exterior)
@@ -385,6 +517,14 @@ export class SceneManager {
       this.isDraggingFPP = false;
     });
 
+    window.addEventListener('pointercancel', () => {
+      this.isDraggingFPP = false;
+    });
+
+    window.addEventListener('blur', () => {
+      this.isDraggingFPP = false;
+    });
+
     window.addEventListener('keydown', (e: KeyboardEvent) => {
       if (this.isFPP) {
         if (e.code === 'ArrowLeft') this.fppYaw += 0.08;
@@ -396,87 +536,88 @@ export class SceneManager {
   }
 
   /**
-   * Dynamically transitions camera between:
-   *  - First-Person Perspective (FPP) when inside ground floor room & cameraModePreference === 'auto'
-   *  - 2.5D Cutaway Overhead when inside room & cameraModePreference === 'tpp_cutaway' (reveals roof & front wall cutaway)
-   *  - Third-Person Perspective (TPP) when outside on street/porch/stairs/rooftop
+   * Updates GTA-style persistent free-orbit TPP camera or world-wide FPP camera
+   * both on foot and inside vehicles. Never snaps back after user mouse-drag.
    */
   private updateDynamicCamera(delta: number) {
-    // --- VEHICLE CHASE CAMERA MODE ---
-    if (this.activeCar) {
-      const fwd = this.activeCar.getForwardDirection();
-      const targetCamPos = this.activeCar.position
-        .clone()
-        .addScaledVector(fwd, -8.2)
-        .add(new THREE.Vector3(0, 5.2, 0));
-      const targetLookAt = this.activeCar.position
-        .clone()
-        .addScaledVector(fwd, 2.5)
-        .add(new THREE.Vector3(0, 1.0, 0));
+    const isInsideRoom =
+      !this.activeCar &&
+      this.player.position.z > 0.8 &&
+      Math.abs(this.player.position.x) < 5.0 &&
+      this.player.position.y < 2.0;
 
-      this.camera.position.lerp(targetCamPos, Math.min(1.0, 5.5 * delta));
-      this.orbitControls.target.lerp(targetLookAt, Math.min(1.0, 8.5 * delta));
+    // In TPP inside the bakery, auto-enable wall/roof cutaway so the interior stays visible
+    this.environment.setCutaway(isInsideRoom && this.cameraModePreference === 'tpp');
+
+    if (this.isFPP) {
+      // --- FIRST-PERSON PERSPECTIVE (FPP) ANYWHERE IN THE WORLD ---
+      if (this.activeCar) {
+        const car = this.activeCar;
+        let dHeading = car.heading - this.lastCarHeading;
+        while (dHeading > Math.PI) dHeading -= Math.PI * 2;
+        while (dHeading < -Math.PI) dHeading += Math.PI * 2;
+        this.fppYaw += dHeading;
+        this.lastCarHeading = car.heading;
+
+        // Driver-seat eye position in local car coordinates
+        const headX = car.bodyType === 'hatchback' ? 0.27 : 0.32;
+        const headY = car.bodyType === 'suv' ? 1.46 : 1.18;
+        const headZ = 0.08;
+        const c = Math.cos(car.heading);
+        const s = Math.sin(car.heading);
+        this.camera.position.set(
+          car.position.x + headX * c + headZ * s,
+          car.position.y + headY,
+          car.position.z - headX * s + headZ * c
+        );
+      } else {
+        const eyeHeight = 1.62;
+        this.camera.position.set(
+          this.player.position.x,
+          this.player.position.y + eyeHeight,
+          this.player.position.z
+        );
+      }
+
+      this._fppEuler.set(this.fppPitch, this.fppYaw, 0, 'YXZ');
+      this.camera.quaternion.setFromEuler(this._fppEuler);
+      return;
+    }
+
+    // --- GTA-STYLE THIRD-PERSON FREE-ORBIT CAMERA (TPP) ---
+    if (this.activeCar) {
+      const car = this.activeCar;
+      this._camTargetGoal.set(car.position.x, car.position.y + 1.1, car.position.z);
+      this._camPrevTarget.copy(this.orbitControls.target);
+      this.orbitControls.target.lerp(this._camTargetGoal, Math.min(1.0, 14.0 * delta));
+      this._camDeltaTarget.copy(this.orbitControls.target).sub(this._camPrevTarget);
+      this.camera.position.add(this._camDeltaTarget);
+
+      // Preserve user's chosen relative orbit angle as the car steers around corners
+      let dHeading = car.heading - this.lastCarHeading;
+      while (dHeading > Math.PI) dHeading -= Math.PI * 2;
+      while (dHeading < -Math.PI) dHeading += Math.PI * 2;
+      if (Math.abs(dHeading) > 1e-5) {
+        this._camOffset.copy(this.camera.position).sub(this.orbitControls.target);
+        this._camOffset.applyAxisAngle(this.upAxis, dHeading);
+        this.camera.position.copy(this.orbitControls.target).add(this._camOffset);
+      }
+      this.lastCarHeading = car.heading;
       this.orbitControls.update();
       return;
     }
 
-    const isInsideRoom = this.player.position.z > 0.8 && Math.abs(this.player.position.x) < 5.0 && this.player.position.y < 2.0;
-    const shouldBeFPP = isInsideRoom && this.cameraModePreference === 'auto';
-
-    // Enable roof/front-wall cutaway whenever inspecting inside in 2.5D mode
-    this.environment.setCutaway(isInsideRoom && this.cameraModePreference === 'tpp_cutaway');
-
-    // Check FPP/TPP Mode Transition
-    if (shouldBeFPP && !this.isFPP) {
-      // Transition to Interior Room (FPP)
-      this.isFPP = true;
-      this.player.setFirstPerson(true);
-      this.orbitControls.enabled = false;
-      this.fppYaw = Math.PI; // Face forward (+Z) into the room
-      this.fppPitch = -0.05;
-      if (this.onModeChange) this.onModeChange(true);
-    } else if (!shouldBeFPP && this.isFPP) {
-      // Transition to Exterior / Cutaway (TPP)
-      this.isFPP = false;
-      this.player.setFirstPerson(false);
-      this.orbitControls.enabled = true;
-      this.orbitControls.target.set(this.player.position.x, this.player.position.y + 1.2, this.player.position.z);
-      if (this.onModeChange) this.onModeChange(false);
-    }
-
-    if (this.isFPP) {
-      // --- FIRST-PERSON PERSPECTIVE (FPP) ---
-      // Position camera directly at detective's eye height (1.62m)
-      const eyeHeight = 1.62;
-      this.camera.position.set(
-        this.player.position.x,
-        this.player.position.y + eyeHeight,
-        this.player.position.z
-      );
-
-      // Camera rotation controlled by yaw (horizontal) and pitch (vertical look)
-      const euler = new THREE.Euler(this.fppPitch, this.fppYaw, 0, 'YXZ');
-      this.camera.quaternion.setFromEuler(euler);
-    } else {
-      // --- THIRD-PERSON PERSPECTIVE (TPP) ---
-      // Angled 2.5D view looking at the porch, building facade, and claimant
-      const idealOffset = new THREE.Vector3(0, 8.6, -7.6);
-      const targetLookAt = new THREE.Vector3(
-        this.player.position.x,
-        this.player.position.y + 1.2,
-        this.player.position.z
-      );
-
-      const targetCamPos = this.player.position.clone().add(idealOffset);
-
-      // Smoothly interpolate camera position and orbit target
-      const camLerp = Math.min(1.0, 4.5 * delta);
-      const targetLerp = Math.min(1.0, 7.5 * delta);
-
-      this.camera.position.lerp(targetCamPos, camLerp);
-      this.orbitControls.target.lerp(targetLookAt, targetLerp);
-      this.orbitControls.update();
-    }
+    // On foot: translate orbit target & camera together so user's dragged angle persists 360°
+    this._camTargetGoal.set(
+      this.player.position.x,
+      this.player.position.y + 1.35,
+      this.player.position.z
+    );
+    this._camPrevTarget.copy(this.orbitControls.target);
+    this.orbitControls.target.lerp(this._camTargetGoal, Math.min(1.0, 12.0 * delta));
+    this._camDeltaTarget.copy(this.orbitControls.target).sub(this._camPrevTarget);
+    this.camera.position.add(this._camDeltaTarget);
+    this.orbitControls.update();
   }
 
   public dispose() {
