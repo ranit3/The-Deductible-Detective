@@ -38,6 +38,11 @@ export class PlayerCharacter {
   private leftArmPivot: THREE.Group | null = null;
   private rightForearmPivot: THREE.Group | null = null;
   private leftForearmPivot: THREE.Group | null = null;
+  private leftHandMesh: THREE.Mesh | null = null;
+  private rightHandMesh: THREE.Mesh | null = null;
+  private clipboardGroup: THREE.Group | null = null;
+  private magnifierGroup: THREE.Group | null = null;
+  private gripAnchorCache = new WeakMap<THREE.Object3D, { negX: THREE.Object3D | null; posX: THREE.Object3D | null }>();
   private shadowDisc: THREE.Mesh | null = null;
   private walkCycle: number = 0;
   private idleCycle: number = 0;
@@ -50,6 +55,10 @@ export class PlayerCharacter {
   private velZ: number = 0;
   private targetRotation: THREE.Quaternion = new THREE.Quaternion();
   private upVector: THREE.Vector3 = new THREE.Vector3(0, 1, 0);
+  private readonly _prevPos = new THREE.Vector3();
+  private readonly _camForward = new THREE.Vector3();
+  private readonly _camRight = new THREE.Vector3();
+  private readonly _moveDir = new THREE.Vector3();
 
   public walkSpeed: number = 3.6;
   public runSpeed: number = 6.8;
@@ -293,11 +302,13 @@ export class PlayerCharacter {
     this.leftForearmPivot.add(lForearm);
 
     const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), matSkin);
-    lHand.position.set(0, -0.20, 0.01);
+    lHand.position.set(0, -0.20, 0);
+    this.leftHandMesh = lHand;
     this.leftForearmPivot.add(lHand);
 
     // Slim Forensic Case Clipboard
     const clipGroup = new THREE.Group();
+    this.clipboardGroup = clipGroup;
     const clipBoard = new THREE.Mesh(
       new THREE.BoxGeometry(0.15, 0.21, 0.016),
       new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.45 })
@@ -337,18 +348,22 @@ export class PlayerCharacter {
 
     const rHand = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), matSkin);
     rHand.position.set(0, -0.20, 0);
+    this.rightHandMesh = rHand;
     this.rightForearmPivot.add(rHand);
 
+    const magGroup = new THREE.Group();
+    this.magnifierGroup = magGroup;
     const magHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.10, 8), matHat);
     magHandle.rotation.x = Math.PI / 2;
     magHandle.position.set(0, -0.21, 0.05);
-    this.rightForearmPivot.add(magHandle);
+    magGroup.add(magHandle);
     const magRim = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.008, 8, 16), matBrass);
     magRim.position.set(0, -0.21, 0.13);
-    this.rightForearmPivot.add(magRim);
+    magGroup.add(magRim);
     const magLens = new THREE.Mesh(new THREE.CircleGeometry(0.038, 14), lensMat);
     magLens.position.set(0, -0.21, 0.13);
-    this.rightForearmPivot.add(magLens);
+    magGroup.add(magLens);
+    this.rightForearmPivot.add(magGroup);
 
     this.rightArmPivot.add(this.rightForearmPivot);
     this.torsoPivot.add(this.rightArmPivot);
@@ -590,17 +605,16 @@ export class PlayerCharacter {
     getGroundHeight?: (x: number, z: number, currentY?: number) => number
   ): THREE.Vector3 {
     const dt = Math.min(delta, 0.1);
-    const prevPos = this.position.clone();
+    this._prevPos.copy(this.position);
     this.idleCycle += dt;
 
     if (canMove) {
       // 1. Screen-Relative Locomotion Vectors
-      const camForward = new THREE.Vector3();
-      camera.getWorldDirection(camForward);
-      camForward.y = 0;
-      camForward.normalize();
+      camera.getWorldDirection(this._camForward);
+      this._camForward.y = 0;
+      this._camForward.normalize();
 
-      const camRight = new THREE.Vector3().crossVectors(camForward, this.upVector).normalize();
+      this._camRight.crossVectors(this._camForward, this.upVector).normalize();
 
       const inputZ = (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
       const inputX = (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
@@ -611,12 +625,13 @@ export class PlayerCharacter {
       let moveDirZ = 0;
 
       if (hasInput) {
-        const moveDir = new THREE.Vector3()
-          .addScaledVector(camForward, inputZ)
-          .addScaledVector(camRight, inputX)
+        this._moveDir
+          .set(0, 0, 0)
+          .addScaledVector(this._camForward, inputZ)
+          .addScaledVector(this._camRight, inputX)
           .normalize();
-        moveDirX = moveDir.x;
-        moveDirZ = moveDir.z;
+        moveDirX = this._moveDir.x;
+        moveDirZ = this._moveDir.z;
         targetSpeed = this.keys.shift ? this.runSpeed : this.walkSpeed;
 
         // Slope-aware hiking speed adjustment on steep mountain terrain
@@ -789,7 +804,7 @@ export class PlayerCharacter {
       this.mixer.update(delta);
     }
 
-    return this.position.clone().sub(prevPos);
+    return this.position.clone().sub(this._prevPos);
   }
 
   public getForwardDirection(): THREE.Vector3 {
@@ -804,7 +819,69 @@ export class PlayerCharacter {
   }
 
   /**
-   * Positions & poses the detective astride the motorcycle with bent knees on footpegs & hands on handlebars.
+   * Solves analytic 2-bone arm IK in torsoPivot local space so the hand lands directly on targetGripLocal.
+   */
+  private solveTwoBoneArmIK(
+    armPivot: THREE.Group,
+    forearmPivot: THREE.Group,
+    targetGripLocal: THREE.Vector3,
+    elbowOutSign: number
+  ) {
+    const upperLen = 0.21;
+    const lowerLen = 0.20;
+    const shoulder = armPivot.position;
+    const toTarget = new THREE.Vector3().subVectors(targetGripLocal, shoulder);
+    const rawDist = toTarget.length();
+    if (rawDist < 1e-4) return;
+
+    const u = toTarget.clone().divideScalar(rawDist);
+    const maxReach = upperLen + lowerLen - 0.003;
+    const minReach = Math.abs(upperLen - lowerLen) + 0.02;
+    const d = Math.max(minReach, Math.min(maxReach, rawDist));
+
+    const cosAlpha = Math.max(
+      -1,
+      Math.min(1, (upperLen * upperLen + d * d - lowerLen * lowerLen) / (2 * upperLen * d))
+    );
+    const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
+
+    const cosBeta = Math.max(
+      -1,
+      Math.min(1, (upperLen * upperLen + lowerLen * lowerLen - d * d) / (2 * upperLen * lowerLen))
+    );
+    const elbowBend = Math.PI - Math.acos(cosBeta); // >= 0, negative X rotation bends -Y forearm toward +Z
+
+    // Pole vector pushes elbow naturally outward, slightly downward and backward
+    const pole = new THREE.Vector3(elbowOutSign * 0.55, -0.55, -0.62).normalize();
+    const bendDir = pole.clone().addScaledVector(u, -pole.dot(u));
+    if (bendDir.lengthSq() < 1e-6) {
+      bendDir.set(elbowOutSign, -1, 0);
+    }
+    bendDir.normalize();
+
+    const upperDir = u.clone().multiplyScalar(cosAlpha).addScaledVector(bendDir, sinAlpha).normalize();
+    const clampedTarget = shoulder.clone().addScaledVector(u, d);
+    const elbowPos = shoulder.clone().addScaledVector(upperDir, upperLen);
+    const lowerDir = new THREE.Vector3().subVectors(clampedTarget, elbowPos).normalize();
+
+    // Build orthonormal basis for armPivot: -Y aligns with upperDir, +Z lies in bend plane toward lowerDir
+    const localY = upperDir.clone().negate();
+    const localZ = lowerDir.clone().addScaledVector(upperDir, -lowerDir.dot(upperDir));
+    if (localZ.lengthSq() < 1e-6) {
+      localZ.copy(bendDir).negate();
+    } else {
+      localZ.normalize();
+    }
+    const localX = new THREE.Vector3().crossVectors(localY, localZ).normalize();
+    localZ.crossVectors(localX, localY).normalize();
+
+    const rotMat = new THREE.Matrix4().makeBasis(localX, localY, localZ);
+    armPivot.quaternion.setFromRotationMatrix(rotMat);
+    forearmPivot.rotation.set(-elbowBend, 0, 0);
+  }
+
+  /**
+   * Positions & poses the detective astride the motorcycle with bent knees on footpegs & hands locked onto handlebars.
    */
   public setMotorcycleRidePose(
     active: boolean,
@@ -812,7 +889,9 @@ export class PlayerCharacter {
     heading: number = 0,
     pitch: number = 0,
     roll: number = 0,
-    steerAngle: number = 0
+    steerAngle: number = 0,
+    bikeGroup?: THREE.Object3D,
+    rideStyle: 'scrambler' | 'sportbike' = 'scrambler'
   ) {
     this.isRidingMoto = active;
     if (!active || !bikePos) {
@@ -820,6 +899,7 @@ export class PlayerCharacter {
       this.proceduralRoot.rotation.set(0, 0, 0);
       this.group.rotation.set(0, 0, 0);
       if (this.torsoPivot) this.torsoPivot.rotation.set(0, 0, 0);
+      if (this.headGroup) this.headGroup.rotation.set(0, 0, 0);
       if (this.leftLegPivot) this.leftLegPivot.rotation.set(0, 0, 0);
       if (this.rightLegPivot) this.rightLegPivot.rotation.set(0, 0, 0);
       if (this.leftShinPivot) this.leftShinPivot.rotation.set(0, 0, 0);
@@ -828,36 +908,90 @@ export class PlayerCharacter {
       if (this.rightArmPivot) this.rightArmPivot.rotation.set(0, 0, 0);
       if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(0, 0, 0);
       if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(0, 0, 0);
+      if (this.clipboardGroup) this.clipboardGroup.visible = true;
+      if (this.magnifierGroup) this.magnifierGroup.visible = true;
       if (this.shadowDisc) this.shadowDisc.visible = true;
+      this.group.updateMatrixWorld(true);
       return;
     }
 
+    const isSport = rideStyle === 'sportbike';
     this.position.copy(bikePos);
     this.velX = 0;
     this.velZ = 0;
     this.group.position.copy(bikePos);
     this.group.rotation.set(pitch, heading, roll, 'YXZ');
 
-    // Saddle height ~0.77m, hips at 0.66m -> +0.16m Y, -0.24m aft
-    this.proceduralRoot.position.set(0, 0.16, -0.24);
+    // Seat rider cleanly on the front pocket of the saddle (sportbike tucks slightly closer to tank)
+    this.proceduralRoot.position.set(0, 0.14, isSport ? -0.11 : -0.14);
     this.proceduralRoot.rotation.set(0, 0, 0);
     if (this.shadowDisc) this.shadowDisc.visible = false;
+    if (this.clipboardGroup) this.clipboardGroup.visible = false;
+    if (this.magnifierGroup) this.magnifierGroup.visible = false;
 
-    // Slight forward riding crouch + head level
-    if (this.torsoPivot) this.torsoPivot.rotation.set(0.24, 0, 0);
-    if (this.headGroup) this.headGroup.rotation.set(-0.20, 0, 0);
+    // Rider torso leans forward onto bars (aggressive aerodynamic tuck on sportbike)
+    const torsoPitch = (isSport ? 0.72 : 0.50) + Math.abs(steerAngle) * (isSport ? 0.36 : 0.42);
+    const torsoYaw = steerAngle * 0.88;
+    const torsoRoll = roll * (isSport ? 0.24 : 0.18);
+    if (this.torsoPivot) this.torsoPivot.rotation.set(torsoPitch, torsoYaw, torsoRoll, 'YXZ');
+    if (this.headGroup) this.headGroup.rotation.set(-torsoPitch * 0.78, steerAngle * 0.15, -torsoRoll * 0.5, 'YXZ');
 
-    // Straddle sculpted tank with bent knees planting boots cleanly onto footpegs!
-    if (this.leftLegPivot) this.leftLegPivot.rotation.set(-0.85, 0, -0.22);
-    if (this.rightLegPivot) this.rightLegPivot.rotation.set(-0.85, 0, 0.22);
-    if (this.leftShinPivot) this.leftShinPivot.rotation.set(1.05, 0, 0);
-    if (this.rightShinPivot) this.rightShinPivot.rotation.set(1.05, 0, 0);
+    // Straddle tank with bent knees planting boots cleanly onto footpegs / sport rearsets
+    const thighPitch = isSport ? -0.96 : -0.84;
+    const shinBend = isSport ? 1.52 : 1.30;
+    if (this.leftLegPivot) this.leftLegPivot.rotation.set(thighPitch, 0, -0.25);
+    if (this.rightLegPivot) this.rightLegPivot.rotation.set(thighPitch, 0, 0.25);
+    if (this.leftShinPivot) this.leftShinPivot.rotation.set(shinBend, 0, 0);
+    if (this.rightShinPivot) this.rightShinPivot.rotation.set(shinBend, 0, 0);
 
-    // Reach forward & bend elbows onto curved handlebars (tracks steering input!)
-    if (this.leftArmPivot) this.leftArmPivot.rotation.set(-0.92 + steerAngle * 0.16, 0, -0.10);
-    if (this.rightArmPivot) this.rightArmPivot.rotation.set(-0.92 - steerAngle * 0.16, 0, 0.10);
-    if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(-0.38, 0, 0);
-    if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(-0.38, 0, 0);
+    // Solve exact 2-bone IK so both hands stay glued to the turning handlebar grips
+    if (this.torsoPivot && this.leftArmPivot && this.leftForearmPivot && this.rightArmPivot && this.rightForearmPivot) {
+      this.group.updateMatrixWorld(true);
+
+      let gripNegWorld: THREE.Vector3 | null = null;
+      let gripPosWorld: THREE.Vector3 | null = null;
+
+      if (bikeGroup) {
+        let anchors = this.gripAnchorCache.get(bikeGroup);
+        if (!anchors) {
+          anchors = {
+            negX: bikeGroup.getObjectByName('handleGripNegX') || null,
+            posX: bikeGroup.getObjectByName('handleGripPosX') || null
+          };
+          this.gripAnchorCache.set(bikeGroup, anchors);
+        }
+        if (anchors.negX && anchors.posX) {
+          bikeGroup.updateMatrixWorld(true);
+          gripNegWorld = anchors.negX.getWorldPosition(new THREE.Vector3());
+          gripPosWorld = anchors.posX.getWorldPosition(new THREE.Vector3());
+        }
+      }
+
+      if (!gripNegWorld || !gripPosWorld) {
+        // Analytical fallback matching ModelLoader motorcycle forkRakeGroup -> steerPivot -> grips
+        const bodyQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, 0, roll, 'XYZ'));
+        const bikeQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), heading).multiply(bodyQuat);
+        const forkOrigin = new THREE.Vector3(0, 0.86, 0.46);
+        const rakeQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.44);
+        const steerQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), steerAngle);
+        const totalSteerQuat = rakeQuat.multiply(steerQuat);
+
+        const toWorld = (side: number) =>
+          new THREE.Vector3(side * 0.34, 0.14, -0.15)
+            .applyQuaternion(totalSteerQuat)
+            .add(forkOrigin)
+            .applyQuaternion(bikeQuat)
+            .add(bikePos);
+
+        gripNegWorld = toWorld(-1);
+        gripPosWorld = toWorld(1);
+      }
+
+      const targetNegLocal = this.torsoPivot.worldToLocal(gripNegWorld.clone());
+      const targetPosLocal = this.torsoPivot.worldToLocal(gripPosWorld.clone());
+      this.solveTwoBoneArmIK(this.leftArmPivot, this.leftForearmPivot, targetNegLocal, -1);
+      this.solveTwoBoneArmIK(this.rightArmPivot, this.rightForearmPivot, targetPosLocal, 1);
+    }
   }
 
   /**

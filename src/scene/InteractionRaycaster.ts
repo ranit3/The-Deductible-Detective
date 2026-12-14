@@ -30,6 +30,7 @@ export class InteractionRaycaster {
 
   private pointerDownPos = { x: 0, y: 0 };
   private pointerDownTime = 0;
+  private lastHoverRaycastTime = 0;
   public isEnabled: boolean = true;
 
   // Callbacks
@@ -75,6 +76,11 @@ export class InteractionRaycaster {
       this.clearHighlight();
       return;
     }
+    // Skip expensive 3D hover raycasts while dragging the camera or orbiting
+    if (e.buttons !== 0) return;
+    const now = performance.now();
+    if (now - this.lastHoverRaycastTime < 50) return;
+    this.lastHoverRaycastTime = now;
 
     const { x, y } = this.getNormalizedCoords(e);
     this.mouse.set(x, y);

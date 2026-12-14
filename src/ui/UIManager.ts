@@ -35,6 +35,11 @@ export class UIManager {
   private clueCardEl: HTMLElement | null;
   private reticleEl: HTMLElement | null;
   private drivingHudEl: HTMLElement | null;
+  private buildingTransitionEl: HTMLElement | null = null;
+  private transitionTimer: any = null;
+  private lastPromptVisible: boolean | null = null;
+  private lastPromptHtml: string = '';
+  private lastDrivingHudKey: string = '';
 
   public onToggleView?: () => void;
   public onOpenCameraClick?: () => void;
@@ -60,7 +65,38 @@ export class UIManager {
     this.reticleEl = document.getElementById('fppReticle');
     this.drivingHudEl = document.getElementById('drivingHud');
 
+    this.createBuildingTransitionOverlay();
     this.bindHUDControls();
+  }
+
+  private createBuildingTransitionOverlay() {
+    if (typeof document === 'undefined') return;
+    const el = document.createElement('div');
+    el.id = 'buildingTransitionOverlay';
+    el.className = 'building-transition-overlay';
+    el.innerHTML = `<div class="building-transition-pill" id="buildingTransitionText"></div>`;
+    document.body.appendChild(el);
+    this.buildingTransitionEl = el;
+  }
+
+  /**
+   * Non-blocking doorway vignette & status pill when streaming a building interior in/out.
+   */
+  public showBuildingTransition(buildingName: string, entering: boolean) {
+    if (!this.buildingTransitionEl) return;
+    const textEl = document.getElementById('buildingTransitionText');
+    if (textEl) {
+      textEl.textContent = entering
+        ? `🚪 Entering ${buildingName} • Interior Loaded`
+        : `🌤️ Exiting ${buildingName}`;
+    }
+    this.buildingTransitionEl.classList.remove('active');
+    void this.buildingTransitionEl.offsetWidth;
+    this.buildingTransitionEl.classList.add('active');
+    clearTimeout(this.transitionTimer);
+    this.transitionTimer = setTimeout(() => {
+      this.buildingTransitionEl?.classList.remove('active');
+    }, 850);
   }
 
   private bindHUDControls() {
@@ -153,10 +189,17 @@ export class UIManager {
   public updateDrivingHUD(carName: string | null, speedKmh: number, damagePct: number = 0) {
     if (!this.drivingHudEl) return;
     if (!carName) {
-      this.drivingHudEl.classList.remove('active');
+      if (this.lastDrivingHudKey !== '') {
+        this.lastDrivingHudKey = '';
+        this.drivingHudEl.classList.remove('active');
+      }
       return;
     }
     const dmg = Math.round(damagePct);
+    const hudKey = `${carName}|${speedKmh}|${dmg}`;
+    if (this.lastDrivingHudKey === hudKey) return;
+    this.lastDrivingHudKey = hudKey;
+
     const dmgColor = dmg >= 50 ? '#EF4444' : (dmg >= 20 ? '#F59E0B' : '#22C55E');
     this.drivingHudEl.classList.add('active');
     this.drivingHudEl.innerHTML = `
@@ -185,9 +228,15 @@ export class UIManager {
   public showPrompt(visible: boolean, textHtml: string = '') {
     if (!this.hudPrompt) return;
     if (visible) {
+      if (this.lastPromptVisible === true && this.lastPromptHtml === textHtml) return;
+      this.lastPromptVisible = true;
+      this.lastPromptHtml = textHtml;
       this.hudPrompt.innerHTML = textHtml;
       this.hudPrompt.style.display = 'block';
     } else {
+      if (this.lastPromptVisible === false) return;
+      this.lastPromptVisible = false;
+      this.lastPromptHtml = '';
       this.hudPrompt.style.display = 'none';
     }
   }

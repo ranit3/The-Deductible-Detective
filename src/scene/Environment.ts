@@ -17,12 +17,15 @@ export class Environment {
   public interactiveProps: THREE.Object3D[] = [];
   public southWallMat!: THREE.MeshStandardMaterial;
   public roofGroup: THREE.Group = new THREE.Group();
+  public interiorGroup: THREE.Group = new THREE.Group();
+  private bakeryLampLight: THREE.PointLight | null = null;
   public town: TownEnvironment;
   public mountain: MountainOffroad;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
     this.scene.add(this.roofGroup);
+    this.scene.add(this.interiorGroup);
     this.buildGrayboxWorld();
     this.town = new TownEnvironment(this.scene, ModelLoader.getInstance());
     this.colliders.push(...this.town.colliders);
@@ -140,8 +143,31 @@ export class Environment {
     return this.mountain.isOffroadSurface(x, z);
   }
 
-  public update(elapsedSeconds: number, delta: number): void {
-    this.mountain.update(elapsedSeconds, delta);
+  public update(elapsedSeconds: number, delta: number, focusPos?: THREE.Vector3): void {
+    this.mountain.update(elapsedSeconds, delta, focusPos);
+
+    if (focusPos) {
+      // 1. Stream Bakery Interior Chunk (loads when approaching porch/doorway or inside; unloads when away)
+      const dxB = focusPos.x - 0.0;
+      const dzB = focusPos.z - 5.0;
+      const nearBakery = (dxB * dxB + dzB * dzB) <= 21 * 21;
+      if (this.interiorGroup.visible !== nearBakery) {
+        this.interiorGroup.visible = nearBakery;
+      }
+      if (this.bakeryLampLight) {
+        this.bakeryLampLight.visible = nearBakery;
+        this.bakeryLampLight.intensity = nearBakery ? 1.3 : 0;
+      }
+
+      // 2. Stream Modern Car Garage Interior Chunk (loads when near glass storefront/bay; unloads when far)
+      const dxG = focusPos.x - 2.8;
+      const dzG = focusPos.z - (-17.2);
+      const nearGarage = (dxG * dxG + dzG * dzG) <= 28 * 28;
+      this.town?.garage?.setInteriorLoaded(nearGarage);
+
+      // 3. Cull secondary town street furniture when exploring the distant mountain ridge
+      this.town?.setNearCity(focusPos.x < 105);
+    }
   }
 
   /**
@@ -370,7 +396,7 @@ export class Environment {
     tableTop.position.set(-1.8, 0.85, 5.2);
     tableTop.castShadow = true;
     tableTop.receiveShadow = true;
-    this.scene.add(tableTop);
+    this.interiorGroup.add(tableTop);
 
     // Clue Prop: Concealed Kerosene Canister on Table (clue_kerosene_canister)
     const canisterGroup = new THREE.Group();
@@ -392,7 +418,7 @@ export class Environment {
       name: 'Concealed Kerosene Canister',
       interactive: true
     };
-    this.scene.add(canisterGroup);
+    this.interiorGroup.add(canisterGroup);
     this.interactiveProps.push(canisterGroup);
 
     // 4 Table Legs
@@ -406,7 +432,7 @@ export class Environment {
       const leg = new THREE.Mesh(legGeo, trimMat);
       leg.position.set(lx, 0.4, lz);
       leg.castShadow = true;
-      this.scene.add(leg);
+      this.interiorGroup.add(leg);
     });
 
     // Table Collider
@@ -417,7 +443,7 @@ export class Environment {
     chair.position.set(-0.2, 0.25, 5.2);
     chair.rotation.z = 1.1; // Knocked over on its side
     chair.castShadow = true;
-    this.scene.add(chair);
+    this.interiorGroup.add(chair);
 
     // Clue Prop: Accelerant V-Pattern & Puddle Sheen on Floor (clue_burn_pour_pattern)
     const burnTex = Textures.createBurnMarkTexture();
@@ -441,7 +467,7 @@ export class Environment {
       name: 'Accelerant V-Pattern & Puddle Sheen',
       interactive: true
     };
-    this.scene.add(burnPuddle);
+    this.interiorGroup.add(burnPuddle);
     this.interactiveProps.push(burnPuddle);
 
     // 5b. Commercial Deck Oven (Back-Left Kitchen Wall: x: -3.4, z: 8.1)
@@ -495,7 +521,7 @@ export class Environment {
       name: 'Commercial Deck Oven Chamber (Pristine)',
       interactive: true
     };
-    this.scene.add(ovenGroup);
+    this.interiorGroup.add(ovenGroup);
     this.interactiveProps.push(ovenGroup);
     this.colliders.push({ minX: -4.6, maxX: -2.2, minZ: 7.4, maxZ: 8.8, maxY: 2.5 });
 
@@ -521,7 +547,7 @@ export class Environment {
       loaf.position.set(px, 0.92, 0);
       counterGroup.add(loaf);
     });
-    this.scene.add(counterGroup);
+    this.interiorGroup.add(counterGroup);
     this.colliders.push({ minX: 1.9, maxX: 4.3, minZ: 2.1, maxZ: 3.1, maxY: 2.0 });
 
     // Clue Prop: Unplugged Industrial 240V Cable (clue_unplugged_oven)
@@ -551,14 +577,14 @@ export class Environment {
       name: 'Unplugged Industrial 240V Cable',
       interactive: true
     };
-    this.scene.add(cableGroup);
+    this.interiorGroup.add(cableGroup);
     this.interactiveProps.push(cableGroup);
 
     // 6. Cabinet against North Wall (x: 2.5, z: 8.5)
     const cabinet = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.8, 0.8), trimMat);
     cabinet.position.set(2.5, 0.9, 8.5);
     cabinet.castShadow = true;
-    this.scene.add(cabinet);
+    this.interiorGroup.add(cabinet);
     this.colliders.push({ minX: 1.3, maxX: 3.7, minZ: 8.0, maxZ: 9.0, maxY: 2.5 });
 
     // Clue Prop: Final Eviction Notice & Debt Ledger (clue_late_rent_ledger)
@@ -579,7 +605,7 @@ export class Environment {
       name: 'Final Eviction Notice & Debt Ledger',
       interactive: true
     };
-    this.scene.add(ledgerGroup);
+    this.interiorGroup.add(ledgerGroup);
     this.interactiveProps.push(ledgerGroup);
 
     // 7. Chunky Architectural Baseboards (Kenney Style Trim)
@@ -587,25 +613,25 @@ export class Environment {
     // North baseboard
     const baseNorth = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.16, 0.06), baseboardMat);
     baseNorth.position.set(0, 0.13, 8.78);
-    this.scene.add(baseNorth);
+    this.interiorGroup.add(baseNorth);
     // West baseboard
     const baseWest = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 7.8), baseboardMat);
     baseWest.position.set(-4.78, 0.13, 5.0);
-    this.scene.add(baseWest);
+    this.interiorGroup.add(baseWest);
 
     // 8. Procedural Crime-Scene Decorators ("Faking Damage")
     // Scattered ransacked papers near cabinet
-    CrimeSceneDecorators.createRansackedPapers(this.scene, new THREE.Vector3(2.2, 0.05, 7.6), 5);
+    CrimeSceneDecorators.createRansackedPapers(this.interiorGroup, new THREE.Vector3(2.2, 0.05, 7.6), 5);
 
     // Chunky Burlap Flour Sacks stacked near kitchen prep table
-    CrimeSceneDecorators.createFlourSack(this.scene, new THREE.Vector3(-3.2, 0.22, 5.2), 0.3);
-    CrimeSceneDecorators.createFlourSack(this.scene, new THREE.Vector3(-3.2, 0.55, 5.2), -0.2);
+    CrimeSceneDecorators.createFlourSack(this.interiorGroup, new THREE.Vector3(-3.2, 0.22, 5.2), 0.3);
+    CrimeSceneDecorators.createFlourSack(this.interiorGroup, new THREE.Vector3(-3.2, 0.55, 5.2), -0.2);
 
     // Wooden Shipping Pallet on Porch
     CrimeSceneDecorators.createPallet(this.scene, new THREE.Vector3(-1.0, 0.04, -1.6));
 
     // Multi-Layered Iridescent Hydrocarbon Decal beneath burn mark
-    CrimeSceneDecorators.createDecal(this.scene, 'burn_accelerant', new THREE.Vector3(0.0, 0.05, 4.8));
+    CrimeSceneDecorators.createDecal(this.interiorGroup, 'burn_accelerant', new THREE.Vector3(0.0, 0.05, 4.8));
 
     // 9. Exterior Walk-up Staircase to Rooftop Deck
     this.buildStaircase();
@@ -819,6 +845,7 @@ export class Environment {
 
     const lampLight = new THREE.PointLight(0xFFFBEB, 1.3, 9, 2.0);
     lampLight.position.y = 2.10;
+    this.bakeryLampLight = lampLight;
     lampGroup.add(lampLight);
 
     this.roofGroup.add(lampGroup);

@@ -123,7 +123,12 @@ export class MountainOffroad {
   private readonly creekPoints: THREE.Vector3[] = [];
 
   private waterMaterial: THREE.ShaderMaterial | null = null;
+  private waterMesh: THREE.Mesh | null = null;
   private grassUniformTime = { value: 0 };
+  private grassMesh: THREE.InstancedMesh | null = null;
+  private mountainPropsGroup: THREE.Group = new THREE.Group();
+  private shadowFloraMeshes: THREE.InstancedMesh[] = [];
+  private terrainChunks: Array<{ mesh: THREE.Mesh; cx: number; cz: number }> = [];
   private anemometerRotor: THREE.Group | null = null;
 
   // Bridge bounds (span over the carved canyon creek at x = 61.8..79.2, z = 24.4, wide enough for both lanes)
@@ -143,6 +148,7 @@ export class MountainOffroad {
     this.trailGrid = new Float32Array(this.cols * this.rows);
 
     this.initSplines();
+    this.scene.add(this.mountainPropsGroup);
     this.buildTerrain();
     this.buildCanyonBridge();
     this.buildCreekWater();
@@ -418,12 +424,11 @@ export class MountainOffroad {
 
   private buildTerrain(): void {
     const vertexCount = this.cols * this.rows;
-    const positions = new Float32Array(vertexCount * 3);
-    const uvs = new Float32Array(vertexCount * 2);
+    const normalsArr = new Float32Array(vertexCount * 3);
     const colors = new Float32Array(vertexCount * 3);
     const terrainData = new Float32Array(vertexCount * 4); // trail, rock, wet, asphalt
 
-    // First pass: evaluate heights & trail/wet masks
+    // First pass: evaluate heights & trail/wet masks across unified heightfield grid
     const asphaltArr = new Float32Array(vertexCount);
     const wetArr = new Float32Array(vertexCount);
 
@@ -438,38 +443,29 @@ export class MountainOffroad {
         this.trailGrid[idx] = sample.trailWeight;
         asphaltArr[idx] = sample.asphaltWeight;
         wetArr[idx] = sample.wetWeight;
-
-        positions[idx * 3] = x;
-        positions[idx * 3 + 1] = sample.y;
-        positions[idx * 3 + 2] = z;
-
-        uvs[idx * 2] = (x - this.gridMinX) / 24.0;
-        uvs[idx * 2 + 1] = (z - this.gridMinZ) / 24.0;
       }
     }
 
-    // Build triangle indices (consistent diagonal split with getGroundHeight)
-    const indices: number[] = [];
-    for (let iz = 0; iz < this.rows - 1; iz++) {
-      for (let ix = 0; ix < this.cols - 1; ix++) {
-        const i00 = iz * this.cols + ix;
-        const i10 = i00 + 1;
-        const i01 = i00 + this.cols;
-        const i11 = i01 + 1;
+    // Second pass: compute seamless central-difference normals (guarantees zero seams between terrain chunks!)
+    const twoCell = 2.0 * this.cellSize;
+    for (let iz = 0; iz < this.rows; iz++) {
+      const iz0 = Math.max(0, iz - 1);
+      const iz1 = Math.min(this.rows - 1, iz + 1);
+      for (let ix = 0; ix < this.cols; ix++) {
+        const ix0 = Math.max(0, ix - 1);
+        const ix1 = Math.min(this.cols - 1, ix + 1);
+        const idx = iz * this.cols + ix;
 
-        indices.push(i00, i01, i10);
-        indices.push(i10, i01, i11);
+        const dhdx = (this.heightGrid[iz * this.cols + ix1] - this.heightGrid[iz * this.cols + ix0]) / ((ix1 - ix0) * this.cellSize || twoCell);
+        const dhdz = (this.heightGrid[iz1 * this.cols + ix] - this.heightGrid[iz0 * this.cols + ix]) / ((iz1 - iz0) * this.cellSize || twoCell);
+        const invLen = 1.0 / Math.hypot(-dhdx, 1.0, -dhdz);
+        normalsArr[idx * 3] = -dhdx * invLen;
+        normalsArr[idx * 3 + 1] = invLen;
+        normalsArr[idx * 3 + 2] = -dhdz * invLen;
       }
     }
 
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-
-    // Second pass: compute slope-based rock weights & biome vertex colors from exact normals
-    const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
+    // Third pass: compute slope-based rock weights & biome vertex colors
     const cGrass = new THREE.Color(0x4b7424);
     const cAlpineMeadow = new THREE.Color(0x637e34);
     const cForestFloor = new THREE.Color(0x3a5622);
@@ -486,8 +482,8 @@ export class MountainOffroad {
         const x = this.gridMinX + ix * this.cellSize;
         const idx = iz * this.cols + ix;
         const y = this.heightGrid[idx];
-        const ny = Math.max(0, Math.min(1, normals.getY(idx)));
-        const slope = 1.0 - ny; // 0 = flat, >0.15 = cliff
+        const ny = Math.max(0, Math.min(1, normalsArr[idx * 3 + 1]));
+        const slope = 1.0 - ny;
 
         const trailW = this.trailGrid[idx];
         const asphaltW = asphaltArr[idx];
@@ -497,22 +493,18 @@ export class MountainOffroad {
         const highAltRock = smoothstep(23.0, 38.0, y) * 0.65 * (1.0 - trailW);
         const rockW = Math.min(1.0, cliffRaw + highAltRock);
 
-        // Biome tint
         const patchNoise = fbm(x * 0.045, z * 0.045, 2) * 0.5 + 0.5;
         tmpCol.copy(cGrass).lerp(cAlpineMeadow, patchNoise * 0.75);
         tmpCol.lerp(cForestFloor, smoothstep(4.0, 14.0, y) * 0.55);
 
-        // Rock cliff & alpine summit dusting
         const summitSnow = smoothstep(39.0, 54.0, y) * smoothstep(0.72, 0.92, ny);
         const rockCol = cRockCliff.clone().lerp(cHighPeak, smoothstep(18.0, 38.0, y));
         tmpCol.lerp(rockCol, rockW);
         tmpCol.lerp(cSnowDust, summitSnow * 0.75);
 
-        // Trail & asphalt blending
         tmpCol.lerp(cGravelTrail, trailW);
         tmpCol.lerp(cAsphalt, asphaltW);
 
-        // Wet creek bed darkening
         if (wetW > 0.01) {
           tmpCol.multiplyScalar(1.0 - wetW * 0.32);
         }
@@ -528,16 +520,13 @@ export class MountainOffroad {
       }
     }
 
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometry.setAttribute('aTerrainData', new THREE.BufferAttribute(terrainData, 4));
-
     const terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.9,
       metalness: 0.04
     });
 
-    // Inject Triplanar-style procedural rock strata, gravel pebbles, tire tracks & wet sheen
+    // Lightweight 3-tap Triplanar rock strata & meadow/gravel shader (3x faster than 9-tap version)
     terrainMat.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -593,33 +582,20 @@ export class MountainOffroad {
           vec3 wp = vTerrainWorldPos;
           float trailW = vTerrainData.x;
           float rockW = vTerrainData.y;
-          float wetW = vTerrainData.z;
           float asphaltW = vTerrainData.w;
 
-          // Triplanar rock strata & fracture grain (zero UV stretching on steep cliffs)
-          vec3 blendW = abs(vTerrainWorldNorm);
-          blendW = pow(blendW, vec3(4.0));
-          blendW /= max(dot(blendW, vec3(1.0)), 0.0001);
+          // Fast 3-tap procedural detail (strata + triplanar rock grain + ground speckle)
+          float strataY = sin(wp.y * 2.8 + wp.x * 0.14 + wp.z * 0.11) * 0.5 + 0.5;
+          float groundGrain = tNoise(wp.xz * 1.4);
+          float cliffGrain = tNoise(vec2(wp.x + wp.z, wp.y * 1.8) * 1.35);
+          float rockVal = mix(groundGrain, cliffGrain, rockW);
 
-          float strataY = sin(wp.y * 2.8 + tNoise(wp.xz * 0.18) * 3.5) * 0.5 + 0.5;
-          float rockGrainXY = tNoise(wp.xy * 1.45) * 0.65 + tNoise(wp.xy * 4.2) * 0.35;
-          float rockGrainZY = tNoise(wp.zy * 1.45) * 0.65 + tNoise(wp.zy * 4.2) * 0.35;
-          float rockGrainXZ = tNoise(wp.xz * 1.45) * 0.65 + tNoise(wp.xz * 4.2) * 0.35;
-          float rockGrain = rockGrainXY * blendW.z + rockGrainZY * blendW.x + rockGrainXZ * blendW.y;
-          float fracture = smoothstep(0.32, 0.52, abs(rockGrain - 0.5) * 2.0);
-
-          vec3 rockMod = mix(vec3(0.76, 0.78, 0.82), vec3(1.16, 1.13, 1.08), strataY * 0.55 + fracture * 0.45);
+          vec3 rockMod = mix(vec3(0.76, 0.78, 0.82), vec3(1.16, 1.13, 1.08), strataY * 0.52 + rockVal * 0.48);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * rockMod, rockW);
 
-          // Grass micro-tuft & clover speckle on gentle slopes
-          float grassNoise = tNoise(wp.xz * 0.85) * 0.6 + tNoise(wp.xz * 3.1) * 0.4;
-          float meadowFactor = (1.0 - rockW) * (1.0 - trailW);
-          diffuseColor.rgb *= mix(1.0, 0.82 + grassNoise * 0.36, meadowFactor);
-
-          // Gravel pebbles & dusty wheel tracks along offroad trails
-          float gravel = tNoise(wp.xz * 4.8) * 0.55 + tNoise(wp.xz * 13.5) * 0.45;
-          float dirtOnly = max(0.0, trailW - asphaltW);
-          diffuseColor.rgb *= mix(1.0, 0.85 + gravel * 0.30, dirtOnly);
+          float detailNoise = mix(groundGrain, tNoise(wp.xz * 5.2), 0.42);
+          float meadowOrTrail = max((1.0 - rockW) * (1.0 - trailW), max(0.0, trailW - asphaltW));
+          diffuseColor.rgb *= mix(1.0, 0.84 + detailNoise * 0.32, meadowOrTrail);
           `
         )
         .replace(
@@ -631,11 +607,90 @@ export class MountainOffroad {
         );
     };
 
-    const terrainMesh = new THREE.Mesh(geometry, terrainMat);
-    terrainMesh.name = 'PinecrestMountainTerrain';
-    terrainMesh.receiveShadow = true;
-    terrainMesh.castShadow = true;
-    this.scene.add(terrainMesh);
+    // Split terrain into 5x4 spatial chunks for automatic Three.js frustum culling & distance shadow culling
+    const chunksX = 5;
+    const chunksZ = 4;
+    const stepX = Math.ceil((this.cols - 1) / chunksX);
+    const stepZ = Math.ceil((this.rows - 1) / chunksZ);
+
+    for (let cz = 0; cz < chunksZ; cz++) {
+      const izStart = cz * stepZ;
+      const izEnd = Math.min(this.rows - 1, (cz + 1) * stepZ);
+      if (izStart >= izEnd) continue;
+
+      for (let cx = 0; cx < chunksX; cx++) {
+        const ixStart = cx * stepX;
+        const ixEnd = Math.min(this.cols - 1, (cx + 1) * stepX);
+        if (ixStart >= ixEnd) continue;
+
+        const cCols = ixEnd - ixStart + 1;
+        const cRows = izEnd - izStart + 1;
+        const cVerts = cCols * cRows;
+
+        const cPos = new Float32Array(cVerts * 3);
+        const cNorm = new Float32Array(cVerts * 3);
+        const cCol = new Float32Array(cVerts * 3);
+        const cData = new Float32Array(cVerts * 4);
+        const cIndices: number[] = [];
+
+        for (let rz = 0; rz < cRows; rz++) {
+          const iz = izStart + rz;
+          const z = this.gridMinZ + iz * this.cellSize;
+          for (let rx = 0; rx < cCols; rx++) {
+            const ix = ixStart + rx;
+            const x = this.gridMinX + ix * this.cellSize;
+            const srcIdx = iz * this.cols + ix;
+            const dstIdx = rz * cCols + rx;
+
+            cPos[dstIdx * 3] = x;
+            cPos[dstIdx * 3 + 1] = this.heightGrid[srcIdx];
+            cPos[dstIdx * 3 + 2] = z;
+
+            cNorm[dstIdx * 3] = normalsArr[srcIdx * 3];
+            cNorm[dstIdx * 3 + 1] = normalsArr[srcIdx * 3 + 1];
+            cNorm[dstIdx * 3 + 2] = normalsArr[srcIdx * 3 + 2];
+
+            cCol[dstIdx * 3] = colors[srcIdx * 3];
+            cCol[dstIdx * 3 + 1] = colors[srcIdx * 3 + 1];
+            cCol[dstIdx * 3 + 2] = colors[srcIdx * 3 + 2];
+
+            cData[dstIdx * 4] = terrainData[srcIdx * 4];
+            cData[dstIdx * 4 + 1] = terrainData[srcIdx * 4 + 1];
+            cData[dstIdx * 4 + 2] = terrainData[srcIdx * 4 + 2];
+            cData[dstIdx * 4 + 3] = terrainData[srcIdx * 4 + 3];
+          }
+        }
+
+        for (let rz = 0; rz < cRows - 1; rz++) {
+          for (let rx = 0; rx < cCols - 1; rx++) {
+            const i00 = rz * cCols + rx;
+            const i10 = i00 + 1;
+            const i01 = i00 + cCols;
+            const i11 = i01 + 1;
+            cIndices.push(i00, i01, i10, i10, i01, i11);
+          }
+        }
+
+        const chunkGeo = new THREE.BufferGeometry();
+        chunkGeo.setAttribute('position', new THREE.BufferAttribute(cPos, 3));
+        chunkGeo.setAttribute('normal', new THREE.BufferAttribute(cNorm, 3));
+        chunkGeo.setAttribute('color', new THREE.BufferAttribute(cCol, 3));
+        chunkGeo.setAttribute('aTerrainData', new THREE.BufferAttribute(cData, 4));
+        chunkGeo.setIndex(cIndices);
+        chunkGeo.computeBoundingBox();
+        chunkGeo.computeBoundingSphere();
+
+        const chunkMesh = new THREE.Mesh(chunkGeo, terrainMat);
+        chunkMesh.name = `PinecrestTerrainChunk_${cx}_${cz}`;
+        chunkMesh.receiveShadow = true;
+        chunkMesh.castShadow = false; // Enabled dynamically only on near chunks
+        this.scene.add(chunkMesh);
+
+        const centerX = this.gridMinX + 0.5 * (ixStart + ixEnd) * this.cellSize;
+        const centerZ = this.gridMinZ + 0.5 * (izStart + izEnd) * this.cellSize;
+        this.terrainChunks.push({ mesh: chunkMesh, cx: centerX, cz: centerZ });
+      }
+    }
   }
 
   /**
@@ -972,7 +1027,8 @@ export class MountainOffroad {
     const waterMesh = new THREE.Mesh(geo, this.waterMaterial);
     waterMesh.name = 'MountainCreekWater';
     waterMesh.renderOrder = 2;
-    this.scene.add(waterMesh);
+    this.waterMesh = waterMesh;
+    this.mountainPropsGroup.add(waterMesh);
   }
 
   /**
@@ -1217,7 +1273,8 @@ export class MountainOffroad {
         inst.setMatrixAt(idx, dummy.matrix);
       });
       inst.instanceMatrix.needsUpdate = true;
-      this.scene.add(inst);
+      this.shadowFloraMeshes.push(inst);
+      this.mountainPropsGroup.add(inst);
     });
 
     // --- 2. Organic Alpine Conifers (3 multi-branch curved-trunk variants, NO basic cones!) ---
@@ -1296,8 +1353,9 @@ export class MountainOffroad {
       });
       trunkInst.instanceMatrix.needsUpdate = true;
       foliageInst.instanceMatrix.needsUpdate = true;
-      this.scene.add(trunkInst);
-      this.scene.add(foliageInst);
+      this.shadowFloraMeshes.push(trunkInst, foliageInst);
+      this.mountainPropsGroup.add(trunkInst);
+      this.mountainPropsGroup.add(foliageInst);
     });
 
     // --- 3. Wind-Swaying Alpine Grass Tufts (Instanced multi-blade curved geometry) ---
@@ -1348,7 +1406,8 @@ export class MountainOffroad {
       grassInst.receiveShadow = true;
       grassTransforms.forEach((m, idx) => grassInst.setMatrixAt(idx, m));
       grassInst.instanceMatrix.needsUpdate = true;
-      this.scene.add(grassInst);
+      this.grassMesh = grassInst;
+      this.mountainPropsGroup.add(grassInst);
     }
   }
 
@@ -1618,13 +1677,45 @@ export class MountainOffroad {
     return geo;
   }
 
-  public update(elapsedSeconds: number, delta: number): void {
-    if (this.waterMaterial) {
-      this.waterMaterial.uniforms.uTime.value = elapsedSeconds;
+  public update(elapsedSeconds: number, delta: number, focusPos?: THREE.Vector3): void {
+    const fx = focusPos ? focusPos.x : 0;
+    const fz = focusPos ? focusPos.z : 0;
+
+    // Spatial chunk streaming & distance-based shadow culling
+    for (let i = 0; i < this.terrainChunks.length; i++) {
+      const c = this.terrainChunks[i];
+      const dx = c.cx - fx;
+      const dz = c.cz - fz;
+      const distSq = dx * dx + dz * dz;
+      c.mesh.visible = distSq <= 240 * 240;
+      c.mesh.castShadow = distSq <= 82 * 82;
+      c.mesh.receiveShadow = distSq <= 165 * 165;
     }
-    this.grassUniformTime.value = elapsedSeconds;
-    if (this.anemometerRotor) {
-      this.anemometerRotor.rotation.y += delta * 3.8;
+
+    // Stream mountain flora, animated grass tufts & creek water only when approaching/in mountain biome
+    const nearMountain = fx > 12;
+    this.mountainPropsGroup.visible = fx > -15;
+    if (this.grassMesh) {
+      this.grassMesh.visible = fx > 28;
+    }
+    if (this.waterMesh) {
+      this.waterMesh.visible = nearMountain;
+    }
+    const castFloraShadows = fx > 24;
+    for (let i = 0; i < this.shadowFloraMeshes.length; i++) {
+      this.shadowFloraMeshes[i].castShadow = castFloraShadows;
+    }
+
+    if (nearMountain) {
+      if (this.waterMaterial) {
+        this.waterMaterial.uniforms.uTime.value = elapsedSeconds;
+      }
+      if (this.grassMesh?.visible) {
+        this.grassUniformTime.value = elapsedSeconds;
+      }
+      if (this.anemometerRotor) {
+        this.anemometerRotor.rotation.y += delta * 3.8;
+      }
     }
   }
 }

@@ -148,6 +148,11 @@ export class DecorativePhysics {
   public update(_delta: number, playerPos: THREE.Vector3) {
     if (!this.world || !this.isInitialized) return;
 
+    // Only step decorative Bakery physics when player is inside/near the Bakery room
+    const dx = playerPos.x;
+    const dz = playerPos.z - 5.0;
+    if (dx * dx + dz * dz > 18 * 18) return;
+
     // 1. Sync Kinematic Player Body with player's WASD locomotion
     if (this.playerBody) {
       this.playerBody.setNextKinematicTranslation({

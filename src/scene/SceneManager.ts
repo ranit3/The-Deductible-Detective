@@ -4,7 +4,7 @@ import { Clue } from '../logic/types';
 import { ClueMarkers } from './ClueMarkers';
 import { Environment } from './Environment';
 import { NPCClaimant } from './NPCClaimant';
-import { PlayerCharacter } from './PlayerCharacter';
+import { PlayerCharacter, BoundingBox2D } from './PlayerCharacter';
 import { InteractionRaycaster, RaycastHitInfo } from './InteractionRaycaster';
 import { DecorativePhysics } from './DecorativePhysics';
 import { DrivableCar, GlassZone, GlassState, HeadlightSide } from './DrivableCar';
@@ -55,8 +55,14 @@ export class SceneManager {
   private activeClues: Clue[] = [];
   private dustPoints: THREE.Points | null = null;
   private sunLight!: THREE.DirectionalLight;
+  private combinedPlayerColliders: BoundingBox2D[] = [];
+  private currentBuildingZone: 'bakery' | 'garage' | null = null;
   private centerRaycaster = new THREE.Raycaster();
+  private readonly animateBound = this.animate.bind(this);
+  private readonly groundHeightFn = (x: number, z: number, currentY?: number) => this.environment.getGroundHeight(x, z, currentY);
+  private readonly offroadFn = (x: number, z: number) => this.environment.isOffroadSurface(x, z);
   public activeCar: DrivableCar | null = null;
+  public isCameraViewfinderActive: () => boolean = () => false;
 
   // Callbacks for spatial game events
   public onNearClue: ((clue: Clue | null) => void) | null = null;
@@ -69,6 +75,7 @@ export class SceneManager {
   public onClueHovered: ((hit: RaycastHitInfo | null, screenX: number, screenY: number) => void) | null = null;
   public onClueClicked: ((clueId: string, hit: RaycastHitInfo) => void) | null = null;
   public onCameraAimUpdate: ((clue: Clue | null) => void) | null = null;
+  public onBuildingTransition: ((buildingName: string, entering: boolean) => void) | null = null;
 
   constructor(container: HTMLElement, onReady?: () => void) {
     // 1. Scene & Sky
@@ -81,14 +88,14 @@ export class SceneManager {
     this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 700);
     this.camera.position.set(0, 5.2, -9.2);
 
-    // 3. Renderer
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // 3. Renderer (capped pixelRatio 1.25 + PCFShadowMap + HDR sky reflections; fast swapchain flip)
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.95;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
 
     // 4. OrbitControls: Full 360° GTA-style free look (drag stays at user's chosen angle)
@@ -111,7 +118,8 @@ export class SceneManager {
     };
     this.orbitControls.update();
 
-    // 5. Lighting
+    // 5. Lighting & Procedural Outdoor IBL Reflections
+    this.setupEnvironmentReflections();
     this.setupLights();
 
     // 6. Scene Components (Graybox House, Player, NPC, Clue Markers)
@@ -149,41 +157,108 @@ export class SceneManager {
     this.bindFPPEvents();
 
     // 10. Start Loop
-    requestAnimationFrame(this.animate.bind(this));
+    requestAnimationFrame(this.animateBound);
+  }
+
+  /**
+   * Generates a crisp outdoor sky/sun/ground PMREM environment map so clearcoat paint,
+   * windshields, chrome exhausts, rims, and metallic parts show real reflections up close.
+   */
+  private setupEnvironmentReflections() {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+
+    const envScene = new THREE.Scene();
+    const sunDir = new THREE.Vector3(22, 42, -18).normalize();
+    const domeGeo = new THREE.SphereGeometry(40, 32, 24);
+    const domeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      toneMapped: false,
+      uniforms: {
+        uSunDir: { value: sunDir }
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uSunDir;
+        varying vec3 vDir;
+        void main() {
+          vec3 d = normalize(vDir);
+          float h = d.y;
+
+          // Sky dome gradient (horizon -> mid-sky -> zenith)
+          vec3 horizon = vec3(0.86, 0.94, 1.00);
+          vec3 midSky  = vec3(0.42, 0.72, 0.96);
+          vec3 zenith  = vec3(0.18, 0.44, 0.78);
+          vec3 skyCol  = mix(horizon, midSky, smoothstep(0.0, 0.30, max(h, 0.0)));
+          skyCol       = mix(skyCol, zenith, smoothstep(0.25, 0.88, max(h, 0.0)));
+
+          // Soft cloud bands for clearcoat/glass reflection breakup
+          float cloudBand = smoothstep(0.12, 0.55, h) * (1.0 - smoothstep(0.65, 0.95, h));
+          float cloudMask = smoothstep(0.15, 0.85, sin(d.x * 5.2 + d.z * 3.1) * 0.5 + 0.5)
+                          * smoothstep(0.20, 0.80, cos(d.z * 4.7 - d.x * 2.4) * 0.5 + 0.5);
+          skyCol = mix(skyCol, vec3(1.25, 1.28, 1.32), cloudBand * cloudMask * 0.65);
+
+          // Ground hemisphere (horizon sidewalk/grass -> asphalt road bounce)
+          vec3 groundHorizon = vec3(0.46, 0.52, 0.50);
+          vec3 asphaltBounce = vec3(0.22, 0.25, 0.30);
+          vec3 groundCol = mix(groundHorizon, asphaltBounce, smoothstep(0.0, -0.55, h));
+
+          vec3 col = mix(groundCol, skyCol, smoothstep(-0.04, 0.06, h));
+
+          // Bright solar specular hotspot + warm Mie halo for glossy paint & chrome glints
+          float sunCos = max(dot(d, uSunDir), 0.0);
+          col += vec3(1.1, 0.96, 0.78) * pow(sunCos, 16.0) * 0.85;
+          col += vec3(5.5, 5.0, 4.1) * smoothstep(0.9965, 0.9994, sunCos);
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+
+    const envDome = new THREE.Mesh(domeGeo, domeMat);
+    envScene.add(envDome);
+
+    const envRT = pmrem.fromScene(envScene, 0.02);
+    this.scene.environment = envRT.texture;
+
+    domeGeo.dispose();
+    domeMat.dispose();
+    pmrem.dispose();
   }
 
   private setupLights() {
-    // 1. Hemisphere Light (Soft Sky & Ground Bounce)
-    const hemiLight = new THREE.HemisphereLight(0xF0F9FF, 0x94A3B8, 0.85);
+    // 1. Hemisphere Light (Bright Sky & Pavement Bounce so shaded sides stay legible)
+    const hemiLight = new THREE.HemisphereLight(0xEAF5FF, 0x8290A3, 1.12);
     this.scene.add(hemiLight);
 
-    // 2. Warm Key Sunlight with Soft PCF Shadows following player/car across town & mountain
-    this.sunLight = new THREE.DirectionalLight(0xFFFBEB, 1.45);
+    // 2. Warm Key Sunlight with Crisp 1024px Texel-Snapped Shadows
+    this.sunLight = new THREE.DirectionalLight(0xFFF9E6, 1.55);
     this.sunLight.position.set(22, 42, -18);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 0.5;
-    this.sunLight.shadow.camera.far = 140;
-    this.sunLight.shadow.camera.left = -52;
-    this.sunLight.shadow.camera.right = 52;
-    this.sunLight.shadow.camera.top = 52;
-    this.sunLight.shadow.camera.bottom = -52;
-    this.sunLight.shadow.radius = 2.0;
-    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.camera.far = 105;
+    this.sunLight.shadow.camera.left = -26;
+    this.sunLight.shadow.camera.right = 26;
+    this.sunLight.shadow.camera.top = 26;
+    this.sunLight.shadow.camera.bottom = -26;
+    this.sunLight.shadow.bias = -0.00035;
+    this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // 3. Sky Bounce Fill Light
-    const bounceLight = new THREE.DirectionalLight(0xBAE6FD, 0.45);
-    bounceLight.position.set(-14, 18, 16);
+    // 3. Sky-Side Fill Light (illuminates shadow-facing sides of vehicles & rider)
+    const bounceLight = new THREE.DirectionalLight(0xCCE6FF, 0.78);
+    bounceLight.position.set(-18, 22, 20);
     this.scene.add(bounceLight);
 
-    // 4. Warm Interior Inspection Lamp for Room Examination
-    const interiorLight = new THREE.PointLight(0xFFFBEB, 0.95, 14, 1.8);
-    interiorLight.position.set(0, 2.8, 5.0);
-    this.scene.add(interiorLight);
-
-    // 5. Atmospheric Floating Soot / Dust Motes inside Incident Room
+    // 4. Atmospheric Floating Soot / Dust Motes inside Incident Room
     this.setupAtmosphereParticles();
   }
 
@@ -241,7 +316,7 @@ export class SceneManager {
       this.isDraggingFPP = false;
       if (!this.activeCar) {
         this.player.setFirstPerson(true);
-      } else if (this.activeCar.bodyType === 'motorcycle') {
+      } else if (this.activeCar.isTwoWheeler()) {
         this.player.group.visible = false;
       }
       this.environment.setCutaway(false);
@@ -252,7 +327,7 @@ export class SceneManager {
       this.isDraggingFPP = false;
       if (!this.activeCar) {
         this.player.setFirstPerson(false);
-      } else if (this.activeCar.bodyType === 'motorcycle') {
+      } else if (this.activeCar.isTwoWheeler()) {
         this.player.setFirstPerson(false);
         this.player.group.visible = true;
       }
@@ -418,10 +493,19 @@ export class SceneManager {
     this.lastCarHeading = nearCar.heading;
     nearCar.setOccupied(true);
     this.player.setFirstPerson(false);
-    const isMoto = nearCar.bodyType === 'motorcycle';
+    const isMoto = nearCar.isTwoWheeler();
     this.player.group.visible = isMoto && this.cameraModePreference !== 'fpp';
     if (isMoto) {
-      this.player.setMotorcycleRidePose(true, nearCar.position, nearCar.heading, nearCar.suspPitch, nearCar.suspRoll, nearCar.steerAngle);
+      this.player.setMotorcycleRidePose(
+        true,
+        nearCar.position,
+        nearCar.heading,
+        nearCar.suspPitch,
+        nearCar.suspRoll,
+        nearCar.steerAngle,
+        nearCar.group,
+        nearCar.bodyType === 'sportbike' ? 'sportbike' : 'scrambler'
+      );
     }
 
     if (this.cameraModePreference === 'fpp') {
@@ -449,23 +533,21 @@ export class SceneManager {
 
   private animate(now: number) {
     if (!this.isRunning) return;
-    requestAnimationFrame(this.animate.bind(this));
+    requestAnimationFrame(this.animateBound);
 
     const delta = Math.min((now - this.lastTime) / 1000, 0.1);
     this.lastTime = now;
 
-    const groundHeightFn = (x: number, z: number, currentY?: number) => this.environment.getGroundHeight(x, z, currentY);
     const cars = this.environment.town?.cars || [];
 
-    // 1. Update Drivable Vehicles in Town (zero per-frame array allocation)
-    const offroadFn = (x: number, z: number) => this.environment.isOffroadSurface(x, z);
+    // 1. Update Drivable Vehicles in Town (zero per-frame array/closure allocation)
     for (let i = 0; i < cars.length; i++) {
-      cars[i].update(delta, this.environment.colliders, groundHeightFn, cars, offroadFn);
+      cars[i].update(delta, this.environment.colliders, this.groundHeightFn, cars, this.offroadFn);
     }
 
     // 2. Update Player Locomotion OR Sync Position to Driven Car/Motorcycle
     if (this.activeCar) {
-      if (this.activeCar.bodyType === 'motorcycle') {
+      if (this.activeCar.isTwoWheeler()) {
         this.player.group.visible = !this.isFPP;
         this.player.setMotorcycleRidePose(
           true,
@@ -473,7 +555,9 @@ export class SceneManager {
           this.activeCar.heading,
           this.activeCar.suspPitch,
           this.activeCar.suspRoll,
-          this.activeCar.steerAngle
+          this.activeCar.steerAngle,
+          this.activeCar.group,
+          this.activeCar.bodyType === 'sportbike' ? 'sportbike' : 'scrambler'
         );
       } else {
         this.player.position.copy(this.activeCar.position);
@@ -481,23 +565,66 @@ export class SceneManager {
       if (this.onNearCar) this.onNearCar(null);
       if (this.onDrivingUpdate) this.onDrivingUpdate(this.activeCar, this.activeCar.getSpeedKmh());
     } else {
-      const parkedCarColliders = cars.map(c => c.getCollider());
-      this.player.update(delta, this.camera, [...this.environment.colliders, ...parkedCarColliders], true, groundHeightFn);
+      // Reuse pre-allocated collider buffer (zero per-frame array/object allocation)
+      this.combinedPlayerColliders.length = 0;
+      const staticCols = this.environment.colliders;
+      for (let i = 0; i < staticCols.length; i++) {
+        this.combinedPlayerColliders.push(staticCols[i]);
+      }
+      for (let i = 0; i < cars.length; i++) {
+        this.combinedPlayerColliders.push(cars[i].getCollider());
+      }
+      this.player.update(delta, this.camera, this.combinedPlayerColliders, true, this.groundHeightFn);
       if (this.onNearCar) this.onNearCar(this.findNearestCar());
     }
 
-    // 3. Dynamic Adaptive Camera (Driving Chase Cam vs FPP Room vs 2.5D Exterior)
+    // 3. Dynamic Adaptive Camera & Spatial Chunk/Interior Streaming
     this.updateDynamicCamera(delta);
-    this.environment.update(now * 0.001, delta);
+    const focusPos = this.activeCar ? this.activeCar.position : this.player.position;
+    this.environment.update(now * 0.001, delta, focusPos);
     this.sky.update(now * 0.001, this.camera.position);
 
+    // Distance-cull vehicle shadow casting outside the active shadow frustum
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      const dx = c.position.x - focusPos.x;
+      const dz = c.position.z - focusPos.z;
+      c.setShadowsEnabled(c === this.activeCar || (dx * dx + dz * dz) <= 36 * 36);
+    }
+
+    const bakeryActive = this.environment.interiorGroup.visible;
+
+    // Detect building doorway threshold transitions for smooth interior loading overlay
+    const inBakeryDoor =
+      focusPos.x > -4.9 && focusPos.x < 4.9 &&
+      focusPos.z > 1.0 && focusPos.z < 9.0 &&
+      focusPos.y < 2.2;
+    const gb = this.environment.town?.garage?.bounds;
+    const inGarageDoor = Boolean(
+      gb &&
+      focusPos.x > gb.minX + 0.1 && focusPos.x < gb.maxX - 0.1 &&
+      focusPos.z > gb.minZ + 0.1 && focusPos.z < gb.maxZ &&
+      focusPos.y < 2.5
+    );
+    const nextZone: 'bakery' | 'garage' | null = inBakeryDoor ? 'bakery' : (inGarageDoor ? 'garage' : null);
+    if (nextZone !== this.currentBuildingZone) {
+      if (nextZone !== null && this.onBuildingTransition) {
+        this.onBuildingTransition(nextZone === 'bakery' ? 'Le Croissant Doré Bakery' : 'Apex Auto Garage', true);
+      } else if (this.currentBuildingZone !== null && this.onBuildingTransition) {
+        this.onBuildingTransition(
+          this.currentBuildingZone === 'bakery' ? 'Le Croissant Doré Bakery' : 'Apex Auto Garage',
+          false
+        );
+      }
+      this.currentBuildingZone = nextZone;
+    }
+
     // Keep directional shadow frustum centered near active player/car (texel-snapped to prevent shimmer)
-    const focusPos = this.activeCar ? this.activeCar.position : this.player.position;
-    const texel = 104 / 2048;
+    const texel = 52 / 1024;
     const sx = Math.round(focusPos.x / texel) * texel;
     const sz = Math.round(focusPos.z / texel) * texel;
     this.sunLight.target.position.set(sx, focusPos.y, sz);
-    this.sunLight.position.set(sx + 28, focusPos.y + 52, sz - 22);
+    this.sunLight.position.set(sx + 24, focusPos.y + 44, sz - 18);
     this.sunLight.target.updateMatrixWorld();
 
     // 4. Update Clue Markers & Proximity Detection (disabled while inside car)
@@ -515,14 +642,17 @@ export class SceneManager {
     // 6. Update Decorative Rapier Physics (Step 8)
     this.physics.update(delta, this.player.position);
 
-    // 6b. Drift atmospheric dust motes gently
+    // 6b. Drift atmospheric dust motes gently (only when Bakery interior is streamed in)
     if (this.dustPoints) {
-      this.dustPoints.rotation.y = now * 0.00004;
-      this.dustPoints.position.y = Math.sin(now * 0.001) * 0.08;
+      this.dustPoints.visible = bakeryActive;
+      if (bakeryActive) {
+        this.dustPoints.rotation.y = now * 0.00004;
+        this.dustPoints.position.y = Math.sin(now * 0.001) * 0.08;
+      }
     }
 
-    // 6c. Notify Camera Viewfinder aim target if subscribed
-    if (this.onCameraAimUpdate) {
+    // 6c. Notify Camera Viewfinder aim target ONLY when viewfinder is open (avoids 60Hz raycasts)
+    if (this.onCameraAimUpdate && this.isCameraViewfinderActive()) {
       this.onCameraAimUpdate(this.findClueInViewfinder());
     }
 
@@ -609,10 +739,10 @@ export class SceneManager {
         this.lastCarHeading = car.heading;
 
         // Driver-seat / Rider-helmet eye position in local vehicle coordinates
-        const isMoto = car.bodyType === 'motorcycle';
+        const isMoto = car.isTwoWheeler();
         const headX = isMoto ? 0 : (car.bodyType === 'hatchback' ? 0.27 : 0.32);
-        const headY = isMoto ? 1.38 : (car.bodyType === 'suv' ? 1.46 : 1.18);
-        const headZ = isMoto ? -0.14 : 0.08;
+        const headY = car.bodyType === 'sportbike' ? 1.28 : (isMoto ? 1.38 : (car.bodyType === 'suv' ? 1.46 : 1.18));
+        const headZ = car.bodyType === 'sportbike' ? -0.06 : (isMoto ? -0.14 : 0.08);
         const c = Math.cos(car.heading);
         const s = Math.sin(car.heading);
         this.camera.position.set(

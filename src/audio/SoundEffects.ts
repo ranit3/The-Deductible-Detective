@@ -299,7 +299,7 @@ export class SoundEffects {
   /**
    * Starts a continuous procedural idle-to-redline Web Audio engine loop for the driven vehicle.
    */
-  public startEngineAudio(bodyType: 'sedan' | 'suv' | 'hatchback' | 'motorcycle' = 'sedan') {
+  public startEngineAudio(bodyType: 'sedan' | 'suv' | 'hatchback' | 'motorcycle' | 'sportbike' = 'sedan') {
     this.stopEngineAudio();
     if (this.muted) return;
     this.init();
@@ -312,7 +312,9 @@ export class SoundEffects {
           ? 1.22
           : bodyType === 'motorcycle'
             ? 1.52
-            : 1.0;
+            : bodyType === 'sportbike'
+              ? 1.92
+              : 1.0;
     const t = this.ctx.currentTime;
     const idleFreq = 46 * this.engineBodyScale;
 

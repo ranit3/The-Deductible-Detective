@@ -183,11 +183,17 @@ class App {
       );
     };
 
-    // Live camera viewfinder center reticle lock
+    // Live camera viewfinder center reticle lock (only raycasts while viewfinder is open)
+    this.sceneManager.isCameraViewfinderActive = () => this.ui.cameraView.isOpen;
     this.sceneManager.onCameraAimUpdate = (aimClue) => {
       if (this.ui.cameraView.isOpen) {
         this.ui.cameraView.setTargetClue(aimClue);
       }
+    };
+
+    // Smooth doorway interior-streaming transition pulse
+    this.sceneManager.onBuildingTransition = (buildingName, entering) => {
+      this.ui.showBuildingTransition(buildingName, entering);
     };
 
     // Camera Snapshot Event

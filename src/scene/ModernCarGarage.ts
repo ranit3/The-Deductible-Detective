@@ -17,7 +17,9 @@ export class ModernCarGarage {
   private readonly scene: THREE.Scene;
   public readonly colliders: BoundingBox2D[] = [];
   public readonly roofGroup: THREE.Group = new THREE.Group();
-  private northGlassMat!: THREE.MeshPhysicalMaterial;
+  public readonly interiorGroup: THREE.Group = new THREE.Group();
+  private bayLight: THREE.PointLight | null = null;
+  private northGlassMat!: THREE.MeshStandardMaterial;
 
   // Building footprint constants
   public readonly bounds = {
@@ -33,7 +35,21 @@ export class ModernCarGarage {
   constructor(scene: THREE.Scene) {
     this.scene = scene;
     this.scene.add(this.roofGroup);
+    this.scene.add(this.interiorGroup);
     this.buildGarage();
+  }
+
+  /**
+   * Streams detailed interior workshop equipment and bay lighting on/off based on player proximity.
+   */
+  public setInteriorLoaded(loaded: boolean): void {
+    if (this.interiorGroup.visible !== loaded) {
+      this.interiorGroup.visible = loaded;
+    }
+    if (this.bayLight) {
+      this.bayLight.visible = loaded;
+      this.bayLight.intensity = loaded ? 1.4 : 0;
+    }
   }
 
   /**
@@ -104,17 +120,13 @@ export class ModernCarGarage {
       metalness: 0.85
     });
 
-    // Tinted low-iron architectural glass
-    this.northGlassMat = new THREE.MeshPhysicalMaterial({
+    // Tinted low-iron architectural glass (fast MeshStandardMaterial avoids heavy clearcoat physical shader)
+    this.northGlassMat = new THREE.MeshStandardMaterial({
       color: 0xbfe6ff,
-      roughness: 0.06,
-      metalness: 0.1,
-      transmission: 0.0,
+      roughness: 0.08,
+      metalness: 0.28,
       transparent: true,
       opacity: 0.34,
-      reflectivity: 0.92,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
       side: THREE.DoubleSide,
       depthWrite: false
     });
@@ -403,7 +415,8 @@ export class ModernCarGarage {
     });
     const bayLight = new THREE.PointLight(0xf0f9ff, 1.4, 14, 1.6);
     bayLight.position.set(2.8, roofY - 0.35, -17.0);
-    this.roofGroup.add(bayLight);
+    this.bayLight = bayLight;
+    this.interiorGroup.add(bayLight);
 
     // --- 7. Interior Garage Workshop Equipment (2-Post Lift, Tool Chest, Tire Rack, Lounge) ---
     this.buildWorkshopEquipment(floorY, mullionMat, brushedSteelMat);
@@ -425,11 +438,11 @@ export class ModernCarGarage {
       const col = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.35, 0.28), liftBlueMat);
       col.position.set(liftX + dx, floorY + 1.675, liftZ);
       col.castShadow = true;
-      this.scene.add(col);
+      this.interiorGroup.add(col);
 
       const basePlate = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.05, 0.52), steelDarkMat);
       basePlate.position.set(liftX + dx, floorY + 0.025, liftZ);
-      this.scene.add(basePlate);
+      this.interiorGroup.add(basePlate);
 
       // Asymmetric lift arms pointing inward
       [-0.65, 0.65].forEach((az) => {
@@ -437,11 +450,11 @@ export class ModernCarGarage {
         arm.position.set(liftX + dx - Math.sign(dx) * 0.42, floorY + 0.24, liftZ + az);
         arm.rotation.y = Math.sign(dx) * (az > 0 ? 0.32 : -0.32);
         arm.castShadow = true;
-        this.scene.add(arm);
+        this.interiorGroup.add(arm);
 
         const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.05, 12), rubberMat);
         pad.position.set(liftX + dx - Math.sign(dx) * 0.82, floorY + 0.29, liftZ + az * 1.18);
-        this.scene.add(pad);
+        this.interiorGroup.add(pad);
       });
 
       this.colliders.push({
@@ -457,7 +470,7 @@ export class ModernCarGarage {
     const liftCross = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.16, 0.22), liftBlueMat);
     liftCross.position.set(liftX, floorY + 3.32, liftZ);
     liftCross.castShadow = true;
-    this.scene.add(liftCross);
+    this.interiorGroup.add(liftCross);
 
     // B. Rolling Red Steel Mechanic Tool Cabinet (x = 7.6, z = -20.6)
     const chestGroup = new THREE.Group();
@@ -474,24 +487,24 @@ export class ModernCarGarage {
       pull.position.set(0, 0.28 + dIdx * 0.21, 0.32);
       chestGroup.add(pull);
     }
-    this.scene.add(chestGroup);
+    this.interiorGroup.add(chestGroup);
     this.colliders.push({ minX: 6.75, maxX: 8.35, minZ: -21.2, maxZ: -20.4, maxY: 1.2 });
 
     // C. Wall-Mounted Tire & Alloy Rim Display Rack (x = 7.75, z = -15.0)
     const rackFrame = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.55, 2.2), steelDarkMat);
     rackFrame.position.set(7.95, floorY + 0.78, -15.0);
     rackFrame.castShadow = true;
-    this.scene.add(rackFrame);
+    this.interiorGroup.add(rackFrame);
     for (let t = 0; t < 4; t++) {
       const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.24, 16), rubberMat);
       tire.rotation.z = Math.PI / 2;
       tire.position.set(7.85, floorY + 1.25, -15.7 + t * 0.45);
       tire.castShadow = true;
-      this.scene.add(tire);
+      this.interiorGroup.add(tire);
       const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.20, 0.25, 12), chromeMat);
       rim.rotation.z = Math.PI / 2;
       rim.position.copy(tire.position);
-      this.scene.add(rim);
+      this.interiorGroup.add(rim);
     }
     this.colliders.push({ minX: 7.55, maxX: 8.35, minZ: -16.2, maxZ: -13.8, maxY: 1.6 });
 
@@ -499,29 +512,29 @@ export class ModernCarGarage {
     const bench = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.88, 0.75), steelDarkMat);
     bench.position.set(2.6, floorY + 0.44, -21.55);
     bench.castShadow = true;
-    this.scene.add(bench);
+    this.interiorGroup.add(bench);
     const monitor = new THREE.Mesh(
       new THREE.BoxGeometry(0.62, 0.42, 0.05),
       new THREE.MeshStandardMaterial({ color: 0x0284c7, emissive: 0x0369a1, emissiveIntensity: 0.7 })
     );
     monitor.position.set(2.5, floorY + 1.15, -21.6);
-    this.scene.add(monitor);
+    this.interiorGroup.add(monitor);
     this.colliders.push({ minX: 1.45, maxX: 3.75, minZ: -22.0, maxZ: -21.1, maxY: 1.5 });
 
     // Upright Blue Air Compressor Tank (x = -2.25, z = -21.3)
     const compTank = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 1.15, 14), liftBlueMat);
     compTank.position.set(-2.25, floorY + 0.65, -21.35);
     compTank.castShadow = true;
-    this.scene.add(compTank);
+    this.interiorGroup.add(compTank);
     this.colliders.push({ minX: -2.65, maxX: -1.85, minZ: -21.75, maxZ: -20.95, maxY: 1.5 });
 
     // E. Modern Showroom Customer Lounge Table & Bench near North-East Glass Corner
     const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.04, 20), this.northGlassMat);
     tableTop.position.set(6.5, floorY + 0.52, -13.3);
-    this.scene.add(tableTop);
+    this.interiorGroup.add(tableTop);
     const tableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.24, 0.50, 12), chromeMat);
     tableLeg.position.set(6.5, floorY + 0.25, -13.3);
-    this.scene.add(tableLeg);
+    this.interiorGroup.add(tableLeg);
     this.colliders.push({ minX: 5.95, maxX: 7.05, minZ: -13.85, maxZ: -12.75, maxY: 0.8 });
   }
 }

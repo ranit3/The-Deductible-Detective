@@ -12,7 +12,7 @@ export class CrimeSceneDecorators {
    * Spawns scattered document / invoice paper sheets on the floor
    */
   public static createRansackedPapers(
-    scene: THREE.Scene,
+    scene: THREE.Object3D,
     origin: THREE.Vector3,
     count: number = 6
   ): THREE.Mesh[] {
@@ -49,7 +49,7 @@ export class CrimeSceneDecorators {
    * Creates a multi-layered procedural floor decal
    */
   public static createDecal(
-    scene: THREE.Scene,
+    scene: THREE.Object3D,
     type: 'burn_accelerant' | 'water_puddle' | 'tire_tracks',
     pos: THREE.Vector3
   ): THREE.Group {
@@ -116,7 +116,7 @@ export class CrimeSceneDecorators {
   /**
    * Spawns chunky flour sacks (Bakery Theme)
    */
-  public static createFlourSack(scene: THREE.Scene, pos: THREE.Vector3, rotY: number = 0): THREE.Mesh {
+  public static createFlourSack(scene: THREE.Object3D, pos: THREE.Vector3, rotY: number = 0): THREE.Mesh {
     const sackMat = new THREE.MeshStandardMaterial({
       color: 0xE2E8F0, // Burlap cloth off-white
       roughness: 0.85
@@ -133,7 +133,7 @@ export class CrimeSceneDecorators {
   /**
    * Spawns a chunky wooden warehouse shipping pallet (Industrial Theme)
    */
-  public static createPallet(scene: THREE.Scene, pos: THREE.Vector3): THREE.Group {
+  public static createPallet(scene: THREE.Object3D, pos: THREE.Vector3): THREE.Group {
     const group = new THREE.Group();
     const woodMat = new THREE.MeshStandardMaterial({ color: 0xB45309, roughness: 0.8 }); // Pine lumber
 

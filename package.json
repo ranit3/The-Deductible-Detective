@@ -3,12 +3,39 @@
   "description": "A 3D forensic investigation game where you play an insurance loss adjuster uncovering moral hazards, staged casualties, and fraudulent claims across the city.",
   "private": true,
   "version": "1.0.0",
+  "author": "The Deductible Detective",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "electron:dev": "concurrently -k \"vite\" \"wait-on http-get://localhost:3000 && node electron/launch.cjs --dev\"",
+    "electron:preview": "tsc && vite build && node electron/launch.cjs",
+    "electron:pack": "tsc && vite build && electron-builder --win --dir",
+    "electron:build": "tsc && vite build && electron-builder --win",
     "test": "tsx src/logic/__tests__/logic.test.ts && tsx src/scene/__tests__/interaction.test.ts && tsx src/logic/__tests__/cases_data.test.ts && tsx src/logic/__tests__/step6_dialogue_report.test.ts && tsx src/scene/__tests__/physics.test.ts && tsx src/scene/__tests__/characters.test.ts"
+  },
+  "build": {
+    "appId": "com.deductibledetective.game",
+    "productName": "The Deductible Detective",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
@@ -16,8 +43,12 @@
   },
   "devDependencies": {
     "@types/three": "0.160.0",
+    "concurrently": "^10.1.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "tsx": "^4.23.15",
     "typescript": "5.3.3",
-    "vite": "5.1.4"
+    "vite": "5.1.4",
+    "wait-on": "^9.5.1"
   }
 }

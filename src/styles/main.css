@@ -1048,4 +1048,42 @@ body {
   border-top: 1.5px dashed #CBD5E1;
 }
 
+/* BUILDING INTERIOR STREAMING TRANSITION */
+.building-transition-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 15;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 76px;
+  opacity: 0;
+  background: radial-gradient(circle at center, rgba(15, 23, 42, 0.08) 0%, rgba(15, 23, 42, 0.42) 100%);
+  transition: opacity 0.25s ease;
+}
+
+.building-transition-overlay.active {
+  animation: doorwayFade 0.85s ease-out forwards;
+}
+
+.building-transition-pill {
+  background: rgba(15, 23, 42, 0.88);
+  color: #F8FAFC;
+  border: 2px solid #38BDF8;
+  border-radius: 999px;
+  padding: 6px 16px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+@keyframes doorwayFade {
+  0% { opacity: 0; }
+  18% { opacity: 1; }
+  70% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+
 

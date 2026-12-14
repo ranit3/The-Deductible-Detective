@@ -3,7 +3,7 @@ import { BoundingBox2D } from './PlayerCharacter';
 import { WORLD_BOUNDS } from './MountainOffroad';
 import { Textures } from './Textures';
 
-export type CarBodyType = 'sedan' | 'suv' | 'hatchback' | 'motorcycle';
+export type CarBodyType = 'sedan' | 'suv' | 'hatchback' | 'motorcycle' | 'sportbike';
 export type GlassZone = 'front' | 'rear' | 'left' | 'right';
 export type GlassState = 0 | 1 | 2; // 0 = intact, 1 = cracked, 2 = broken/shattered
 export type HeadlightSide = 'left' | 'right';
@@ -37,7 +37,11 @@ export interface CarSpecs {
   reverseAccel: number;
   brakeDecel: number;
   rollingDrag: number;
+  aeroDrag: number;
   maxSteerAngle: number;
+  maxLatAccel: number;
+  steerRate: number;
+  steerReturnRate: number;
   springK: number;
   damperC: number;
   pitchK: number;
@@ -57,13 +61,17 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     collisionRadius: 1.05,
     height: 2.0,
     exitOffset: 1.75,
-    maxForwardSpeed: 16.0,
-    maxReverseSpeed: -6.0,
-    acceleration: 14.0,
-    reverseAccel: 9.5,
-    brakeDecel: 25.0,
-    rollingDrag: 3.8,
+    maxForwardSpeed: 22.0,
+    maxReverseSpeed: -5.5,
+    acceleration: 10.6,
+    reverseAccel: 5.8,
+    brakeDecel: 15.5,
+    rollingDrag: 0.55,
+    aeroDrag: 0.0056,
     maxSteerAngle: 0.52,
+    maxLatAccel: 9.5,
+    steerRate: 1.55,
+    steerReturnRate: 2.7,
     springK: 145.0,
     damperC: 16.0,
     pitchK: 115.0,
@@ -81,13 +89,17 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     collisionRadius: 1.12,
     height: 2.25,
     exitOffset: 1.88,
-    maxForwardSpeed: 14.5,
-    maxReverseSpeed: -5.5,
-    acceleration: 12.2,
-    reverseAccel: 8.8,
-    brakeDecel: 23.0,
-    rollingDrag: 4.1,
+    maxForwardSpeed: 20.5,
+    maxReverseSpeed: -5.0,
+    acceleration: 9.8,
+    reverseAccel: 5.4,
+    brakeDecel: 14.5,
+    rollingDrag: 0.62,
+    aeroDrag: 0.0060,
     maxSteerAngle: 0.48,
+    maxLatAccel: 8.6,
+    steerRate: 1.35,
+    steerReturnRate: 2.4,
     springK: 130.0,
     damperC: 14.5,
     pitchK: 105.0,
@@ -105,13 +117,17 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     collisionRadius: 0.90,
     height: 1.85,
     exitOffset: 1.55,
-    maxForwardSpeed: 15.2,
-    maxReverseSpeed: -5.8,
-    acceleration: 15.8,
-    reverseAccel: 10.2,
-    brakeDecel: 27.0,
-    rollingDrag: 3.5,
+    maxForwardSpeed: 20.0,
+    maxReverseSpeed: -5.5,
+    acceleration: 11.2,
+    reverseAccel: 6.0,
+    brakeDecel: 16.5,
+    rollingDrag: 0.50,
+    aeroDrag: 0.0068,
     maxSteerAngle: 0.58,
+    maxLatAccel: 9.8,
+    steerRate: 1.75,
+    steerReturnRate: 2.9,
     springK: 165.0,
     damperC: 17.5,
     pitchK: 130.0,
@@ -129,19 +145,51 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     collisionRadius: 0.48,
     height: 1.24,
     exitOffset: 0.98,
-    maxForwardSpeed: 21.5,
-    maxReverseSpeed: -3.2,
-    acceleration: 20.5,
-    reverseAccel: 5.5,
-    brakeDecel: 30.0,
-    rollingDrag: 3.2,
+    maxForwardSpeed: 27.0,
+    maxReverseSpeed: -2.4,
+    acceleration: 13.8,
+    reverseAccel: 3.6,
+    brakeDecel: 17.5,
+    rollingDrag: 0.42,
+    aeroDrag: 0.0050,
     maxSteerAngle: 0.60,
+    maxLatAccel: 10.5,
+    steerRate: 1.90,
+    steerReturnRate: 3.2,
     springK: 135.0,
     damperC: 12.5,
     pitchK: 95.0,
     pitchC: 11.5,
     rollK: 110.0,
     rollC: 13.0
+  },
+  sportbike: {
+    mass: 238,
+    wheelRadius: 0.31,
+    wheelBase: 1.45,
+    trackHalfWidth: 0.0, // Single-track inline front & rear wheels
+    halfWidth: 0.37,
+    halfLength: 1.05,
+    collisionRadius: 0.48,
+    height: 1.18,
+    exitOffset: 0.98,
+    maxForwardSpeed: 37.5,
+    maxReverseSpeed: -2.2,
+    acceleration: 18.8,
+    reverseAccel: 3.4,
+    brakeDecel: 20.5,
+    rollingDrag: 0.40,
+    aeroDrag: 0.0038,
+    maxSteerAngle: 0.54,
+    maxLatAccel: 12.6,
+    steerRate: 2.05,
+    steerReturnRate: 3.5,
+    springK: 155.0,
+    damperC: 14.5,
+    pitchK: 112.0,
+    pitchC: 13.0,
+    rollK: 128.0,
+    rollC: 14.2
   }
 };
 
@@ -217,7 +265,16 @@ export class DrivableCar {
   public readonly reverseAccel: number;
   public readonly brakeDecel: number;
   public readonly rollingDrag: number;
+  public readonly aeroDrag: number;
   public readonly maxSteerAngle: number;
+  public readonly maxLatAccel: number;
+  public readonly steerRate: number;
+  public readonly steerReturnRate: number;
+
+  // Progressive pedal & yaw dynamics state
+  private throttleInput: number = 0;
+  private brakeInput: number = 0;
+  private yawVel: number = 0;
 
   // Spring-damper suspension & chassis geometry constants
   private readonly springK: number;
@@ -285,6 +342,9 @@ export class DrivableCar {
   private glassShards: Record<GlassZone, THREE.Object3D | null> = { front: null, rear: null, left: null, right: null };
   private shatterGroup: THREE.Object3D | null = null;
   private shatterShards: THREE.Object3D[] = [];
+  private shadowCasters: THREE.Mesh[] = [];
+  private shadowsEnabled: boolean = true;
+  private settledIdleFrames: number = 0;
 
   // Reusable zero-allocation SAT scratch result
   private readonly satHit = { mtvX: 0, mtvZ: 0, nx: 0, nz: 0, overlap: 0 };
@@ -316,7 +376,11 @@ export class DrivableCar {
     this.reverseAccel = specs.reverseAccel;
     this.brakeDecel = specs.brakeDecel;
     this.rollingDrag = specs.rollingDrag;
+    this.aeroDrag = specs.aeroDrag;
     this.maxSteerAngle = specs.maxSteerAngle;
+    this.maxLatAccel = specs.maxLatAccel;
+    this.steerRate = specs.steerRate;
+    this.steerReturnRate = specs.steerReturnRate;
     this.springK = specs.springK;
     this.damperC = specs.damperC;
     this.pitchK = specs.pitchK;
@@ -405,9 +469,28 @@ export class DrivableCar {
           mat: mesh.material as THREE.MeshStandardMaterial
         };
       }
+      if ((child as THREE.Mesh).isMesh && child.castShadow) {
+        this.shadowCasters.push(child as THREE.Mesh);
+      }
     });
 
     this.bindInput();
+
+    if (this.isTwoWheeler() && this.kickstandPivot) {
+      this.kickstandPivot.rotation.set(0.32, 0, 0.38);
+    }
+  }
+
+  public setShadowsEnabled(enabled: boolean): void {
+    if (this.shadowsEnabled === enabled) return;
+    this.shadowsEnabled = enabled;
+    for (let i = 0; i < this.shadowCasters.length; i++) {
+      this.shadowCasters[i].castShadow = enabled;
+    }
+  }
+
+  public isTwoWheeler(): boolean {
+    return this.bodyType === 'motorcycle' || this.bodyType === 'sportbike';
   }
 
   private bindInput() {
@@ -436,6 +519,7 @@ export class DrivableCar {
   }
 
   public setOccupied(occupied: boolean) {
+    this.settledIdleFrames = 0;
     const wasOccupied = this.isOccupied;
     this.isOccupied = occupied;
     if (!occupied) {
@@ -447,6 +531,7 @@ export class DrivableCar {
   }
 
   public setDoorsOpen(open: boolean) {
+    this.settledIdleFrames = 0;
     this.doorsOpen = open;
     this.doorFLOpen = open;
     this.doorFROpen = open;
@@ -460,19 +545,23 @@ export class DrivableCar {
   }
 
   public setHoodOpen(open: boolean) {
+    this.settledIdleFrames = 0;
     this.hoodOpen = open;
   }
 
   public toggleHood(): boolean {
+    this.settledIdleFrames = 0;
     this.hoodOpen = !this.hoodOpen;
     return this.hoodOpen;
   }
 
   public setTrunkOpen(open: boolean) {
+    this.settledIdleFrames = 0;
     this.trunkOpen = open;
   }
 
   public toggleTrunk(): boolean {
+    this.settledIdleFrames = 0;
     this.trunkOpen = !this.trunkOpen;
     return this.trunkOpen;
   }
@@ -525,6 +614,7 @@ export class DrivableCar {
   }
 
   public setInputs(w: boolean, s: boolean, a: boolean, d: boolean, space: boolean = false) {
+    this.settledIdleFrames = 0;
     this.keys = { w, s, a, d, space };
   }
 
@@ -644,6 +734,7 @@ export class DrivableCar {
    * Applies directional structural damage (0..100) and updates crumple/lights/smoke visuals.
    */
   public applyImpactDamage(impactSpeed: number, worldHitX: number, worldHitZ: number, massScale: number = 1.0): number {
+    this.settledIdleFrames = 0;
     if (impactSpeed <= 1.5) return 0;
     const rawDmg = Math.min(48, (impactSpeed - 1.5) * 3.2 * massScale);
     if (rawDmg <= 0.2) return 0;
@@ -749,6 +840,7 @@ export class DrivableCar {
    * Fully restores chassis crumple, bumpers, headlights/taillights, cracked/shattered glass, and engine smoke.
    */
   public repair(): boolean {
+    this.settledIdleFrames = 0;
     if (!this.hasDamage()) return false;
 
     this.damage = 0;
@@ -988,6 +1080,33 @@ export class DrivableCar {
     isOffroadSurface?: (x: number, z: number) => boolean
   ) {
     const dt = Math.min(delta, 0.05);
+    const isMoto = this.isTwoWheeler();
+
+    // Fast sleep path for completely settled, unoccupied parked vehicles (avoids 4-corner terrain sampling every frame)
+    const isAtRest =
+      !this.isOccupied &&
+      Math.abs(this.speed) < 0.002 &&
+      Math.abs(this.impactVelX) < 0.002 &&
+      Math.abs(this.impactVelZ) < 0.002 &&
+      Math.abs(this.impactAngVel) < 0.002 &&
+      Math.abs(this.heaveVel) < 0.002 &&
+      Math.abs(this.pitchVel) < 0.002 &&
+      Math.abs(this.rollVel) < 0.002 &&
+      Math.abs(this.throttleInput) < 0.01 &&
+      Math.abs(this.brakeInput) < 0.01 &&
+      this.autoCloseTimerFL <= 0 &&
+      !this.smokeGroup?.visible &&
+      !this.shatterGroup?.visible;
+    if (isAtRest) {
+      if (this.settledIdleFrames > 30) {
+        if (this.crashSfxCooldown > 0) this.crashSfxCooldown = Math.max(0, this.crashSfxCooldown - dt);
+        return;
+      }
+      this.settledIdleFrames++;
+    } else {
+      this.settledIdleFrames = 0;
+    }
+
     if (this.crashSfxCooldown > 0) this.crashSfxCooldown = Math.max(0, this.crashSfxCooldown - dt);
     if (this.glassHitCooldown.front > 0) this.glassHitCooldown.front = Math.max(0, this.glassHitCooldown.front - dt);
     if (this.glassHitCooldown.rear > 0) this.glassHitCooldown.rear = Math.max(0, this.glassHitCooldown.rear - dt);
@@ -999,46 +1118,79 @@ export class DrivableCar {
     // Damage gently reduces top engine speed (still >= 62% so player never gets soft-locked)
     const effectiveMaxFwd = this.maxForwardSpeed * (1 - 0.38 * (this.damage * 0.01));
 
-    // 1. Update Speed / Acceleration / Braking
-    if (this.isOccupied) {
-      if (this.keys.space) {
-        if (Math.abs(this.speed) <= this.brakeDecel * dt) {
-          this.speed = 0;
-        } else {
-          this.speed -= Math.sign(this.speed) * this.brakeDecel * dt;
-        }
-      } else if (this.keys.w) {
-        this.speed = Math.min(effectiveMaxFwd, this.speed + this.acceleration * dt);
-      } else if (this.keys.s) {
-        const decel = this.speed > 0 ? this.brakeDecel : this.reverseAccel;
-        this.speed = Math.max(this.maxReverseSpeed, this.speed - decel * dt);
-      } else {
-        if (Math.abs(this.speed) <= this.rollingDrag * dt) {
-          this.speed = 0;
-        } else {
-          this.speed -= Math.sign(this.speed) * this.rollingDrag * dt;
-        }
-      }
+    // 1. Progressive Throttle, Torque Curve, Braking, Coasting & Aerodynamic Drag
+    const wantThrottle = this.isOccupied && this.keys.w && !this.keys.space ? 1 : 0;
+    const wantBrake = this.isOccupied && (this.keys.space || (this.keys.s && this.speed > 0.25)) ? 1 : 0;
+    const wantReverse = this.isOccupied && this.keys.s && !this.keys.space && this.speed <= 0.25 ? 1 : 0;
 
-      // Smooth Front Wheel Steering (A: +steerAngle Left, D: -steerAngle Right)
-      const steerInput = (this.keys.a ? 1 : 0) - (this.keys.d ? 1 : 0);
-      const targetSteer = steerInput * this.maxSteerAngle;
-      this.steerAngle += (targetSteer - this.steerAngle) * Math.min(1.0, 10.0 * dt);
-    } else {
-      if (Math.abs(this.speed) <= this.rollingDrag * 2 * dt) {
+    this.throttleInput += (wantThrottle - this.throttleInput) * Math.min(1.0, (wantThrottle > 0 ? 12.0 : 10.0) * dt);
+    this.brakeInput += (wantBrake - this.brakeInput) * Math.min(1.0, (wantBrake > 0 ? 9.5 : 10.0) * dt);
+
+    if (this.throttleInput > 0.01 && this.speed >= -0.25) {
+      const speedNorm = Math.max(0, Math.min(1.0, this.speed / Math.max(1, effectiveMaxFwd)));
+      // Smooth clutch launch at very low speed, strong mid-range torque, tapering toward top speed
+      const launchBlend = 0.82 + 0.18 * Math.min(1.0, Math.max(0, this.speed) / 2.0);
+      const torqueCurve = Math.max(0.16, 1.0 - 0.68 * Math.pow(speedNorm, 1.35));
+      const driveAccel = this.acceleration * launchBlend * torqueCurve * this.throttleInput;
+      this.speed = Math.min(effectiveMaxFwd, this.speed + driveAccel * dt);
+    }
+
+    if (this.brakeInput > 0.01) {
+      const handbrakeBoost = this.keys.space ? 1.15 : 1.0;
+      const stopStep = this.brakeDecel * handbrakeBoost * this.brakeInput * dt;
+      if (Math.abs(this.speed) <= stopStep) {
         this.speed = 0;
       } else {
-        this.speed -= Math.sign(this.speed) * this.rollingDrag * 2 * dt;
+        this.speed -= Math.sign(this.speed) * stopStep;
       }
-      this.steerAngle *= Math.max(0, 1 - 8 * dt);
+    } else if (wantReverse > 0) {
+      this.speed = Math.max(this.maxReverseSpeed, this.speed - this.reverseAccel * dt);
     }
 
-    // 2. Apply Ackermann Turning + Crash Angular Spin
-    let yawRate = 0;
-    if (Math.abs(this.speed) > 0.15) {
-      yawRate = (this.speed / this.wheelBase) * Math.tan(this.steerAngle);
-      this.heading += yawRate * dt;
+    // Aerodynamic drag (~v^2) + rolling/engine-braking resistance
+    const absSpeedPreDrag = Math.abs(this.speed);
+    const aero = this.aeroDrag * absSpeedPreDrag * absSpeedPreDrag;
+    const isCoasting = !this.isOccupied || (!this.keys.w && !this.keys.s && !this.keys.space);
+    const mechDrag = isCoasting
+      ? (this.isOccupied ? this.rollingDrag * 1.45 : this.rollingDrag * 2.4)
+      : this.rollingDrag * 0.25;
+    const totalDrag = (aero + mechDrag) * dt;
+    if (!wantThrottle && !wantReverse && absSpeedPreDrag <= totalDrag) {
+      this.speed = 0;
+    } else if (absSpeedPreDrag > 0.001) {
+      this.speed -= Math.sign(this.speed) * Math.min(absSpeedPreDrag, totalDrag);
     }
+
+    // 2. Speed-Sensitive Progressive Steering (A: +steerAngle Left, D: -steerAngle Right)
+    const absSpeed = Math.abs(this.speed);
+    const steerInput = this.isOccupied ? ((this.keys.a ? 1 : 0) - (this.keys.d ? 1 : 0)) : 0;
+    const gripSteerLimit = Math.atan((this.maxLatAccel * this.wheelBase) / (absSpeed * absSpeed + 2.2));
+    const effectiveMaxSteer = Math.min(this.maxSteerAngle, gripSteerLimit);
+    const targetSteer = steerInput * effectiveMaxSteer;
+
+    const speedNormSteer = Math.min(1.0, absSpeed / Math.max(1, this.maxForwardSpeed));
+    const isReturning = steerInput === 0 || Math.sign(steerInput) !== Math.sign(this.steerAngle);
+    const activeSteerRate = isReturning
+      ? this.steerReturnRate
+      : this.steerRate * (1.0 - 0.52 * speedNormSteer);
+    const maxSteerDelta = activeSteerRate * dt;
+    const steerDiff = targetSteer - this.steerAngle;
+    if (Math.abs(steerDiff) <= maxSteerDelta) {
+      this.steerAngle = targetSteer;
+    } else {
+      this.steerAngle += Math.sign(steerDiff) * maxSteerDelta;
+    }
+
+    // 2b. Smooth Ackermann / Bicycle Yaw Dynamics + Crash Angular Spin
+    let targetYawRate = 0;
+    if (absSpeed > 0.12) {
+      const handbrakeSlip = !isMoto && this.keys.space && absSpeed > 3.5 ? 1.32 : 1.0;
+      targetYawRate = (this.speed / this.wheelBase) * Math.tan(this.steerAngle) * handbrakeSlip;
+    }
+    const yawResp = isMoto ? 7.5 : 9.0;
+    this.yawVel += (targetYawRate - this.yawVel) * Math.min(1.0, yawResp * dt);
+    const yawRate = this.yawVel;
+    this.heading += yawRate * dt;
     if (Math.abs(this.impactAngVel) > 0.005) {
       this.heading += this.impactAngVel * dt;
       const angDecel = 7.2 * dt;
@@ -1282,7 +1434,6 @@ export class DrivableCar {
 
     const halfWB = this.wheelBase * 0.5;
     const tw = this.trackHalfWidth;
-    const isMoto = this.bodyType === 'motorcycle';
     const hFL = sampleCorner(isMoto ? 0 : -tw, halfWB);
     const hFR = isMoto ? hFL : sampleCorner(tw, halfWB);
     const hRL = sampleCorner(isMoto ? 0 : -tw, -halfWB);
@@ -1385,10 +1536,12 @@ export class DrivableCar {
         this.shockSpring.scale.y = Math.max(0.70, Math.min(1.22, 1.0 - rearTravel * 1.45));
       }
       if (this.kickstandPivot) {
-        const standTarget = !this.isOccupied && Math.abs(this.speed) < 0.25 ? 0.52 : 0.0;
-        const standRotZ = !this.isOccupied && Math.abs(this.speed) < 0.25 ? 0.36 : 0.0;
-        this.kickstandPivot.rotation.x += (standTarget - this.kickstandPivot.rotation.x) * Math.min(1.0, 10.0 * dt);
-        this.kickstandPivot.rotation.z += (standRotZ - this.kickstandPivot.rotation.z) * Math.min(1.0, 10.0 * dt);
+        const standDeployed = !this.isOccupied && Math.abs(this.speed) < 0.25;
+        // Deployed: angled down & left onto pavement; Retracted: folded up & back flush against frame
+        const standTargetX = standDeployed ? 0.32 : 1.48;
+        const standTargetZ = standDeployed ? 0.38 : -0.04;
+        this.kickstandPivot.rotation.x += (standTargetX - this.kickstandPivot.rotation.x) * Math.min(1.0, 12.0 * dt);
+        this.kickstandPivot.rotation.z += (standTargetZ - this.kickstandPivot.rotation.z) * Math.min(1.0, 12.0 * dt);
       }
     } else {
       const setWheelTravel = (hub: THREE.Object3D | null, cornerH: number) => {

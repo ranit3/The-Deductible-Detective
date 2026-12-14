@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ModelLoader } from './ModelLoader';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
@@ -30,6 +31,7 @@ export class TownEnvironment {
   public colliders: BoundingBox2D[] = [];
   public cars: DrivableCar[] = [];
   public garage!: ModernCarGarage;
+  public readonly cityDetailGroup: THREE.Group = new THREE.Group();
   public speedBumps: SpeedBumpZone[] = [
     { cx: -15.5, cz: -6.5, axis: 'x', halfWidth: 0.48, length: 5.4, height: 0.085 },
     { cx: 5.0, cz: -6.5, axis: 'x', halfWidth: 0.48, length: 5.4, height: 0.085 },
@@ -45,6 +47,7 @@ export class TownEnvironment {
   }
 
   private buildTown() {
+    this.scene.add(this.cityDetailGroup);
     this.buildLandscape();
     this.buildRoadNetwork();
     this.buildSpeedBumps();
@@ -53,6 +56,15 @@ export class TownEnvironment {
     this.colliders.push(...this.garage.colliders);
     this.buildCase1SiteDetails();
     this.buildStreetFurniture();
+  }
+
+  /**
+   * Culls secondary city furniture/plots when player drives far into the mountain biome.
+   */
+  public setNearCity(nearCity: boolean): void {
+    if (this.cityDetailGroup.visible !== nearCity) {
+      this.cityDetailGroup.visible = nearCity;
+    }
   }
 
   private buildLandscape() {
@@ -93,6 +105,14 @@ export class TownEnvironment {
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.45 });
     const yellowMat = new THREE.MeshStandardMaterial({ color: 0xFBBF24, roughness: 0.45 });
 
+    const yellowDashGeos: THREE.BufferGeometry[] = [];
+    const whiteStripeGeos: THREE.BufferGeometry[] = [];
+    const pushBox = (list: THREE.BufferGeometry[], w: number, h: number, d: number, x: number, y: number, z: number) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      g.translate(x, y, z);
+      list.push(g);
+    };
+
     // --- 1. THREE EAST-WEST ROADS (x from -33.0 to +37.0, length 70m, width 6m) ---
     const ewZList = [24.0, -6.5, -28.0];
     ewZList.forEach(rz => {
@@ -104,9 +124,7 @@ export class TownEnvironment {
       // Dashed yellow centerlines skipping intersection boxes (-30, 14, 34)
       for (let x = -25.0; x <= 29.0; x += 3.0) {
         if (Math.abs(x - 14.0) < 4.5) continue;
-        const dash = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.008, 0.16), yellowMat);
-        dash.position.set(x, 0.062, rz);
-        this.scene.add(dash);
+        pushBox(yellowDashGeos, 1.5, 0.008, 0.16, x, 0.062, rz);
       }
     });
 
@@ -121,9 +139,7 @@ export class TownEnvironment {
       // Dashed yellow centerlines skipping E-W intersection boxes (-28, -6.5, 24)
       for (let z = -23.0; z <= 19.0; z += 3.0) {
         if (Math.abs(z - (-6.5)) < 4.5) continue;
-        const dash = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.008, 1.5), yellowMat);
-        dash.position.set(rx, 0.064, z);
-        this.scene.add(dash);
+        pushBox(yellowDashGeos, 0.16, 0.008, 1.5, rx, 0.064, z);
       }
     });
 
@@ -136,12 +152,15 @@ export class TownEnvironment {
 
     const addCrosswalk = (cx: number, cz: number, horizontal: boolean) => {
       for (let s = -2.0; s <= 2.0; s += 0.8) {
-        const stripe = new THREE.Mesh(
-          horizontal ? new THREE.BoxGeometry(0.42, 0.01, 1.5) : new THREE.BoxGeometry(1.5, 0.01, 0.42),
-          whiteMat
+        pushBox(
+          whiteStripeGeos,
+          horizontal ? 0.42 : 1.5,
+          0.01,
+          horizontal ? 1.5 : 0.42,
+          horizontal ? cx + s : cx,
+          0.066,
+          horizontal ? cz : cz + s
         );
-        stripe.position.set(horizontal ? cx + s : cx, 0.066, horizontal ? cz : cz + s);
-        this.scene.add(stripe);
       }
     };
 
@@ -151,6 +170,18 @@ export class TownEnvironment {
       if (ix > -30.0) addCrosswalk(ix - 4.0, iz, false);
       if (ix < 34.0) addCrosswalk(ix + 4.0, iz, false);
     });
+
+    const mergedYellow = mergeGeometries(yellowDashGeos, false);
+    if (mergedYellow) {
+      this.scene.add(new THREE.Mesh(mergedYellow, yellowMat));
+    }
+    yellowDashGeos.forEach(g => g.dispose());
+
+    const mergedWhite = mergeGeometries(whiteStripeGeos, false);
+    if (mergedWhite) {
+      this.scene.add(new THREE.Mesh(mergedWhite, whiteMat));
+    }
+    whiteStripeGeos.forEach(g => g.dispose());
 
     // --- 4. RAISED BLOCK SIDEWALKS & STONE CURBS (y = 0.10m) ---
     // Helper builds a clean rectangular sidewalk collar around a city block [x1..x2, z1..z2]
@@ -402,7 +433,7 @@ export class TownEnvironment {
       lamp.position.set(2.3, sig.isGreen ? 3.92 : 4.38, 0.14);
       g.add(lamp);
 
-      this.scene.add(g);
+      this.cityDetailGroup.add(g);
       this.colliders.push({ minX: sig.x - 0.3, maxX: sig.x + 0.3, minZ: sig.z - 0.3, maxZ: sig.z + 0.3 });
     });
 
@@ -415,8 +446,8 @@ export class TownEnvironment {
     ];
 
     lampPositions.forEach(lp => {
-      const lamp = this.modelLoader.instantiate('streetlight', { position: lp, castShadow: true });
-      this.scene.add(lamp);
+      const lamp = this.modelLoader.instantiate('streetlight', { position: lp, castShadow: false });
+      this.cityDetailGroup.add(lamp);
       this.colliders.push({ minX: lp[0] - 0.25, maxX: lp[0] + 0.25, minZ: lp[2] - 0.25, maxZ: lp[2] + 0.25 });
     });
 
@@ -437,13 +468,13 @@ export class TownEnvironment {
         scale: t.scale ?? 1.0,
         castShadow: true
       });
-      this.scene.add(tree);
+      this.cityDetailGroup.add(tree);
       this.colliders.push({ minX: t.pos[0] - 0.45, maxX: t.pos[0] + 0.45, minZ: t.pos[2] - 0.45, maxZ: t.pos[2] + 0.45 });
     });
 
     // 4. Fire Hydrant & Mailbox near Bakery
-    this.scene.add(this.modelLoader.instantiate('fire_hydrant', { position: [10.2, 0.10, -2.8], castShadow: true }));
-    this.scene.add(this.modelLoader.instantiate('mailbox', { position: [2.2, 0.10, -2.6], castShadow: true }));
+    this.cityDetailGroup.add(this.modelLoader.instantiate('fire_hydrant', { position: [10.2, 0.10, -2.8], castShadow: false }));
+    this.cityDetailGroup.add(this.modelLoader.instantiate('mailbox', { position: [2.2, 0.10, -2.6], castShadow: false }));
 
     // 5. Drivable Vehicles Across the Road Network (Sedans, SUVs & Small Hatchbacks)
     const vehicleFleet: Array<{
@@ -555,6 +586,14 @@ export class TownEnvironment {
         heading: -Math.PI / 2 // Parked cleanly on the Modern Glass Car Garage forecourt
       },
       {
+        id: 'bike_garage_h2',
+        name: 'Apex H2-R Supercharged Sportbike',
+        modelKey: 'bike_sportbike_h2',
+        bodyType: 'sportbike',
+        position: [7.0, 0.10, -10.9],
+        heading: -Math.PI * 0.72 // Angled heroically on the Modern Glass Car Garage showcase apron
+      },
+      {
         id: 'bike_trail_scrambler',
         name: 'Pinecrest Dual-Sport 800 Moto',
         modelKey: 'bike_scrambler_slate',
@@ -565,7 +604,7 @@ export class TownEnvironment {
     ];
 
     vehicleFleet.forEach((v) => {
-      const carModel = this.modelLoader.instantiate(v.modelKey, { castShadow: true, receiveShadow: true });
+      const carModel = this.modelLoader.instantiate(v.modelKey);
       this.scene.add(carModel);
       this.cars.push(new DrivableCar({
         id: v.id,

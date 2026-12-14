@@ -185,12 +185,22 @@ export class ModelLoader {
     clone.traverse((node) => {
       if ((node as THREE.Mesh).isMesh) {
         const mesh = node as THREE.Mesh;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        if (Array.isArray(mesh.material)) {
-          mesh.material = mesh.material.map(m => m.clone());
-        } else if (mesh.material) {
-          mesh.material = mesh.material.clone();
+        // Only clone materials on meshes whose color/emissive/map are mutated per instance (lamps & damageable glass)
+        const name = mesh.name;
+        const needsUniqueMat =
+          name.startsWith('headlight_') ||
+          name.startsWith('headlightBlinker_') ||
+          name.startsWith('taillight') ||
+          name === 'windshieldGlass' ||
+          name === 'rearGlass' ||
+          name === 'doorFLGlass' ||
+          name === 'doorFRGlass';
+        if (needsUniqueMat) {
+          if (Array.isArray(mesh.material)) {
+            mesh.material = mesh.material.map(m => m.clone());
+          } else if (mesh.material) {
+            mesh.material = mesh.material.clone();
+          }
         }
       }
     });
@@ -256,6 +266,8 @@ export class ModelLoader {
         return this.createMotorcycle('crimson');
       case 'bike_scrambler_slate':
         return this.createMotorcycle('slate');
+      case 'bike_sportbike_h2':
+        return this.createSportbikeH2();
       case 'mailbox':
         return this.createMailbox();
       default:
@@ -818,11 +830,6 @@ export class ModelLoader {
     cap.position.set(0.7, 3.98, 0);
     root.add(cap);
 
-    // Soft warm point light for street illumination
-    const light = new THREE.PointLight(0xFFFBEB, 0.9, 8, 2.0);
-    light.position.set(0.7, 3.6, 0);
-    root.add(light);
-
     return root;
   }
 
@@ -887,21 +894,19 @@ export class ModelLoader {
 
   private createVehicleMaterials(paintHex: number) {
     return {
-      paintMat: new THREE.MeshPhysicalMaterial({
+      paintMat: new THREE.MeshStandardMaterial({
         color: paintHex,
-        roughness: 0.24,
-        metalness: 0.42,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.08
+        roughness: 0.18,
+        metalness: 0.48,
+        envMapIntensity: 1.35
       }),
       trimDarkMat: new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.7, metalness: 0.2 }),
       claddingMat: new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.85, metalness: 0.08 }),
-      glassTintMat: new THREE.MeshPhysicalMaterial({
+      glassTintMat: new THREE.MeshStandardMaterial({
         color: 0x1E293B,
-        roughness: 0.06,
-        metalness: 0.12,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.04,
+        roughness: 0.08,
+        metalness: 0.25,
+        envMapIntensity: 1.45,
         transparent: true,
         opacity: 0.66
       }),
@@ -1019,13 +1024,25 @@ export class ModelLoader {
     bodyGroup.add(smokeGroup);
   }
 
+  private static underShadowMat: THREE.MeshBasicMaterial | null = null;
+
   private addVehicleUnderShadow(root: THREE.Group, width: number, length: number) {
+    if (!ModelLoader.underShadowMat) {
+      ModelLoader.underShadowMat = new THREE.MeshBasicMaterial({
+        color: 0x09090B,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false
+      });
+    }
     const underShadow = new THREE.Mesh(
       new THREE.PlaneGeometry(width, length),
-      new THREE.MeshBasicMaterial({ color: 0x09090B, transparent: true, opacity: 0.42, depthWrite: false })
+      ModelLoader.underShadowMat
     );
     underShadow.rotation.x = -Math.PI / 2;
     underShadow.position.y = 0.015;
+    underShadow.castShadow = false;
+    underShadow.receiveShadow = false;
     root.add(underShadow);
   }
 
@@ -2766,14 +2783,19 @@ export class ModelLoader {
     const paintHex = variant === 'crimson' ? 0xB91C1C : 0x334155;
     const accentHex = variant === 'crimson' ? 0xF59E0B : 0x38BDF8;
 
-    const paintMat = new THREE.MeshStandardMaterial({ color: paintHex, roughness: 0.22, metalness: 0.58 });
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.38, metalness: 0.75 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.55, metalness: 0.35 });
-    const goldForkMat = new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.24, metalness: 0.85 });
-    const exhaustMat = new THREE.MeshStandardMaterial({ color: 0xCBD5E1, roughness: 0.25, metalness: 0.88 });
-    const bronzeCaseMat = new THREE.MeshStandardMaterial({ color: 0x78553A, roughness: 0.36, metalness: 0.72 });
-    const leatherMat = new THREE.MeshStandardMaterial({ color: 0x3F271B, roughness: 0.78, metalness: 0.05 });
-    const rubberMat = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.88, metalness: 0.04 });
+    const paintMat = new THREE.MeshStandardMaterial({
+      color: paintHex,
+      roughness: 0.16,
+      metalness: 0.50,
+      envMapIntensity: 1.35
+    });
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x283548, roughness: 0.34, metalness: 0.72 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.50, metalness: 0.35 });
+    const goldForkMat = new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.22, metalness: 0.85 });
+    const exhaustMat = new THREE.MeshStandardMaterial({ color: 0xCBD5E1, roughness: 0.22, metalness: 0.88 });
+    const bronzeCaseMat = new THREE.MeshStandardMaterial({ color: 0x8C6647, roughness: 0.34, metalness: 0.72 });
+    const leatherMat = new THREE.MeshStandardMaterial({ color: 0x4A2E20, roughness: 0.72, metalness: 0.05 });
+    const rubberMat = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.78, metalness: 0.06 });
     const coilMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.32, metalness: 0.65 });
     const headlightMat = new THREE.MeshStandardMaterial({
       color: 0xFEF9C3,
@@ -3078,14 +3100,14 @@ export class ModelLoader {
       steerPivot.add(outerTube);
     });
 
-    // Curved Tapered Handlebars + Grips + Levers + Bar-End Mirrors + Digital TFT Dash
+    // Curved Swept-Back Scrambler Handlebars + Grips + Bar-End Mirrors + Digital TFT Dash
     const barCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.37, 0.11, -0.07),
-      new THREE.Vector3(-0.22, 0.12, -0.02),
+      new THREE.Vector3(-0.37, 0.14, -0.16),
+      new THREE.Vector3(-0.23, 0.14, -0.07),
       new THREE.Vector3(-0.08, 0.08, 0.01),
       new THREE.Vector3(0.08, 0.08, 0.01),
-      new THREE.Vector3(0.22, 0.12, -0.02),
-      new THREE.Vector3(0.37, 0.11, -0.07)
+      new THREE.Vector3(0.23, 0.14, -0.07),
+      new THREE.Vector3(0.37, 0.14, -0.16)
     ]);
     const barMesh = new THREE.Mesh(new THREE.TubeGeometry(barCurve, 22, 0.014, 8, false), frameMat);
     barMesh.castShadow = true;
@@ -3095,19 +3117,25 @@ export class ModelLoader {
       // Rubber handgrip
       const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.12, 10), rubberMat);
       grip.rotation.z = Math.PI / 2;
-      grip.rotation.y = side * -0.22;
-      grip.position.set(side * 0.34, 0.11, -0.06);
+      grip.rotation.y = side * -0.26;
+      grip.position.set(side * 0.34, 0.14, -0.15);
       steerPivot.add(grip);
+
+      // Exact rider hand-grip attachment target inside steerPivot
+      const gripAnchor = new THREE.Object3D();
+      gripAnchor.name = side < 0 ? 'handleGripNegX' : 'handleGripPosX';
+      gripAnchor.position.set(side * 0.34, 0.14, -0.15);
+      steerPivot.add(gripAnchor);
 
       // Curved bar-end mirror stalk + round mirror head
       const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.008, 0.11, 6), frameMat);
-      stalk.position.set(side * 0.37, 0.16, -0.06);
+      stalk.position.set(side * 0.37, 0.19, -0.15);
       stalk.rotation.z = side * -0.35;
       steerPivot.add(stalk);
 
       const mirror = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.016, 14), frameMat);
       mirror.rotation.x = Math.PI / 2;
-      mirror.position.set(side * 0.39, 0.21, -0.06);
+      mirror.position.set(side * 0.39, 0.24, -0.15);
       steerPivot.add(mirror);
     });
 
@@ -3189,6 +3217,8 @@ export class ModelLoader {
     const kickstandPivot = new THREE.Group();
     kickstandPivot.name = 'kickstandPivot';
     kickstandPivot.position.set(0.14, 0.28, -0.08);
+    // Default parked angle: deployed down and out to the left so footpad meets pavement
+    kickstandPivot.rotation.set(0.32, 0, 0.38);
     const standLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.01, 0.31, 8), frameMat);
     standLeg.position.set(0, -0.15, 0);
     kickstandPivot.add(standLeg);
@@ -3260,6 +3290,916 @@ export class ModelLoader {
       );
       spoke.rotation.x = a + tilt;
       wheel.add(spoke);
+    }
+
+    return wheel;
+  }
+
+  /**
+   * Sculpted Hyper-Sportbike inspired by the Kawasaki Ninja H2 / H2R:
+   * - True-to-life 1:1 proportions (length ~2.09m, wheelbase 1.45m, seat 0.82m, tire radius 0.31m)
+   * - Mirror-Coat Spark Black metallic clearcoat paint, 2x2 twill carbon-fiber aero fairings & dual dihedral H2R winglets
+   * - Signature Kawasaki Lime Green triangulated tubular steel trellis frame & rim pinstripes
+   * - Visible Inline-4 engine, asymmetric left-side Ram-Air intake scoop, centrifugal supercharger scroll & 4-into-1 heat-blued titanium exhaust
+   * - Single-sided aluminum swingarm with exposed 5-twin-spoke star rear wheel, gold Ohlins-style mono-shock & dual radial front Brembo discs
+   * - Working 25° raked USD telescopic fork slider (forkSlider), swingarmPivot, clip-on grip anchors & retractable kickstand
+   */
+  private createSportbikeH2(): THREE.Group {
+    const root = new THREE.Group();
+
+    const carbonTex = Textures.createCarbonFiberTexture(6, 6);
+    const dashTex = Textures.createSportbikeDashTexture();
+
+    const mirrorBlackMat = new THREE.MeshStandardMaterial({
+      color: 0x0D1117,
+      roughness: 0.11,
+      metalness: 0.84,
+      envMapIntensity: 1.45
+    });
+    const carbonMat = new THREE.MeshStandardMaterial({
+      color: carbonTex ? 0xFFFFFF : 0x111827,
+      map: carbonTex,
+      roughness: 0.24,
+      metalness: 0.28,
+      envMapIntensity: 1.25
+    });
+    const kawasakiGreenMat = new THREE.MeshStandardMaterial({
+      color: 0x44D62C,
+      roughness: 0.26,
+      metalness: 0.45
+    });
+    const darkAlloyMat = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.32, metalness: 0.82 });
+    const gunmetalMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.28, metalness: 0.85 });
+    const titaniumMat = new THREE.MeshStandardMaterial({ color: 0xCBD5E1, roughness: 0.20, metalness: 0.90 });
+    const heatBlueMat = new THREE.MeshStandardMaterial({ color: 0x6366F1, roughness: 0.16, metalness: 0.92 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xEAB308, roughness: 0.20, metalness: 0.88 });
+    const forkOuterMat = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.18, metalness: 0.88 });
+    const bronzeCaseMat = new THREE.MeshStandardMaterial({ color: 0x7C6148, roughness: 0.30, metalness: 0.78 });
+    const bremboRedMat = new THREE.MeshStandardMaterial({ color: 0xDC2626, roughness: 0.24, metalness: 0.65 });
+    const alcantaraMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.86, metalness: 0.04 });
+    const rubberMat = new THREE.MeshStandardMaterial({ color: 0x141A24, roughness: 0.78, metalness: 0.06 });
+    const smokedScreenMat = new THREE.MeshStandardMaterial({
+      color: 0x0F172A,
+      roughness: 0.08,
+      metalness: 0.22,
+      envMapIntensity: 1.4,
+      transparent: true,
+      opacity: 0.56,
+      side: THREE.DoubleSide
+    });
+    const headlightMat = new THREE.MeshStandardMaterial({
+      color: 0xF8FAFC,
+      emissive: 0xE0F2FE,
+      emissiveIntensity: 2.5,
+      roughness: 0.05
+    });
+    const drlMat = new THREE.MeshStandardMaterial({
+      color: 0xF0F9FF,
+      emissive: 0xBAE6FD,
+      emissiveIntensity: 2.1,
+      roughness: 0.08
+    });
+    const brakeLightMat = new THREE.MeshStandardMaterial({
+      color: 0xEF4444,
+      emissive: 0xDC2626,
+      emissiveIntensity: 0.65,
+      roughness: 0.20
+    });
+    const blinkerMat = new THREE.MeshStandardMaterial({
+      color: 0xF59E0B,
+      emissive: 0xD97706,
+      emissiveIntensity: 0.35,
+      roughness: 0.25
+    });
+
+    const wheelRadius = 0.31;
+
+    // Main sprung chassis group (rotates for pitch, counter-lean roll, and parked kickstand tilt)
+    const bodyGroup = new THREE.Group();
+    bodyGroup.name = 'carBody';
+    root.add(bodyGroup);
+
+    // Helper to connect two 3D points with a tubular steel truss member
+    const addTrellisStrut = (
+      parent: THREE.Object3D,
+      p1: [number, number, number],
+      p2: [number, number, number],
+      radius: number,
+      mat: THREE.Material
+    ) => {
+      const a = new THREE.Vector3(...p1);
+      const b = new THREE.Vector3(...p2);
+      const dir = new THREE.Vector3().subVectors(b, a);
+      const len = dir.length();
+      if (len < 1e-4) return;
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 8), mat);
+      cyl.position.addVectors(a, b).multiplyScalar(0.5);
+      cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      cyl.castShadow = true;
+      parent.add(cyl);
+    };
+
+    // Hollow floating wave brake rotor (exposes 5-twin-spoke alloy wheel cleanly)
+    const createFloatingRotor = (outerR: number, innerR: number, thick: number): THREE.Group => {
+      const rotorGrp = new THREE.Group();
+      const faceShape = new THREE.Shape();
+      for (let i = 0; i <= 48; i++) {
+        const a = (i / 48) * Math.PI * 2;
+        const r = outerR - 0.005 * (1 - Math.cos(a * 12));
+        if (i === 0) faceShape.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else faceShape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      const hole = new THREE.Path();
+      hole.absarc(0, 0, innerR, 0, Math.PI * 2, true);
+      faceShape.holes.push(hole);
+      const faceGeo = new THREE.ExtrudeGeometry(faceShape, { depth: thick, bevelEnabled: false, curveSegments: 24 });
+      faceGeo.center();
+      const faceMesh = new THREE.Mesh(faceGeo, this.palette.metalChrome);
+      faceMesh.rotation.y = Math.PI / 2;
+      rotorGrp.add(faceMesh);
+
+      const hubR = 0.062;
+      for (let b = 0; b < 6; b++) {
+        const a = (b / 6) * Math.PI * 2;
+        const armLen = innerR - hubR + 0.01;
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(thick * 0.9, armLen, 0.015), darkAlloyMat);
+        arm.position.set(
+          0,
+          Math.cos(a) * (hubR + armLen * 0.5),
+          Math.sin(a) * (hubR + armLen * 0.5)
+        );
+        arm.rotation.x = a;
+        rotorGrp.add(arm);
+
+        const bobbin = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, thick * 1.35, 8), goldMat);
+        bobbin.rotation.z = Math.PI / 2;
+        bobbin.position.set(0, Math.cos(a) * innerR, Math.sin(a) * innerR);
+        rotorGrp.add(bobbin);
+      }
+      return rotorGrp;
+    };
+
+    // --- 1. Signature Kawasaki Lime-Green Triangulated Steel Trellis Frame ---
+    [-1, 1].forEach((side) => {
+      const sx = side * 0.132;
+      // Top main rail from steering head to swingarm hanger
+      addTrellisStrut(bodyGroup, [side * 0.055, 0.87, 0.44], [sx, 0.77, 0.18], 0.017, kawasakiGreenMat);
+      addTrellisStrut(bodyGroup, [sx, 0.77, 0.18], [sx * 1.04, 0.63, -0.05], 0.017, kawasakiGreenMat);
+      addTrellisStrut(bodyGroup, [sx * 1.04, 0.63, -0.05], [sx, 0.48, -0.15], 0.017, kawasakiGreenMat);
+      // Lower truss rail
+      addTrellisStrut(bodyGroup, [side * 0.055, 0.74, 0.41], [sx * 1.05, 0.64, 0.24], 0.016, kawasakiGreenMat);
+      addTrellisStrut(bodyGroup, [sx * 1.05, 0.64, 0.24], [sx * 1.05, 0.51, 0.06], 0.016, kawasakiGreenMat);
+      addTrellisStrut(bodyGroup, [sx * 1.05, 0.51, 0.06], [sx, 0.42, -0.14], 0.016, kawasakiGreenMat);
+      // Triangulated diagonal web struts (iconic H2 green lattice)
+      addTrellisStrut(bodyGroup, [sx, 0.77, 0.18], [sx * 1.05, 0.64, 0.24], 0.012, kawasakiGreenMat);
+      addTrellisStrut(bodyGroup, [sx, 0.77, 0.18], [sx * 1.05, 0.51, 0.06], 0.012, kawasakiGreenMat);
+      addTrellisStrut(bodyGroup, [sx * 1.04, 0.63, -0.05], [sx * 1.05, 0.51, 0.06], 0.012, kawasakiGreenMat);
+      addTrellisStrut(bodyGroup, [sx * 1.04, 0.63, -0.05], [sx, 0.42, -0.14], 0.012, kawasakiGreenMat);
+      // Rear trellis tail subframe tucked cleanly under tail cowl
+      addTrellisStrut(bodyGroup, [sx, 0.63, -0.05], [side * 0.095, 0.83, -0.62], 0.012, kawasakiGreenMat);
+      addTrellisStrut(bodyGroup, [sx, 0.48, -0.15], [side * 0.095, 0.74, -0.46], 0.012, kawasakiGreenMat);
+      addTrellisStrut(bodyGroup, [side * 0.095, 0.74, -0.46], [side * 0.095, 0.83, -0.62], 0.010, kawasakiGreenMat);
+
+      // Machined swingarm pivot hanger bracket
+      const hanger = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.22, 0.11), gunmetalMat);
+      hanger.position.set(sx, 0.44, -0.145);
+      hanger.castShadow = true;
+      bodyGroup.add(hanger);
+    });
+
+    // Steering head neck tube (25° rake)
+    const neckTube = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.048, 0.25, 14), darkAlloyMat);
+    neckTube.position.set(0, 0.81, 0.44);
+    neckTube.rotation.x = -0.44;
+    neckTube.castShadow = true;
+    bodyGroup.add(neckTube);
+
+    // --- 2. Sleek Athletic H2 Fuel Tank (Low, Sculpted Knee Recesses, Clear of Rider) ---
+    const tankShape = new THREE.Shape();
+    tankShape.moveTo(-0.22, -0.05);
+    tankShape.lineTo(-0.14, 0.02);
+    tankShape.bezierCurveTo(-0.02, 0.10, 0.10, 0.12, 0.20, 0.08);
+    tankShape.bezierCurveTo(0.25, 0.05, 0.26, -0.04, 0.20, -0.09);
+    tankShape.lineTo(-0.04, -0.10);
+    tankShape.closePath();
+
+    const tankGeo = new THREE.ExtrudeGeometry(tankShape, {
+      depth: 0.18,
+      bevelEnabled: true,
+      bevelThickness: 0.042,
+      bevelSize: 0.026,
+      bevelSegments: 4,
+      curveSegments: 16
+    });
+    tankGeo.center();
+    const tankMesh = new THREE.Mesh(tankGeo, mirrorBlackMat);
+    tankMesh.rotation.y = -Math.PI / 2;
+    tankMesh.position.set(0, 0.845, 0.155);
+    tankMesh.castShadow = true;
+    tankMesh.receiveShadow = true;
+    bodyGroup.add(tankMesh);
+
+    const tankPad = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.016, 0.22), carbonMat);
+    tankPad.position.set(0, 0.895, 0.02);
+    tankPad.rotation.x = -0.46;
+    bodyGroup.add(tankPad);
+
+    const fuelCap = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.040, 0.014, 14), this.palette.metalChrome);
+    fuelCap.position.set(0, 0.962, 0.20);
+    fuelCap.rotation.x = 0.06;
+    bodyGroup.add(fuelCap);
+
+    [-1, 1].forEach((side) => {
+      const tankStripe = new THREE.Mesh(new THREE.BoxGeometry(0.010, 0.014, 0.30), kawasakiGreenMat);
+      tankStripe.position.set(side * 0.132, 0.86, 0.16);
+      tankStripe.rotation.x = 0.24;
+      tankStripe.rotation.y = side * 0.12;
+      bodyGroup.add(tankStripe);
+    });
+
+    // --- 3. Sharp Wedge Shark-Nose Upper Fairing, Swept Double-Bubble Windscreen & Menacing H2 Headlights ---
+    const noseShape = new THREE.Shape();
+    noseShape.moveTo(-0.18, -0.06);
+    noseShape.lineTo(-0.06, 0.08);
+    noseShape.lineTo(0.18, 0.01);
+    noseShape.lineTo(0.22, -0.05);
+    noseShape.lineTo(0.06, -0.10);
+    noseShape.lineTo(-0.15, -0.10);
+    noseShape.closePath();
+
+    const noseGeo = new THREE.ExtrudeGeometry(noseShape, {
+      depth: 0.16,
+      bevelEnabled: true,
+      bevelThickness: 0.032,
+      bevelSize: 0.022,
+      bevelSegments: 3
+    });
+    noseGeo.center();
+    const noseCowl = new THREE.Mesh(noseGeo, carbonMat);
+    noseCowl.rotation.y = -Math.PI / 2;
+    noseCowl.position.set(0, 0.85, 0.56);
+    noseCowl.castShadow = true;
+    bodyGroup.add(noseCowl);
+
+    const noseBeak = new THREE.Mesh(new THREE.ConeGeometry(0.115, 0.22, 4), mirrorBlackMat);
+    noseBeak.rotation.x = Math.PI / 2;
+    noseBeak.rotation.z = Math.PI / 4;
+    noseBeak.scale.set(1.25, 1.0, 0.72);
+    noseBeak.position.set(0, 0.83, 0.71);
+    noseBeak.castShadow = true;
+    bodyGroup.add(noseBeak);
+
+    const chinSpoiler = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.018, 0.18), carbonMat);
+    chinSpoiler.position.set(0, 0.745, 0.68);
+    chinSpoiler.rotation.x = 0.22;
+    bodyGroup.add(chinSpoiler);
+
+    const hlRecess = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.062, 0.07, 16), forkOuterMat);
+    hlRecess.rotation.x = Math.PI / 2;
+    hlRecess.position.set(0, 0.82, 0.755);
+    bodyGroup.add(hlRecess);
+
+    const hlBezel = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.011, 10, 20), this.palette.metalChrome);
+    hlBezel.name = 'headlightBezel_0';
+    hlBezel.position.set(0, 0.82, 0.79);
+    bodyGroup.add(hlBezel);
+
+    const hlLens = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 12), headlightMat);
+    hlLens.scale.set(1.0, 1.0, 0.45);
+    hlLens.name = 'headlight_0';
+    hlLens.position.set(0, 0.82, 0.792);
+    bodyGroup.add(hlLens);
+
+    const hlGlow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.072, 16),
+      new THREE.MeshBasicMaterial({ color: 0xE0F2FE, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
+    );
+    hlGlow.position.set(0, 0.82, 0.812);
+    bodyGroup.add(hlGlow);
+
+    // Twin White LED "Fang" DRL Position Strips + Fairing-Mounted Aero Mirrors & Amber Blinkers
+    [-1, 1].forEach((side, idx) => {
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.11, 0.30), mirrorBlackMat);
+      cheek.position.set(side * 0.115, 0.84, 0.59);
+      cheek.rotation.y = side * -0.26;
+      cheek.rotation.x = 0.22;
+      cheek.castShadow = true;
+      bodyGroup.add(cheek);
+
+      const drlBlade = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.018, 0.17), drlMat);
+      drlBlade.position.set(side * 0.105, 0.845, 0.70);
+      drlBlade.rotation.y = side * -0.46;
+      drlBlade.rotation.x = -0.24;
+      bodyGroup.add(drlBlade);
+
+      const browGreen = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 0.18), kawasakiGreenMat);
+      browGreen.position.set(side * 0.14, 0.81, 0.62);
+      browGreen.rotation.y = side * -0.24;
+      browGreen.rotation.x = 0.22;
+      bodyGroup.add(browGreen);
+
+      // Fairing-mounted aero mirror winglet stalks (fixed on upper cowl, iconic H2 profile)
+      const mirrorStalk = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.015, 0.048), carbonMat);
+      mirrorStalk.position.set(side * 0.20, 0.975, 0.53);
+      mirrorStalk.rotation.z = side * 0.24;
+      mirrorStalk.rotation.y = side * -0.24;
+      mirrorStalk.castShadow = true;
+      bodyGroup.add(mirrorStalk);
+
+      const mirrorHead = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.044, 0.032), mirrorBlackMat);
+      mirrorHead.position.set(side * 0.28, 1.01, 0.495);
+      mirrorHead.rotation.y = side * -0.26;
+      mirrorHead.castShadow = true;
+      bodyGroup.add(mirrorHead);
+
+      const sig = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.014, 0.022), blinkerMat.clone());
+      sig.name = `headlightBlinker_${idx}`;
+      sig.position.set(side * 0.22, 0.962, 0.555);
+      sig.rotation.y = side * -0.24;
+      bodyGroup.add(sig);
+
+      // H2R-Style Dual Carbon-Fiber Aerodynamic Dihedral Winglets (upper & mid fairing)
+      const upperWing = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.010, 0.088), carbonMat);
+      upperWing.position.set(side * 0.205, 0.84, 0.54);
+      upperWing.rotation.z = side * 0.20;
+      upperWing.rotation.x = 0.16;
+      upperWing.rotation.y = side * -0.24;
+      upperWing.castShadow = true;
+      bodyGroup.add(upperWing);
+
+      const wingTip = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.034, 0.085), kawasakiGreenMat);
+      wingTip.position.set(side * 0.265, 0.858, 0.52);
+      wingTip.rotation.y = side * -0.24;
+      bodyGroup.add(wingTip);
+
+      const lowerWing = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.010, 0.095), carbonMat);
+      lowerWing.position.set(side * 0.195, 0.665, 0.47);
+      lowerWing.rotation.z = side * 0.15;
+      lowerWing.rotation.x = 0.14;
+      lowerWing.rotation.y = side * -0.18;
+      lowerWing.castShadow = true;
+      bodyGroup.add(lowerWing);
+    });
+
+    // Smoked Double-Bubble Aero Windscreen (swept UP and BACK from nose toward rider)
+    const screenShape = new THREE.Shape();
+    screenShape.moveTo(0.15, -0.09);
+    screenShape.quadraticCurveTo(0.02, 0.02, -0.14, 0.10);
+    screenShape.lineTo(-0.155, 0.082);
+    screenShape.quadraticCurveTo(0.0, 0.0, 0.135, -0.105);
+    screenShape.closePath();
+
+    const screenGeo = new THREE.ExtrudeGeometry(screenShape, {
+      depth: 0.20,
+      bevelEnabled: true,
+      bevelThickness: 0.010,
+      bevelSize: 0.008,
+      bevelSegments: 2
+    });
+    screenGeo.center();
+    const windscreen = new THREE.Mesh(screenGeo, smokedScreenMat);
+    windscreen.rotation.y = -Math.PI / 2;
+    windscreen.position.set(0, 0.995, 0.50);
+    bodyGroup.add(windscreen);
+
+    // Fairing-mounted H2 Hybrid Analog Tachometer + Digital Boost Instrument Pod
+    const dashHousing = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.082, 0.032), darkAlloyMat);
+    dashHousing.position.set(0, 0.95, 0.49);
+    dashHousing.rotation.x = -0.52;
+    bodyGroup.add(dashHousing);
+
+    const dashScreen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.140, 0.068),
+      new THREE.MeshStandardMaterial({
+        color: dashTex ? 0xFFFFFF : 0x0EA5E9,
+        map: dashTex,
+        emissive: 0x0284C7,
+        emissiveIntensity: 0.72,
+        roughness: 0.15
+      })
+    );
+    dashScreen.position.set(0, 0.952, 0.472);
+    dashScreen.rotation.y = Math.PI;
+    dashScreen.rotation.x = 0.52;
+    bodyGroup.add(dashScreen);
+
+    // --- 4. Tapered Aerodynamic Side Fairing Blades, Belly Pan & Tucked Ram-Air Supercharger Duct ---
+    [-1, 1].forEach((side) => {
+      const sideBladeShape = new THREE.Shape();
+      sideBladeShape.moveTo(-0.18, -0.14);
+      sideBladeShape.lineTo(0.12, -0.16);
+      sideBladeShape.lineTo(0.22, 0.10);
+      sideBladeShape.lineTo(0.02, 0.16);
+      sideBladeShape.lineTo(-0.10, 0.02);
+      sideBladeShape.closePath();
+
+      const bladeGeo = new THREE.ExtrudeGeometry(sideBladeShape, {
+        depth: 0.018,
+        bevelEnabled: true,
+        bevelThickness: 0.008,
+        bevelSize: 0.008,
+        bevelSegments: 2
+      });
+      bladeGeo.center();
+      const blade = new THREE.Mesh(bladeGeo, mirrorBlackMat);
+      blade.rotation.y = -Math.PI / 2;
+      blade.position.set(side * 0.148, 0.555, 0.34);
+      blade.rotation.x = 0.08;
+      blade.rotation.z = side * -0.08;
+      blade.castShadow = true;
+      bodyGroup.add(blade);
+
+      const fairingAccent = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.014, 0.25), kawasakiGreenMat);
+      fairingAccent.position.set(side * 0.162, 0.62, 0.38);
+      fairingAccent.rotation.x = 0.36;
+      bodyGroup.add(fairingAccent);
+    });
+
+    const bellyPan = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.095, 0.56), carbonMat);
+    bellyPan.position.set(0, 0.235, 0.10);
+    bellyPan.rotation.x = 0.08;
+    bellyPan.castShadow = true;
+    bodyGroup.add(bellyPan);
+
+    // Tucked Left-Side (+X) Asymmetric Ram-Air Supercharger Intake Scoop & Plenum Duct
+    const ramAirCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.135, 0.77, 0.56),
+      new THREE.Vector3(0.145, 0.72, 0.40),
+      new THREE.Vector3(0.138, 0.63, 0.20),
+      new THREE.Vector3(0.095, 0.56, 0.01)
+    ]);
+    const ramAirDuct = new THREE.Mesh(new THREE.TubeGeometry(ramAirCurve, 18, 0.024, 12, false), titaniumMat);
+    ramAirDuct.castShadow = true;
+    bodyGroup.add(ramAirDuct);
+
+    const scoopRim = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 10, 18), carbonMat);
+    scoopRim.position.set(0.136, 0.77, 0.575);
+    scoopRim.rotation.y = -0.18;
+    bodyGroup.add(scoopRim);
+
+    const scoopMesh = new THREE.Mesh(new THREE.CircleGeometry(0.028, 14), forkOuterMat);
+    scoopMesh.position.set(0.136, 0.77, 0.573);
+    scoopMesh.rotation.y = -0.18;
+    bodyGroup.add(scoopMesh);
+
+    // --- 5. Inline-4 Engine, Centrifugal Supercharger Scroll & 4-into-1 Heat-Blued Titanium Exhaust ---
+    const crankcase = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.125, 0.28, 16), darkAlloyMat);
+    crankcase.rotation.z = Math.PI / 2;
+    crankcase.position.set(0, 0.40, 0.03);
+    crankcase.castShadow = true;
+    bodyGroup.add(crankcase);
+
+    // Magnesium-bronze clutch & stator side covers
+    const clutchCover = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.092, 0.315, 16), bronzeCaseMat);
+    clutchCover.rotation.z = Math.PI / 2;
+    clutchCover.position.set(0, 0.39, -0.03);
+    bodyGroup.add(clutchCover);
+
+    // Forward-tilted Inline-4 Cylinder Block & Magnesium Valve Cover
+    const cylBlock = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.19, 0.16), gunmetalMat);
+    cylBlock.position.set(0, 0.54, 0.14);
+    cylBlock.rotation.x = 0.36;
+    cylBlock.castShadow = true;
+    bodyGroup.add(cylBlock);
+
+    const valveCover = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.045, 0.17), bronzeCaseMat);
+    valveCover.position.set(0, 0.635, 0.175);
+    valveCover.rotation.x = 0.36;
+    bodyGroup.add(valveCover);
+
+    // Centrifugal Supercharger Volute Scroll & Red Planetary Gear Cover (behind cylinders)
+    const voluteScroll = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.028, 12, 20), titaniumMat);
+    voluteScroll.rotation.y = Math.PI / 2;
+    voluteScroll.position.set(0.075, 0.56, -0.02);
+    voluteScroll.castShadow = true;
+    bodyGroup.add(voluteScroll);
+
+    const impellerHub = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.045, 14), bremboRedMat);
+    impellerHub.rotation.z = Math.PI / 2;
+    impellerHub.position.set(0.095, 0.56, -0.02);
+    bodyGroup.add(impellerHub);
+
+    // Curved Multi-Pass Radiator behind front tire
+    const radiator = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.045), darkAlloyMat);
+    radiator.position.set(0, 0.50, 0.38);
+    radiator.rotation.x = -0.32;
+    radiator.castShadow = true;
+    bodyGroup.add(radiator);
+
+    // CNC Sport Rearset Footpegs (higher & further back for sport tuck)
+    [-1, 1].forEach((side) => {
+      const rearsetBracket = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.10, 0.12), gunmetalMat);
+      rearsetBracket.position.set(side * 0.155, 0.39, -0.22);
+      bodyGroup.add(rearsetBracket);
+
+      const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.09, 8), this.palette.metalChrome);
+      peg.rotation.z = Math.PI / 2;
+      peg.position.set(side * 0.20, 0.38, -0.24);
+      bodyGroup.add(peg);
+    });
+
+    // 4 Swept Titanium Header Pipes -> Collector -> Angular Hexagonal H2 Megaphone Muffler (-X right side)
+    [-0.096, -0.032, 0.032, 0.096].forEach((hx) => {
+      const headerCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(hx, 0.58, 0.23),
+        new THREE.Vector3(hx * 1.15, 0.45, 0.31),
+        new THREE.Vector3(hx * 0.95, 0.25, 0.22),
+        new THREE.Vector3(hx * 0.45, 0.21, 0.02),
+        new THREE.Vector3(-0.08, 0.22, -0.18)
+      ]);
+      const pipe = new THREE.Mesh(new THREE.TubeGeometry(headerCurve, 20, 0.017, 8, false), titaniumMat);
+      pipe.castShadow = true;
+      bodyGroup.add(pipe);
+    });
+
+    const collectorBox = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.075, 0.22), darkAlloyMat);
+    collectorBox.position.set(-0.05, 0.22, -0.18);
+    bodyGroup.add(collectorBox);
+
+    const midPipeCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.09, 0.22, -0.26),
+      new THREE.Vector3(-0.165, 0.28, -0.38),
+      new THREE.Vector3(-0.185, 0.35, -0.46)
+    ]);
+    const midPipe = new THREE.Mesh(new THREE.TubeGeometry(midPipeCurve, 12, 0.027, 10, false), titaniumMat);
+    bodyGroup.add(midPipe);
+
+    // Angular Hexagonal Titanium Muffler Can + Carbon End Cap + Heat-Blued Outlet Ring
+    const mufflerGroup = new THREE.Group();
+    mufflerGroup.position.set(-0.19, 0.37, -0.48);
+    mufflerGroup.rotation.x = -1.12;
+    mufflerGroup.rotation.z = 0.07;
+
+    const hexCan = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.044, 0.36, 6), titaniumMat);
+    hexCan.position.y = 0.18;
+    hexCan.castShadow = true;
+    mufflerGroup.add(hexCan);
+
+    const carbonHeatShield = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.18, 0.08), carbonMat);
+    carbonHeatShield.position.set(-0.032, 0.08, 0.01);
+    mufflerGroup.add(carbonHeatShield);
+
+    const mufflerTip = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.054, 0.06, 6), carbonMat);
+    mufflerTip.position.y = 0.38;
+    mufflerGroup.add(mufflerTip);
+
+    const heatRing = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.04, 12), heatBlueMat);
+    heatRing.position.y = 0.40;
+    mufflerGroup.add(heatRing);
+    bodyGroup.add(mufflerGroup);
+
+    // --- 6. Sculpted Alcantara Sport Saddle + Sleek Tapered H2 Split-Wing Tail Cowl + V-Taillight ---
+    const seatShape = new THREE.Shape();
+    seatShape.moveTo(-0.17, -0.01);
+    seatShape.quadraticCurveTo(-0.04, -0.04, 0.17, -0.02);
+    seatShape.lineTo(0.17, -0.07);
+    seatShape.quadraticCurveTo(-0.02, -0.08, -0.17, -0.06);
+    seatShape.closePath();
+
+    const seatGeo = new THREE.ExtrudeGeometry(seatShape, {
+      depth: 0.15,
+      bevelEnabled: true,
+      bevelThickness: 0.034,
+      bevelSize: 0.024,
+      bevelSegments: 3
+    });
+    seatGeo.center();
+    const riderSeat = new THREE.Mesh(seatGeo, alcantaraMat);
+    riderSeat.rotation.y = -Math.PI / 2;
+    riderSeat.position.set(0, 0.77, -0.18);
+    riderSeat.castShadow = true;
+    bodyGroup.add(riderSeat);
+
+    const bolster = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.065, 0.07), alcantaraMat);
+    bolster.position.set(0, 0.82, -0.34);
+    bolster.rotation.x = 0.35;
+    bodyGroup.add(bolster);
+
+    // Cohesive tapered H2 tail cowl extruded from sleek side profile
+    const tailShape = new THREE.Shape();
+    tailShape.moveTo(-0.24, 0.06);
+    tailShape.lineTo(0.24, -0.05);
+    tailShape.lineTo(0.22, -0.11);
+    tailShape.lineTo(-0.18, -0.02);
+    tailShape.closePath();
+
+    const tailGeo = new THREE.ExtrudeGeometry(tailShape, {
+      depth: 0.16,
+      bevelEnabled: true,
+      bevelThickness: 0.025,
+      bevelSize: 0.018,
+      bevelSegments: 3
+    });
+    tailGeo.center();
+    const tailBody = new THREE.Mesh(tailGeo, mirrorBlackMat);
+    tailBody.rotation.y = -Math.PI / 2;
+    tailBody.position.set(0, 0.865, -0.58);
+    tailBody.castShadow = true;
+    bodyGroup.add(tailBody);
+
+    const tailInsert = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.018, 0.32), carbonMat);
+    tailInsert.position.set(0, 0.905, -0.58);
+    tailInsert.rotation.x = -0.24;
+    bodyGroup.add(tailInsert);
+
+    [-1, 1].forEach((side, idx) => {
+      const tailWing = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.036, 0.34), mirrorBlackMat);
+      tailWing.position.set(side * 0.105, 0.875, -0.60);
+      tailWing.rotation.x = -0.25;
+      tailWing.rotation.y = side * -0.12;
+      tailWing.rotation.z = side * 0.20;
+      tailWing.castShadow = true;
+      bodyGroup.add(tailWing);
+
+      const tailBlade = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.018, 0.028), brakeLightMat.clone());
+      tailBlade.name = `taillight_${idx}`;
+      tailBlade.position.set(side * 0.048, 0.905, -0.805);
+      tailBlade.rotation.z = side * 0.32;
+      bodyGroup.add(tailBlade);
+    });
+
+    const tailTidy = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.12, 0.016), darkAlloyMat);
+    tailTidy.position.set(0, 0.77, -0.84);
+    tailTidy.rotation.x = 0.48;
+    bodyGroup.add(tailTidy);
+
+    // --- 7. Single-Sided Aluminum Swingarm + Ohlins-Style Mono-Shock + Exposed 5-Twin-Spoke Rear Wheel ---
+    const swingarmPivot = new THREE.Group();
+    swingarmPivot.name = 'swingarmPivot';
+    swingarmPivot.position.set(0, 0.40, -0.145);
+    bodyGroup.add(swingarmPivot);
+
+    // Massive sculpted single-sided arm on rider's LEFT (+X) leaving RIGHT (-X) wheel open!
+    const singleArmCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.06, 0.0, 0.0),
+      new THREE.Vector3(0.135, -0.02, -0.22),
+      new THREE.Vector3(0.145, -0.06, -0.44),
+      new THREE.Vector3(0.135, -0.09, -0.58)
+    ]);
+    const singleArm = new THREE.Mesh(new THREE.TubeGeometry(singleArmCurve, 14, 0.042, 8, false), gunmetalMat);
+    singleArm.scale.set(0.68, 1.35, 1.0);
+    singleArm.castShadow = true;
+    swingarmPivot.add(singleArm);
+
+    const swingRootCross = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.065, 0.10), gunmetalMat);
+    swingRootCross.position.set(0.02, -0.01, -0.05);
+    swingarmPivot.add(swingRootCross);
+
+    // Carbon-fiber rear tire hugger wrapping the FRONT-TOP arc of the rear tire cleanly
+    const rearHugger = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.342, 0.342, 0.20, 14, 1, true, Math.PI * 0.04, Math.PI * 0.44),
+      carbonMat
+    );
+    rearHugger.rotation.z = Math.PI / 2;
+    rearHugger.position.set(0, -0.09, -0.58);
+    swingarmPivot.add(rearHugger);
+
+    // Kawasaki Lime-Green Helical Mono-Shock + Gold Nitrogen Reservoir
+    const shockGroup = new THREE.Group();
+    shockGroup.name = 'shockSpring';
+    shockGroup.position.set(0, 0.61, -0.21);
+    shockGroup.rotation.x = 0.56;
+    const shockShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.27, 8), this.palette.metalChrome);
+    shockShaft.position.y = -0.135;
+    shockGroup.add(shockShaft);
+
+    const piggyback = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.09, 10), goldMat);
+    piggyback.position.set(0.036, -0.05, 0.02);
+    shockGroup.add(piggyback);
+
+    const helixPts: THREE.Vector3[] = [];
+    const turns = 7;
+    for (let i = 0; i <= 52; i++) {
+      const t = i / 52;
+      const a = t * turns * Math.PI * 2;
+      helixPts.push(new THREE.Vector3(Math.cos(a) * 0.037, -0.035 - t * 0.195, Math.sin(a) * 0.037));
+    }
+    const helixCoil = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helixPts), 52, 0.0085, 6, false),
+      kawasakiGreenMat
+    );
+    shockGroup.add(helixCoil);
+    bodyGroup.add(shockGroup);
+
+    // Rear Wheel Hub mounted on single-sided axle (0, -0.09, -0.58)
+    const rearHubGroup = new THREE.Group();
+    rearHubGroup.name = 'wheelHubRL';
+    rearHubGroup.position.set(0, -0.09, -0.58);
+    swingarmPivot.add(rearHubGroup);
+
+    // Wide 200-section sportbike rear tire + 5-twin-spoke star alloy wheel
+    const rearWheel = this.createSportbikeWheelMesh(wheelRadius, 0.092, 0.18, darkAlloyMat, gunmetalMat, kawasakiGreenMat, rubberMat);
+    rearWheel.name = 'wheelRL';
+    rearHubGroup.add(rearWheel);
+
+    // Exposed anodized center-lock axle nut on the open right (-X) side!
+    const centerLockNut = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.025, 6), bremboRedMat);
+    centerLockNut.rotation.z = Math.PI / 2;
+    centerLockNut.position.x = -0.095;
+    rearHubGroup.add(centerLockNut);
+
+    // Rear hollow floating wave brake disc (right side) & Sprocket + Drive Chain (left side)
+    const rearDisc = createFloatingRotor(0.132, 0.092, 0.011);
+    rearDisc.position.x = -0.082;
+    rearHubGroup.add(rearDisc);
+
+    const sprocket = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.016, 18), darkAlloyMat);
+    sprocket.rotation.z = Math.PI / 2;
+    sprocket.position.x = 0.098;
+    rearHubGroup.add(sprocket);
+
+    const chainUpper = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.018, 0.56), goldMat);
+    chainUpper.position.set(0.098, 0.015, -0.29);
+    chainUpper.rotation.x = 0.08;
+    swingarmPivot.add(chainUpper);
+
+    // --- 8. 25° Raked Inverted USD Forks, Clip-On Handlebars, Dual Floating Discs & Star Front Wheel ---
+    const forkRakeGroup = new THREE.Group();
+    forkRakeGroup.position.set(0, 0.86, 0.465);
+    forkRakeGroup.rotation.x = -0.44; // 25° rake
+    bodyGroup.add(forkRakeGroup);
+
+    const steerPivot = new THREE.Group();
+    steerPivot.name = 'steerFL';
+    forkRakeGroup.add(steerPivot);
+
+    // CNC machined upper & lower triple clamps + gold steering damper rod
+    [0.02, -0.17].forEach((ty) => {
+      const clamp = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.128, 0.026, 12), gunmetalMat);
+      clamp.scale.set(1.0, 1.0, 0.62);
+      clamp.position.y = ty;
+      steerPivot.add(clamp);
+    });
+    const damper = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.16, 8), goldMat);
+    damper.rotation.z = Math.PI / 2;
+    damper.position.set(0, 0.04, -0.05);
+    steerPivot.add(damper);
+
+    // DLC-Black Inverted USD Fork Outer Tubes + Gold Top Preload Adjuster Caps
+    [-0.098, 0.098].forEach((fx) => {
+      const outerTube = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.40, 14), forkOuterMat);
+      outerTube.position.set(fx, -0.18, 0);
+      outerTube.castShadow = true;
+      steerPivot.add(outerTube);
+
+      const forkCap = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.026, 0.022, 12), goldMat);
+      forkCap.position.set(fx, 0.028, 0);
+      steerPivot.add(forkCap);
+    });
+
+    // Low Sportbike Clip-On Handlebars + Levers + Brake Fluid Cup + Exact Grip IK Anchors
+    [-1, 1].forEach((side) => {
+      const clipCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.032, 12), gunmetalMat);
+      clipCollar.position.set(side * 0.098, -0.015, 0);
+      steerPivot.add(clipCollar);
+
+      const clipTubeCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.10, -0.015, -0.01),
+        new THREE.Vector3(side * 0.19, 0.025, -0.11),
+        new THREE.Vector3(side * 0.28, 0.055, -0.21)
+      ]);
+      const clipTube = new THREE.Mesh(new THREE.TubeGeometry(clipTubeCurve, 10, 0.012, 8, false), gunmetalMat);
+      steerPivot.add(clipTube);
+
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.115, 10), rubberMat);
+      grip.rotation.z = Math.PI / 2;
+      grip.rotation.y = side * -0.52;
+      grip.position.set(side * 0.255, 0.048, -0.185);
+      steerPivot.add(grip);
+
+      // Hand lever (brake on -X right, clutch on +X left)
+      const lever = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.008, 0.014), this.palette.metalChrome);
+      lever.position.set(side * 0.24, 0.046, -0.145);
+      lever.rotation.y = side * -0.45;
+      steerPivot.add(lever);
+
+      // Exact rider hand-grip IK target inside steerPivot
+      const gripAnchor = new THREE.Object3D();
+      gripAnchor.name = side < 0 ? 'handleGripNegX' : 'handleGripPosX';
+      gripAnchor.position.set(side * 0.26, 0.05, -0.19);
+      steerPivot.add(gripAnchor);
+    });
+
+    // Translucent front brake master cylinder reservoir on right clip-on (-X)
+    const fluidCup = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.016, 0.015, 0.034, 10),
+      new THREE.MeshStandardMaterial({ color: 0xFEF3C7, transparent: true, opacity: 0.78, roughness: 0.2 })
+    );
+    fluidCup.position.set(-0.17, 0.068, -0.10);
+    steerPivot.add(fluidCup);
+
+    // Telescoping Lower Fork Slider (maintains -0.608 rest offset for DrivableCar suspension math)
+    const forkSlider = new THREE.Group();
+    forkSlider.name = 'forkSlider';
+    forkSlider.position.set(0, -0.608, 0);
+    steerPivot.add(forkSlider);
+
+    [-0.098, 0.098].forEach((fx) => {
+      const innerStanchion = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.34, 12), this.palette.metalChrome);
+      innerStanchion.position.set(fx, 0.17, 0);
+      innerStanchion.castShadow = true;
+      forkSlider.add(innerStanchion);
+
+      // Twin Red Radial Brembo Monobloc Calipers
+      const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.092, 0.060), bremboRedMat);
+      caliper.position.set(fx * 0.86, 0.085, -0.115);
+      forkSlider.add(caliper);
+    });
+
+    // Carbon-Fiber Aero Front Mudguard
+    const frontFender = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.336, 0.336, 0.15, 16, 1, true, Math.PI * 0.14, Math.PI * 0.56),
+      carbonMat
+    );
+    frontFender.rotation.z = Math.PI / 2;
+    frontFender.castShadow = true;
+    forkSlider.add(frontFender);
+
+    const frontHubGroup = new THREE.Group();
+    frontHubGroup.name = 'wheelHubFL';
+    forkSlider.add(frontHubGroup);
+
+    const frontWheel = this.createSportbikeWheelMesh(wheelRadius, 0.068, 0.14, darkAlloyMat, gunmetalMat, kawasakiGreenMat, rubberMat);
+    frontWheel.name = 'wheelFL';
+    frontHubGroup.add(frontWheel);
+
+    // Dual Front Hollow Floating Wave Brake Discs (spokes shine right through)
+    [-0.080, 0.080].forEach((dx) => {
+      const frontDisc = createFloatingRotor(0.165, 0.118, 0.011);
+      frontDisc.position.x = dx;
+      frontHubGroup.add(frontDisc);
+    });
+
+    // --- 9. Retractable Left-Side Kickstand (+X is rider's left) ---
+    const kickstandPivot = new THREE.Group();
+    kickstandPivot.name = 'kickstandPivot';
+    kickstandPivot.position.set(0.14, 0.28, -0.08);
+    kickstandPivot.rotation.set(0.32, 0, 0.38);
+    const standLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.009, 0.31, 8), darkAlloyMat);
+    standLeg.position.set(0, -0.15, 0);
+    kickstandPivot.add(standLeg);
+    const standPad = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.016, 0.056), darkAlloyMat);
+    standPad.position.set(0, -0.30, 0);
+    kickstandPivot.add(standPad);
+    bodyGroup.add(kickstandPivot);
+
+    // Soft Ground Contact Shadow
+    this.addVehicleUnderShadow(root, 0.72, 2.04);
+
+    return root;
+  }
+
+  /**
+   * Builds a Kawasaki H2-style 5-twin-spoke star alloy sportbike wheel & rounded racing tire.
+   */
+  private createSportbikeWheelMesh(
+    outerRadius: number,
+    tubeRadius: number,
+    hubWidth: number,
+    rimDarkMat: THREE.Material,
+    spokeMat: THREE.Material,
+    accentMat: THREE.Material,
+    rubberMat: THREE.Material
+  ): THREE.Group {
+    const wheel = new THREE.Group();
+    const torusMajor = outerRadius - tubeRadius;
+
+    // Rounded high-profile racing slick tire
+    const tire = new THREE.Mesh(new THREE.TorusGeometry(torusMajor, tubeRadius, 16, 32), rubberMat);
+    tire.rotation.y = Math.PI / 2;
+    tire.castShadow = true;
+    wheel.add(tire);
+
+    // Machined rim barrel + signature Kawasaki lime-green pinstripe
+    const rimRadius = outerRadius - tubeRadius * 1.42;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(rimRadius, 0.022, 10, 28), rimDarkMat);
+    rim.rotation.y = Math.PI / 2;
+    wheel.add(rim);
+
+    const stripe = new THREE.Mesh(new THREE.TorusGeometry(rimRadius + 0.011, 0.006, 6, 28), accentMat);
+    stripe.rotation.y = Math.PI / 2;
+    wheel.add(stripe);
+
+    // Central axle hub
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, hubWidth, 16), rimDarkMat);
+    hub.rotation.z = Math.PI / 2;
+    wheel.add(hub);
+
+    // 5 Twin-Spoke Star Y-Spokes (10 total blades arranged in 5 sharp Y pairs)
+    const spokeLen = rimRadius - 0.042;
+    for (let pair = 0; pair < 5; pair++) {
+      const baseAngle = (pair / 5) * Math.PI * 2;
+      [-0.17, 0.17].forEach((spread) => {
+        const a = baseAngle + spread;
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.020, spokeLen, 0.016), spokeMat);
+        spoke.position.set(
+          0,
+          Math.cos(a) * (0.042 + spokeLen * 0.5),
+          Math.sin(a) * (0.042 + spokeLen * 0.5)
+        );
+        spoke.rotation.x = a;
+        wheel.add(spoke);
+      });
     }
 
     return wheel;

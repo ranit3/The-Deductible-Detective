@@ -526,4 +526,106 @@ export class Textures {
       }
     }, rx, ry);
   }
+
+  /**
+   * 2x2 diagonal twill woven carbon fiber texture for hyper-sportbike aero fairings & winglets.
+   */
+  public static createCarbonFiberTexture(rx: number = 6, ry: number = 6): THREE.CanvasTexture | null {
+    return this.makeCanvas('carbon_fiber_twill', 128, 128, (ctx, w, h) => {
+      ctx.fillStyle = '#0B0F17';
+      ctx.fillRect(0, 0, w, h);
+
+      const cell = 16;
+      for (let y = 0; y < h; y += cell) {
+        for (let x = 0; x < w; x += cell) {
+          const shift = ((y / cell) % 4) * (cell / 2);
+          const wx = (x + shift) % w;
+          // Horizontal tow highlight
+          const gradH = ctx.createLinearGradient(wx, y, wx + cell, y);
+          gradH.addColorStop(0, '#111827');
+          gradH.addColorStop(0.5, '#334155');
+          gradH.addColorStop(1, '#0F172A');
+          ctx.fillStyle = gradH;
+          ctx.fillRect(wx, y + 1, cell - 1, cell * 0.45);
+
+          // Vertical tow shadow/sheen
+          const gradV = ctx.createLinearGradient(wx, y + cell * 0.5, wx, y + cell);
+          gradV.addColorStop(0, '#1E293B');
+          gradV.addColorStop(0.5, '#090D14');
+          gradV.addColorStop(1, '#1E293B');
+          ctx.fillStyle = gradV;
+          ctx.fillRect(wx + 1, y + cell * 0.5, cell * 0.45, cell * 0.48);
+        }
+      }
+    }, rx, ry);
+  }
+
+  /**
+   * Backlit Kawasaki H2-inspired tachometer + supercharger boost & TFT gear display texture.
+   */
+  public static createSportbikeDashTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('sportbike_h2_dash', 256, 128, (ctx, w, h) => {
+      ctx.fillStyle = '#05080F';
+      ctx.fillRect(0, 0, w, h);
+
+      // Left analog tachometer arc
+      const cx = 74;
+      const cy = 68;
+      const r = 48;
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, Math.PI * 0.78, Math.PI * 2.18);
+      ctx.stroke();
+
+      // Redline zone (12k - 14.5k RPM)
+      ctx.strokeStyle = '#EF4444';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, Math.PI * 1.82, Math.PI * 2.18);
+      ctx.stroke();
+
+      // Lime green H2 accent ticks
+      ctx.strokeStyle = '#4ADE80';
+      ctx.lineWidth = 3;
+      for (let i = 0; i <= 10; i++) {
+        const a = Math.PI * (0.8 + (i / 10) * 1.38);
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * (r - 9), cy + Math.sin(a) * (r - 9));
+        ctx.lineTo(cx + Math.cos(a) * (r + 2), cy + Math.sin(a) * (r + 2));
+        ctx.stroke();
+      }
+
+      // Tach needle
+      ctx.strokeStyle = '#F97316';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(Math.PI * 0.85) * (r - 12), cy + Math.sin(Math.PI * 0.85) * (r - 12));
+      ctx.stroke();
+
+      // Right TFT LCD panel (Boost + Speed + Gear)
+      ctx.fillStyle = '#0B1628';
+      ctx.fillRect(138, 18, 102, 92);
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(138, 18, 102, 92);
+
+      ctx.fillStyle = '#38BDF8';
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText('BOOST  1.4 BAR', 146, 36);
+
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = 'bold 28px monospace';
+      ctx.fillText('000', 148, 72);
+
+      ctx.fillStyle = '#4ADE80';
+      ctx.font = 'bold 24px monospace';
+      ctx.fillText('N', 216, 72);
+
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '11px monospace';
+      ctx.fillText('KM/H   PWR:FULL', 146, 98);
+    }, 1, 1);
+  }
 }

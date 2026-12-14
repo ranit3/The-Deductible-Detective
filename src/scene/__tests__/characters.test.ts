@@ -1075,4 +1075,207 @@ if (!(player as any).leftShinPivot || !(player as any).rightShinPivot || !(playe
 }
 console.log(`✓ Detective reduced proportions & articulated skeleton verified (${detSize.x.toFixed(2)}m W × ${detSize.y.toFixed(2)}m H).`);
 
+// 25. Test Spatial Chunk Streaming & Building Interior Loading/Unloading
+console.log('Testing Spatial Chunk Rendering & Building Interior Streaming...');
+env.update(1.0, 0.016, new THREE.Vector3(0, 0.1, 3.0)); // Inside Bakery
+if (!env.interiorGroup.visible) {
+  throw new Error('Expected Bakery interiorGroup to load visible when player is inside/near Bakery!');
+}
+env.update(2.0, 0.016, new THREE.Vector3(3.0, 0.1, -15.0)); // Inside Modern Glass Garage
+if (!env.town.garage.interiorGroup.visible) {
+  throw new Error('Expected Modern Car Garage interiorGroup to load visible when near/inside Garage!');
+}
+env.update(3.0, 0.016, new THREE.Vector3(192.0, 24.8, 14.0)); // Far away on Eagle's Crest Summit
+if (env.interiorGroup.visible || env.town.garage.interiorGroup.visible || env.town.cityDetailGroup.visible) {
+  throw new Error('Expected Bakery/Garage interiors & city detail props to unload when far away in the mountains!');
+}
+// Restore city focus for any downstream checks
+env.update(4.0, 0.016, new THREE.Vector3(0, 0.1, -2.5));
+console.log('✓ Spatial terrain chunks, city LOD streaming & building interior loading verified.');
+
+// 26. Test Kickstand Retraction, Speed-Sensitive Progressive Steering & Rider Hand-to-Handlebar IK
+console.log('Testing Kickstand Retraction, Speed-Sensitive Steering & Rider Handlebar IK...');
+const ikBike = bikes[1] ?? bikes[0];
+const kickstand = ikBike.group.getObjectByName('kickstandPivot');
+const gripNeg = ikBike.group.getObjectByName('handleGripNegX');
+const gripPos = ikBike.group.getObjectByName('handleGripPosX');
+if (!kickstand || !gripNeg || !gripPos) {
+  throw new Error('Expected motorcycle to expose kickstandPivot, handleGripNegX, and handleGripPosX!');
+}
+
+// 26a. Kickstand deployed when parked, folded up & back when occupied/riding
+ikBike.setOccupied(false);
+ikBike.speed = 0;
+for (let i = 0; i < 20; i++) ikBike.update(0.05, [], envGroundSampler);
+if (kickstand.rotation.x >= 0.6 || kickstand.rotation.z <= 0.2) {
+  throw new Error(`Expected parked kickstand deployed down/left, got rot=(${kickstand.rotation.x.toFixed(2)}, ${kickstand.rotation.z.toFixed(2)})`);
+}
+ikBike.setOccupied(true);
+for (let i = 0; i < 20; i++) ikBike.update(0.05, [], envGroundSampler);
+if (kickstand.rotation.x <= 1.2 || Math.abs(kickstand.rotation.z) >= 0.1) {
+  throw new Error(`Expected mounted kickstand folded up/closed (>1.2 rad), got rot=(${kickstand.rotation.x.toFixed(2)}, ${kickstand.rotation.z.toFixed(2)})`);
+}
+ikBike.setOccupied(false);
+
+// 26b. Progressive & speed-sensitive steering (gentle at speed, never snaps instantly in 1 frame)
+const steerTestCar = sedans[0];
+steerTestCar.position.set(0, 0.03, -6.5);
+steerTestCar.heading = Math.PI / 2;
+steerTestCar.steerAngle = 0;
+steerTestCar.speed = 2.0; // Low speed
+steerTestCar.setOccupied(true);
+steerTestCar.setInputs(false, false, true, false, false);
+steerTestCar.update(0.016, [], envGroundSampler);
+const oneFrameSteer = Math.abs(steerTestCar.steerAngle);
+if (oneFrameSteer > steerTestCar.maxSteerAngle * 0.25) {
+  throw new Error(`Steering snapped too abruptly in 1 frame! oneFrameSteer=${oneFrameSteer.toFixed(3)}`);
+}
+for (let i = 0; i < 30; i++) steerTestCar.update(0.03, [], envGroundSampler);
+const lowSpeedSteer = Math.abs(steerTestCar.steerAngle);
+
+steerTestCar.steerAngle = 0;
+steerTestCar.speed = 20.0; // High speed (~72 km/h)
+steerTestCar.setInputs(true, false, true, false, false);
+for (let i = 0; i < 30; i++) steerTestCar.update(0.03, [], envGroundSampler);
+const highSpeedSteer = Math.abs(steerTestCar.steerAngle);
+steerTestCar.setOccupied(false);
+
+if (highSpeedSteer >= lowSpeedSteer * 0.55) {
+  throw new Error(`Expected speed-sensitive steering to soften at high speed! low=${lowSpeedSteer.toFixed(3)}, high=${highSpeedSteer.toFixed(3)}`);
+}
+
+// 26c. Rider hands stay locked onto handlebar grips across straight, left & right turns
+const lHandMesh = (player as any).leftHandMesh as THREE.Mesh;
+const rHandMesh = (player as any).rightHandMesh as THREE.Mesh;
+const torsoPivot = (player as any).torsoPivot as THREE.Group;
+if (!lHandMesh || !rHandMesh || !torsoPivot) {
+  throw new Error('Expected PlayerCharacter to expose leftHandMesh, rightHandMesh, and torsoPivot');
+}
+
+ikBike.position.set(10, 0.03, -6.5);
+ikBike.heading = 0;
+ikBike.speed = 0;
+ikBike.setOccupied(true);
+for (let i = 0; i < 15; i++) ikBike.update(0.05, [], envGroundSampler);
+
+for (const testSteer of [0, 0.50, -0.50]) {
+  ikBike.steerAngle = testSteer;
+  const steerNode = ikBike.group.getObjectByName('steerFL');
+  if (steerNode) steerNode.rotation.y = testSteer;
+  ikBike.group.updateMatrixWorld(true);
+
+  player.setMotorcycleRidePose(true, ikBike.position, ikBike.heading, ikBike.suspPitch, ikBike.suspRoll, testSteer, ikBike.group);
+  player.group.updateMatrixWorld(true);
+
+  const lHandWorld = lHandMesh.getWorldPosition(new THREE.Vector3());
+  const rHandWorld = rHandMesh.getWorldPosition(new THREE.Vector3());
+  const gNegWorld = gripNeg.getWorldPosition(new THREE.Vector3());
+  const gPosWorld = gripPos.getWorldPosition(new THREE.Vector3());
+  const errL = lHandWorld.distanceTo(gNegWorld);
+  const errR = rHandWorld.distanceTo(gPosWorld);
+
+  if (errL > 0.025 || errR > 0.025) {
+    throw new Error(`Rider hands drifted from handlebar grips at steer=${testSteer}! errL=${errL.toFixed(4)}m, errR=${errR.toFixed(4)}m`);
+  }
+  if (testSteer > 0.1 && torsoPivot.rotation.y <= 0.1) {
+    throw new Error(`Expected rider torso to turn with left steering, torsoYaw=${torsoPivot.rotation.y.toFixed(3)}`);
+  }
+}
+player.setMotorcycleRidePose(false);
+ikBike.setOccupied(false);
+
+console.log(
+  `✓ Kickstand retraction, speed-sensitive steering (low=${lowSpeedSteer.toFixed(2)} vs high=${highSpeedSteer.toFixed(2)} rad) & handlebar IK verified.`
+);
+
+// 27. Test Kawasaki H2-Inspired Supercharged Sportbike Proportions, Suspension, Top Speed & Clip-On IK
+console.log('Testing Kawasaki H2-Inspired Supercharged Sportbike...');
+const sportbikes = env.town.cars.filter(c => c.bodyType === 'sportbike');
+if (sportbikes.length < 1) {
+  throw new Error(`Expected at least 1 sportbike in TownEnvironment, found ${sportbikes.length}`);
+}
+
+const h2Bike = sportbikes[0];
+const h2Dims = getModelDims(loader.instantiate('bike_sportbike_h2'));
+if (
+  h2Dims.length < 1.90 || h2Dims.length > 2.40 ||
+  h2Dims.height < 1.02 || h2Dims.height > 1.32 ||
+  h2Dims.width < 0.58 || h2Dims.width > 0.92
+) {
+  throw new Error(
+    `Sportbike dimensions out of realistic 1:1 superbike bounds: ` +
+    `${h2Dims.length.toFixed(2)}m L x ${h2Dims.width.toFixed(2)}m W x ${h2Dims.height.toFixed(2)}m H`
+  );
+}
+
+const h2Fork = h2Bike.group.getObjectByName('forkSlider');
+const h2Swing = h2Bike.group.getObjectByName('swingarmPivot');
+const h2Shock = h2Bike.group.getObjectByName('shockSpring');
+const h2Stand = h2Bike.group.getObjectByName('kickstandPivot');
+const h2GripNeg = h2Bike.group.getObjectByName('handleGripNegX');
+const h2GripPos = h2Bike.group.getObjectByName('handleGripPosX');
+if (!h2Fork || !h2Swing || !h2Shock || !h2Stand || !h2GripNeg || !h2GripPos) {
+  throw new Error('Expected sportbike to expose forkSlider, swingarmPivot, shockSpring, kickstandPivot, and clip-on grip anchors!');
+}
+
+// Verify higher supercharged top speed & acceleration vs scrambler, plus suspension travel
+if (h2Bike.maxForwardSpeed <= bike.maxForwardSpeed || h2Bike.acceleration <= bike.acceleration) {
+  throw new Error(
+    `Expected sportbike to outpace scrambler! h2Max=${h2Bike.maxForwardSpeed} vs scramMax=${bike.maxForwardSpeed}`
+  );
+}
+
+h2Bike.position.set(-18.5, 0.03, -6.5);
+h2Bike.heading = Math.PI / 2;
+h2Bike.speed = 0;
+h2Bike.setOccupied(true);
+h2Bike.setInputs(true, false, false, false, false);
+
+let h2MaxFork = 0;
+let h2MaxSwing = 0;
+for (let i = 0; i < 32; i++) {
+  h2Bike.update(0.03, [], envGroundSampler);
+  h2MaxFork = Math.max(h2MaxFork, Math.abs(h2Fork.position.y - (-0.608)));
+  h2MaxSwing = Math.max(h2MaxSwing, Math.abs(h2Swing.rotation.x));
+}
+
+h2Bike.setInputs(true, false, true, false, false);
+for (let i = 0; i < 18; i++) {
+  h2Bike.update(0.03, [], envGroundSampler);
+}
+const h2LeanRoll = h2Bike.suspRoll;
+if (h2MaxFork < 0.03 || h2MaxSwing < 0.04 || h2LeanRoll >= -0.08) {
+  throw new Error(
+    `Expected sportbike suspension travel and counter-lean! fork=${h2MaxFork.toFixed(3)}, swing=${h2MaxSwing.toFixed(3)}, lean=${h2LeanRoll.toFixed(3)}`
+  );
+}
+
+// Verify detective hands stay locked onto low sportbike clip-on grips across straight, left & right steering
+h2Bike.position.set(12, 0.03, -6.5);
+h2Bike.heading = 0;
+h2Bike.speed = 0;
+for (let i = 0; i < 15; i++) h2Bike.update(0.05, [], envGroundSampler);
+for (const testSteer of [0, 0.48, -0.48]) {
+  h2Bike.steerAngle = testSteer;
+  const steerNode = h2Bike.group.getObjectByName('steerFL');
+  if (steerNode) steerNode.rotation.y = testSteer;
+  h2Bike.group.updateMatrixWorld(true);
+
+  player.setMotorcycleRidePose(true, h2Bike.position, h2Bike.heading, h2Bike.suspPitch, h2Bike.suspRoll, testSteer, h2Bike.group, 'sportbike');
+  player.group.updateMatrixWorld(true);
+
+  const errL = lHandMesh.getWorldPosition(new THREE.Vector3()).distanceTo(h2GripNeg.getWorldPosition(new THREE.Vector3()));
+  const errR = rHandMesh.getWorldPosition(new THREE.Vector3()).distanceTo(h2GripPos.getWorldPosition(new THREE.Vector3()));
+  if (errL > 0.025 || errR > 0.025) {
+    throw new Error(`Rider hands drifted from sportbike clip-ons at steer=${testSteer}! errL=${errL.toFixed(4)}m, errR=${errR.toFixed(4)}m`);
+  }
+}
+player.setMotorcycleRidePose(false);
+h2Bike.setOccupied(false);
+
+console.log(
+  `✓ Kawasaki H2 Sportbike verified (${h2Dims.length.toFixed(2)}m L × ${h2Dims.width.toFixed(2)}m W × ${h2Dims.height.toFixed(2)}m H): ` +
+  `max=${h2Bike.getMaxForwardSpeedKmh()} km/h, forkTravel=${(h2MaxFork * 100).toFixed(1)}cm, lean=${h2LeanRoll.toFixed(2)} rad, clip-on IK locked.`
+);
+
 console.log('--- ALL CHARACTER LOCOMOTION & VISUALS TESTS PASSED SUCCESSFULLY! ---');

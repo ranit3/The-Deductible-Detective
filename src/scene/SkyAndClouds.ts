@@ -93,54 +93,38 @@ export class SkyAndClouds {
         // Rotated octave matrix to eliminate grid alignment artifacts
         const mat2 OCTAVE_ROT = mat2(0.80, -0.60, 0.60, 0.80);
 
-        float fbm5(vec2 p) {
-          float value = 0.0;
-          float amp = 0.5;
-          for (int i = 0; i < 5; i++) {
-            value += amp * noise2D(p);
-            p = OCTAVE_ROT * p * 2.03 + vec2(17.1, 31.7);
-            amp *= 0.5;
-          }
-          return value;
-        }
-
         float fbm3(vec2 p) {
           float value = 0.0;
           float amp = 0.5;
           for (int i = 0; i < 3; i++) {
             value += amp * noise2D(p);
-            p = OCTAVE_ROT * p * 2.05 + vec2(9.3, 14.2);
+            p = OCTAVE_ROT * p * 2.04 + vec2(17.1, 31.7);
             amp *= 0.5;
           }
           return value;
         }
 
-        // Billowy cumulus shaping: soft cauliflower puffs
+        float fbm2(vec2 p) {
+          return 0.5 * noise2D(p) + 0.25 * noise2D(OCTAVE_ROT * p * 2.07 + vec2(9.3, 14.2));
+        }
+
+        // Fast billowy cumulus shaping: single 3-octave pass + light domain warp
         float cumulusDensity(vec2 uv, float time) {
           vec2 wind = vec2(time * 0.012, time * 0.004);
           vec2 q = uv + wind;
 
-          // Domain warp for organic wind-sculpted edges
-          float warpX = fbm3(q * 0.65 + vec2(0.0, time * 0.003));
-          float warpY = fbm3(q * 0.65 + vec2(5.2, 1.3 - time * 0.002));
-          vec2 warped = q + vec2(warpX, warpY) * 0.55;
+          float warp = fbm2(q * 0.65 + vec2(0.0, time * 0.002));
+          float combined = fbm3((q + vec2(warp, warp * 0.7) * 0.45) * 0.90);
 
-          float base = fbm5(warped * 0.85);
-          // Fine billowing detail
-          float detail = fbm3(warped * 2.6 - wind * 1.4);
-          float combined = base * 0.78 + detail * 0.22;
-
-          // Shape into distinct, separated cumulus clouds with soft feathered edges
-          return smoothstep(0.49, 0.78, combined);
+          return smoothstep(0.42, 0.68, combined);
         }
 
         // High-altitude wispy cirrus streaks
         float cirrusDensity(vec2 uv, float time) {
           vec2 wind = vec2(time * 0.006, time * 0.0015);
           vec2 stretched = vec2(uv.x * 0.45, uv.y * 1.65) + wind;
-          float warp = fbm3(stretched * 0.8);
-          float streak = fbm3(stretched * 1.7 + vec2(warp * 0.9, -warp * 0.4));
-          return smoothstep(0.56, 0.84, streak) * 0.42;
+          float streak = fbm2(stretched * 1.45 + vec2(noise2D(stretched * 0.7) * 0.6, 0.0));
+          return smoothstep(0.42, 0.70, streak) * 0.42;
         }
 
         // Ray-sphere distance for curved atmospheric cloud shell (gives realistic horizon perspective)
@@ -167,7 +151,6 @@ export class SkyAndClouds {
           vec3 skyCol = mix(uHorizonColor, uMidSkyColor, smoothstep(0.0, 0.24, skyT));
           skyCol = mix(skyCol, uZenithColor, smoothstep(0.18, 0.85, skyT));
 
-          // Below-horizon fallback (blends smoothly with ground/fog)
           if (elev < 0.0) {
             skyCol = mix(uHorizonColor, uHorizonColor * 0.85, clamp(-elev * 3.0, 0.0, 1.0));
           }
@@ -181,7 +164,7 @@ export class SkyAndClouds {
           // 3. Multi-Layer Clouds above the horizon
           if (elev > 0.005) {
             vec2 parallax = uCameraPos.xz * 0.0018;
-            vec2 sunStep = normalize(uSunDir.xz + vec2(1e-4)) * 0.14;
+            vec2 sunStep = normalize(uSunDir.xz + vec2(1e-4)) * 0.16;
 
             // --- Layer A: High-Altitude Cirrus Wisps ---
             float cirrusDist = cloudShellDist(elev, 2.8);
@@ -196,24 +179,20 @@ export class SkyAndClouds {
             vec2 cumUV = rd.xz * (cumDist * 0.18) + parallax;
 
             float density = cumulusDensity(cumUV, uTime);
-            if (density > 0.002) {
-              // Sample density toward the sun for directional self-shadowing (Beer-Lambert)
-              float dSun1 = cumulusDensity(cumUV + sunStep * 0.7, uTime);
-              float dSun2 = cumulusDensity(cumUV + sunStep * 1.6, uTime);
-              float shadowOpticalDepth = dSun1 * 0.6 + dSun2 * 0.4;
-              float transmittance = exp(-shadowOpticalDepth * 1.95);
+            if (density > 0.004) {
+              // Fast directional self-shadowing (Beer-Lambert single-step FBM2 lookup)
+              vec2 sunSampleUv = (cumUV + sunStep + vec2(uTime * 0.012, uTime * 0.004)) * 0.90;
+              float shadowSample = smoothstep(0.36, 0.64, fbm2(sunSampleUv));
+              float transmittance = exp(-shadowSample * 1.85);
 
-              // Ambient sky bounce + direct sunlight + Mie silver lining
               float phase = hgPhase(sunDot, 0.58) * 0.42 + hgPhase(sunDot, -0.2) * 0.08;
               vec3 litTop = mix(vec3(0.98, 0.99, 1.0), uSunColor, 0.28);
               vec3 shadedBase = mix(uCloudShadowColor, skyCol * 0.85, 0.25);
 
-              // Brighten thin cloud edges for soft silver-lining glow
               float edgeGlow = (1.0 - density * 0.65) * phase;
-              vec3 cloudCol = mix(shadedBase, litTop, clamp(transmittance + 0.12, 0.0, 1.0));
+              vec3 cloudCol = mix(shadedBase, litTop, clamp(transmittance + 0.14, 0.0, 1.0));
               cloudCol += uSunColor * edgeGlow * 0.55;
 
-              // Aerial perspective: distant clouds near horizon blend smoothly into horizon haze
               float horizonFade = smoothstep(0.012, 0.24, elev);
               cloudCol = mix(uHorizonColor, cloudCol, mix(0.35, 1.0, horizonFade));
 
@@ -229,7 +208,7 @@ export class SkyAndClouds {
       `
     });
 
-    const geometry = new THREE.SphereGeometry(450, 48, 32);
+    const geometry = new THREE.SphereGeometry(450, 28, 18);
     this.mesh = new THREE.Mesh(geometry, this.material);
     this.mesh.name = 'AtmosphericSkyDome';
     this.mesh.renderOrder = -10;
