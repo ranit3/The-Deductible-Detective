@@ -32,6 +32,7 @@ class App {
   private nearNPCName: string = '';
   private currentNearCar: DrivableCar | null = null;
   private hoveredClueHit: RaycastHitInfo | null = null;
+  private hasEnteredWorld: boolean = false;
 
   constructor() {
     const container = document.getElementById('container')!;
@@ -44,6 +45,7 @@ class App {
 
     // 3. Initialize UI Layer (HTML/CSS Overlays on top of Canvas)
     this.ui = new UIManager(this.caseManager, this.sound);
+    this.ui.setHudVisible(false);
 
     // 4. Initialize 3D Scene Layer (Three.js rendering only)
     this.sceneManager = new SceneManager(container, () => {
@@ -61,12 +63,54 @@ class App {
 
       if (phase === 'claim_briefing') {
         this.sceneManager.setupCaseScene(currentCase.claimantName, currentCase.clues);
-        this.ui.briefingView.show(currentCase, () => {
-          this.caseManager.setPhase('investigation');
-          this.ui.showToast(`Arrived at ${currentCase.propertyAddress}. Inspect the scene for clues.`);
-        });
+        if (this.hasEnteredWorld) {
+          this.ui.briefingView.show(currentCase, () => {
+            this.caseManager.setPhase('investigation');
+            this.ui.showToast(`Arrived at ${currentCase.propertyAddress}. Inspect the scene for clues.`);
+          });
+        }
       }
     });
+
+    // Launch Open-World Main Menu over slow-moving city view
+    this.sceneManager.setMenuCameraActive(true);
+    this.ui.mainMenuView.setSettings({
+      isMuted: this.sound.muted,
+      viewMode: this.sceneManager.cameraModePreference,
+      shadowsEnabled: this.sceneManager.renderer.shadowMap.enabled
+    });
+    this.ui.mainMenuView.show();
+
+    this.ui.mainMenuView.onExplore = () => {
+      this.hasEnteredWorld = true;
+      this.sound.playPageFlip();
+      this.ui.mainMenuView.hide();
+      this.sceneManager.setMenuCameraActive(false);
+      this.ui.setHudVisible(true);
+      this.caseManager.setPhase('investigation');
+      this.ui.showToast('🌆 Open World Ready! Click View for Free Mouse Look • WASD: Move • G: Pistol • F: Drive');
+    };
+
+    this.ui.mainMenuView.onContinueStory = () => {
+      this.sound.playDialogueBlip();
+      this.ui.mainMenuView.showStatusNotice('📖 Story Mode is coming soon — click Explore to enter the open world!');
+    };
+
+    this.ui.mainMenuView.onToggleSound = () => {
+      this.sound.setMuted(!this.sound.muted);
+      return this.sound.muted;
+    };
+
+    this.ui.mainMenuView.onChangeViewMode = (mode) => {
+      this.sound.playPageFlip();
+      this.sceneManager.cameraModePreference = mode;
+      this.ui.setViewModeLabel(mode);
+    };
+
+    this.ui.mainMenuView.onToggleShadows = () => {
+      this.sound.playPageFlip();
+      return this.sceneManager.setShadowsEnabled(!this.sceneManager.renderer.shadowMap.enabled);
+    };
 
     // 3D Scene Event Callbacks
     this.sceneManager.onNearClue = (clue) => {
@@ -183,7 +227,43 @@ class App {
       );
     };
 
+    this.ui.onTogglePistol = () => {
+      const equipped = this.sceneManager.togglePistol();
+      this.sound.playPageFlip();
+      const ps = this.sceneManager.pistolSystem;
+      this.ui.setPistolHUD(equipped, ps.ammo, ps.magSize, ps.isReloading);
+      this.ui.showToast(
+        equipped
+          ? '🔫 9mm Pistol Equipped • Left-Click or [Q] to Fire • [G] Holster'
+          : '🔫 Pistol Holstered'
+      );
+    };
+
+    this.sceneManager.onShotFired = (result) => {
+      this.sound.playGunshot();
+      const ps = this.sceneManager.pistolSystem;
+      this.ui.setPistolHUD(this.sceneManager.player.isPistolEquipped, ps.ammo, ps.magSize, ps.isReloading);
+
+      if (result.hitKind === 'npc' && result.npcHit) {
+        this.sound.playBulletImpact('flesh');
+        if (result.npcKilled) {
+          this.ui.showToast(`💀 ${result.npcHit.config.name} downed!`);
+        }
+      } else if (result.hitKind === 'vehicle') {
+        this.sound.playBulletImpact('metal');
+      } else if (result.hitKind === 'world') {
+        this.sound.playBulletImpact('concrete');
+      }
+    };
+
+    this.sceneManager.onPistolReloaded = () => {
+      this.sound.playReload();
+      const ps = this.sceneManager.pistolSystem;
+      this.ui.setPistolHUD(this.sceneManager.player.isPistolEquipped, ps.ammo, ps.magSize, ps.isReloading);
+    };
+
     // Live camera viewfinder center reticle lock (only raycasts while viewfinder is open)
+    this.sceneManager.canLockPointer = () => !this.ui.isAnyModalOpen();
     this.sceneManager.isCameraViewfinderActive = () => this.ui.cameraView.isOpen;
     this.sceneManager.onCameraAimUpdate = (aimClue) => {
       if (this.ui.cameraView.isOpen) {
@@ -385,6 +465,7 @@ class App {
         this.sound.playPageFlip();
         this.syncInventoryContext();
         this.ui.inventoryView.toggle();
+        if (this.ui.inventoryView.isOpen) this.sceneManager.releasePointerLock();
         return;
       }
 
@@ -401,6 +482,7 @@ class App {
       if (e.code === 'KeyE') {
         if (this.isNearNPC) {
           this.ui.hideClueCard();
+          this.sceneManager.releasePointerLock();
           this.ui.dialogueView.open();
         } else if (this.currentNearClue) {
           const clue = this.caseManager.discoverClue(this.currentNearClue.id);
@@ -417,6 +499,7 @@ class App {
       else if (e.code === 'KeyC') {
         const aimClue = this.sceneManager.findClueInViewfinder() || this.currentNearClue;
         this.ui.hideClueCard();
+        this.sceneManager.releasePointerLock();
         this.ui.cameraView.open(aimClue);
       }
 
@@ -425,10 +508,24 @@ class App {
         this.ui.onToggleView?.();
       }
 
+      // 3a. Equip / Holster 9mm Pistol (G) & Keyboard Fire (Q)
+      else if (e.code === 'KeyG') {
+        this.ui.onTogglePistol?.();
+      }
+      else if (e.code === 'KeyQ' && this.sceneManager.player.isPistolEquipped) {
+        this.sceneManager.firePistol();
+      }
+
       // 3b. Enter or Exit Vehicle (F)
       else if (e.code === 'KeyF') {
         const res = this.sceneManager.toggleEnterExitCar();
         if (res.action === 'entered' && res.car) {
+          this.sceneManager.player.setPistolEquipped(false);
+          const ps = this.sceneManager.pistolSystem;
+          this.ui.setPistolHUD(false, ps.ammo, ps.magSize, ps.isReloading);
+          if (!res.car.isTwoWheeler()) {
+            this.sound.playCarDoor(true);
+          }
           this.sound.playCarStart();
           this.sound.startEngineAudio(res.car.bodyType);
           this.ui.hideClueCard();
@@ -436,6 +533,9 @@ class App {
           this.updateInteractionPrompt();
         } else if (res.action === 'exited' && res.car) {
           this.sound.stopEngineAudio();
+          if (!res.car.isTwoWheeler()) {
+            this.sound.playCarDoor(true);
+          }
           this.sound.playPageFlip();
           this.ui.showToast(`🚶 Exited ${res.car.name}`);
           this.updateInteractionPrompt();
@@ -483,10 +583,12 @@ class App {
       else if (e.code === 'KeyN') {
         this.sound.playPageFlip();
         this.ui.notebookView.toggle();
+        if (this.ui.notebookView.isOpen) this.sceneManager.releasePointerLock();
       }
 
       // 5. File Report (R)
       else if (e.code === 'KeyR') {
+        this.sceneManager.releasePointerLock();
         this.ui.reportView.show();
       }
 
@@ -494,6 +596,7 @@ class App {
       else if (e.code === 'KeyM') {
         this.sound.playPageFlip();
         this.ui.cityMapView.toggle();
+        if (this.ui.cityMapView.isOpen) this.sceneManager.releasePointerLock();
       }
     });
   }

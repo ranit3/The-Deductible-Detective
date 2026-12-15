@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { PlayerCharacter } from '../PlayerCharacter';
 import { NPCClaimant } from '../NPCClaimant';
+import { WalkingNPCManager, CITY_FOOTPATH_NODES } from '../WalkingNPCs';
+import { PistolSystem } from '../PistolSystem';
 import { SoundEffects } from '../../audio/SoundEffects';
 
 console.log('--- RUNNING CHARACTER LOCOMOTION & VISUALS TEST SUITE ---');
@@ -320,6 +322,8 @@ const testKeys = [
   'car_sedan',
   'car_suv_green',
   'car_suv_white',
+  'car_endeavour_black',
+  'car_endeavour_red',
   'car_hatchback_mint',
   'car_hatchback_yellow'
 ];
@@ -389,6 +393,25 @@ if (cruiser.speed !== 0) {
 }
 console.log('✓ Handbrake brought vehicle to complete stop (0 km/h).');
 
+// Reverse then immediately press W (forward) without handbrake -> should brake then accelerate forward
+cruiser.setInputs(false, true, false, false, false);
+for (let i = 0; i < 20; i++) {
+  cruiser.update(0.05, env.colliders, envGroundSampler);
+}
+if (cruiser.speed >= -2.0) {
+  throw new Error(`Expected reverse speed < -2.0, got ${cruiser.speed}`);
+}
+cruiser.setInputs(true, false, false, false, false);
+for (let i = 0; i < 25; i++) {
+  cruiser.update(0.05, env.colliders, envGroundSampler);
+}
+if (cruiser.speed <= 2.0) {
+  throw new Error(`Expected pressing W while reversing to brake and accelerate forward (> 2.0), got ${cruiser.speed}`);
+}
+cruiser.speed = 0;
+cruiser.setInputs(false, false, false, false, false);
+console.log(`✓ Reverse-to-forward transition verified: W braked reverse and accelerated to ${(cruiser.speed * 3.6).toFixed(0)} km/h.`);
+
 // Exit driver-side offset
 const exitPos = cruiser.getExitPosition();
 if (exitPos.distanceTo(cruiser.position) < 1.0) {
@@ -438,10 +461,22 @@ const getModelDims = (group: THREE.Group) => {
 
 const sedanDims = getModelDims(loader.instantiate('car_sedan_cream'));
 const suvDims = getModelDims(loader.instantiate('car_suv_green'));
+const endeavourDims = getModelDims(loader.instantiate('car_endeavour_black'));
 const hatchDims = getModelDims(loader.instantiate('car_hatchback_mint'));
 
 if (suvDims.height <= sedanDims.height + 0.15) {
   throw new Error(`Expected SUV to be noticeably taller than Sedan! suvY=${suvDims.height.toFixed(2)}, sedanY=${sedanDims.height.toFixed(2)}`);
+}
+if (
+  endeavourDims.length <= suvDims.length + 0.25 ||
+  endeavourDims.width <= suvDims.width + 0.08 ||
+  endeavourDims.height <= suvDims.height + 0.05
+) {
+  throw new Error(
+    `Expected Endeavour to be longer, wider, and taller than normal SUV! ` +
+    `endeavour=(${endeavourDims.length.toFixed(2)}L x ${endeavourDims.width.toFixed(2)}W x ${endeavourDims.height.toFixed(2)}H), ` +
+    `suv=(${suvDims.length.toFixed(2)}L x ${suvDims.width.toFixed(2)}W x ${suvDims.height.toFixed(2)}H)`
+  );
 }
 if (hatchDims.length >= sedanDims.length - 0.5) {
   throw new Error(`Expected Hatchback to be noticeably shorter than Sedan! hatchL=${hatchDims.length.toFixed(2)}, sedanL=${sedanDims.length.toFixed(2)}`);
@@ -763,7 +798,11 @@ console.log('✓ Vehicle repair() cleanly restored chassis, bumpers, smoke, and 
 
 // 19. Test Engine Bay Closed-Hood Clearance, Pillar Roof Alignment & Driveway Elevation
 console.log('Testing Engine Bay Hood Clearance, Pillar Roof Alignment & Driveway Elevation...');
-[sedans[1], suvs[2], hatchbacks[2]].forEach(car => {
+const endeavourSuv = env.town.cars.find(c => c.id === 'car_endeavour_red');
+if (!endeavourSuv) {
+  throw new Error('Expected Sunset Red Endeavour 4x4 SUV (car_endeavour_red) to exist!');
+}
+[sedans[1], suvs[2], endeavourSuv, hatchbacks[2]].forEach(car => {
   car.setHoodOpen(false);
   const hoodPivot = car.group.getObjectByName('hoodPivot');
   if (hoodPivot) hoodPivot.rotation.x = 0;
@@ -829,7 +868,7 @@ console.log('✓ Engine bay clearance, inward-slanted pillars, and Case 1 drivew
 
 // 20. Test Collision-Point Headlight/Taillight Damage & SoundEffects Engine/Crash API
 console.log('Testing Collision-Point Headlight/Taillight Damage & SoundEffects API...');
-[sedans[1], suvs[2], hatchbacks[2]].forEach(car => {
+[sedans[1], suvs[2], endeavourSuv, hatchbacks[2]].forEach(car => {
   car.repair();
   car.position.set(0, 0.03, 0);
   car.heading = 0;
@@ -1061,6 +1100,43 @@ console.log(
   `forkTravel=${(maxForkCompress * 100).toFixed(1)}cm, swingarm=${maxSwingRot.toFixed(3)} rad, turnLean=${leftLeanRoll.toFixed(2)} rad.`
 );
 
+// Verify jumping off a running bike coasts forward then falls onto its side instead of standing on kickstand
+bike.position.set(-22.0, 0.03, -6.5);
+bike.heading = Math.PI / 2;
+bike.suspRoll = 0;
+bike.setOccupied(true);
+bike.speed = 11.0;
+const bailStartX = bike.position.x;
+const bailStartZ = bike.position.z;
+bike.setOccupied(false);
+for (let i = 0; i < 65; i++) {
+  bike.update(0.05, [], envGroundSampler);
+}
+const coastDist = Math.hypot(bike.position.x - bailStartX, bike.position.z - bailStartZ);
+const fallenBody = bike.group.getObjectByName('carBody');
+if (coastDist < 4.0 || !bike.isFallen || Math.abs(bike.suspRoll) < 1.15 || !fallenBody || fallenBody.position.y < 0.15) {
+  throw new Error(
+    `Expected moving abandoned bike to coast (>4m), fall on its side (|suspRoll|>=1.15), and lift above ground (carBody.y>=0.15), got coastDist=${coastDist.toFixed(2)}m, isFallen=${bike.isFallen}, suspRoll=${bike.suspRoll.toFixed(2)}, bodyY=${fallenBody?.position.y.toFixed(3)}`
+  );
+}
+// Test human pickup animation, leg-swing mount/dismount, & progressive lift
+bike.beginPickup();
+bike.setPickupRoll(0.5);
+player.setBikePickupPose(true, 0.5, bike.position, bike.heading);
+bike.setPickupRoll(1.0);
+player.setBikePickupPose(false);
+bike.finishPickup(false);
+player.setBikeMountPose(true, 0.5, bike.position, bike.heading, 'scrambler');
+player.setBikeMountPose(false);
+bike.setOccupied(true);
+if (bike.isFallen || Math.abs(bike.suspRoll) > 0.01) {
+  throw new Error(`Expected finishPickup() to clear isFallen and upright bike, got isFallen=${bike.isFallen}, suspRoll=${bike.suspRoll}`);
+}
+bike.setOccupied(false);
+bike.speed = 0;
+bike.suspRoll = -0.105;
+console.log(`✓ Moving-bike dismount & pickup verified: coasted ${coastDist.toFixed(1)}m, hard fall cleared ground (bodyY=${fallenBody.position.y.toFixed(2)}m).`);
+
 // 24. Verify Reduced Detective Proportions & Articulated Physics
 player.setPosition(0, 0.0, 0);
 const detectiveBox = new THREE.Box3().setFromObject((player as any).proceduralRoot);
@@ -1277,5 +1353,160 @@ console.log(
   `✓ Kawasaki H2 Sportbike verified (${h2Dims.length.toFixed(2)}m L × ${h2Dims.width.toFixed(2)}m W × ${h2Dims.height.toFixed(2)}m H): ` +
   `max=${h2Bike.getMaxForwardSpeedKmh()} km/h, forkTravel=${(h2MaxFork * 100).toFixed(1)}cm, lean=${h2LeanRoll.toFixed(2)} rad, clip-on IK locked.`
 );
+
+// 21. Four-Wheeler Enter/Exit Animation & Door Sync Verification
+console.log('Testing Four-Wheeler Enter/Exit Animation & Door Sync...');
+const fourWheelStyles: Array<{ style: 'sedan' | 'suv' | 'endeavour' | 'hatchback'; seatX: number; exitOffset: number }> = [
+  { style: 'sedan', seatX: 0.32, exitOffset: 1.75 },
+  { style: 'suv', seatX: 0.35, exitOffset: 1.88 },
+  { style: 'endeavour', seatX: 0.37, exitOffset: 1.98 },
+  { style: 'hatchback', seatX: 0.27, exitOffset: 1.55 }
+];
+const testCarPos = new THREE.Vector3(10, 0.03, 20);
+for (const cfg of fourWheelStyles) {
+  player.setCarEnterPose(true, 0, testCarPos, 0, cfg.style, cfg.exitOffset);
+  const startLocalX = player.position.x - testCarPos.x;
+  if (startLocalX <= 1.2) {
+    throw new Error(`Expected detective standing outside driver door for ${cfg.style}, got localX=${startLocalX.toFixed(2)}`);
+  }
+
+  player.setCarEnterPose(true, 0.5, testCarPos, 0, cfg.style, cfg.exitOffset);
+  const midLocalX = player.position.x - testCarPos.x;
+  if (midLocalX >= startLocalX || midLocalX <= cfg.seatX) {
+    throw new Error(`Expected detective stepping inward mid-entry for ${cfg.style}, got midLocalX=${midLocalX.toFixed(2)}`);
+  }
+
+  player.setCarEnterPose(true, 1.0, testCarPos, 0, cfg.style, cfg.exitOffset);
+  const endLocalX = player.position.x - testCarPos.x;
+  if (Math.abs(endLocalX - cfg.seatX) > 0.02) {
+    throw new Error(`Expected detective seated at seatX=${cfg.seatX} for ${cfg.style}, got ${endLocalX.toFixed(2)}`);
+  }
+}
+player.setCarEnterPose(false);
+
+// Verify skipDoorPulse prevents double door-open pulse after enter animation
+const enterDoorCar = env.town.cars.find(c => c.bodyType === 'sedan')!;
+enterDoorCar.setOccupied(false, true);
+enterDoorCar.setDoorsOpen(false);
+enterDoorCar.setOccupied(true, true);
+if (enterDoorCar.doorFLOpen) {
+  throw new Error('Expected setOccupied(true, true) to skip automatic door pulse');
+}
+enterDoorCar.pulseDriverDoor(0.85);
+if (!enterDoorCar.doorFLOpen) {
+  throw new Error('Expected pulseDriverDoor(0.85) to open driver door for 4-wheeler enter/exit animation');
+}
+enterDoorCar.setOccupied(false, true);
+enterDoorCar.setDoorsOpen(false);
+console.log('✓ Four-wheeler enter/exit pose & door pulse sync verified across Sedan, SUV, Endeavour & Hatchback.');
+
+// Verify 3 Walking City Pedestrian NPCs instantiate, walk along mapped footpath graph, and expose solid colliders
+const footpathIds = Object.keys(CITY_FOOTPATH_NODES);
+if (footpathIds.length !== 16) {
+  throw new Error(`Expected 16 footpath graph nodes, got ${footpathIds.length}`);
+}
+for (const id of footpathIds) {
+  for (const nb of CITY_FOOTPATH_NODES[id].neighbors) {
+    if (!CITY_FOOTPATH_NODES[nb]) {
+      throw new Error(`Invalid footpath neighbor ${nb} on node ${id}`);
+    }
+  }
+}
+const npcManager = new WalkingNPCManager(scene);
+if (npcManager.npcs.length !== 3) {
+  throw new Error(`Expected 3 walking NPCs, got ${npcManager.npcs.length}`);
+}
+const npcCols: any[] = [];
+npcManager.appendColliders(npcCols);
+if (npcCols.length !== 3) {
+  throw new Error(`Expected 3 solid NPC colliders, got ${npcCols.length}`);
+}
+const startPositions = npcManager.npcs.map(n => n.position.clone());
+for (let f = 0; f < 45; f++) {
+  npcManager.update(1 / 30, (x, z) => env.getGroundHeight(x, z), undefined, undefined, env.colliders);
+}
+for (let i = 0; i < npcManager.npcs.length; i++) {
+  const npc = npcManager.npcs[i];
+  const moved = npc.position.distanceTo(startPositions[i]);
+  if (moved < 0.8) {
+    throw new Error(`Expected walking NPC ${npc.config.name} to advance, moved=${moved.toFixed(2)}m`);
+  }
+  const col = npc.getCollider();
+  if (col.maxX <= col.minX || col.maxZ <= col.minZ) {
+    throw new Error(`Invalid solid collider for ${npc.config.name}`);
+  }
+}
+
+// Verify NPC does not slide backward when player stands directly in front, and redirects route when blocked
+const testNpc = npcManager.npcs[0];
+const beforeRoute = testNpc.getCurrentRouteNodes();
+const targetNode = CITY_FOOTPATH_NODES[beforeRoute.target];
+const dirToTarget = new THREE.Vector3(targetNode.x - testNpc.position.x, 0, targetNode.z - testNpc.position.z).normalize();
+const blockerPos = testNpc.position.clone().addScaledVector(dirToTarget, 0.55);
+const posBeforeBlock = testNpc.position.clone();
+for (let f = 0; f < 18; f++) {
+  npcManager.update(1 / 30, (x, z) => env.getGroundHeight(x, z), blockerPos, undefined, env.colliders);
+}
+const midBlockDelta = testNpc.position.clone().sub(posBeforeBlock).dot(dirToTarget);
+if (midBlockDelta < -0.05) {
+  throw new Error(`Expected NPC not to slide backward when blocked by player, delta=${midBlockDelta.toFixed(2)}m`);
+}
+for (let f = 0; f < 30; f++) {
+  npcManager.update(1 / 30, (x, z) => env.getGroundHeight(x, z), blockerPos, undefined, env.colliders);
+}
+const afterRoute = testNpc.getCurrentRouteNodes();
+if (afterRoute.target === beforeRoute.target) {
+  throw new Error(`Expected blocked NPC to redirect onto an alternate footpath route, still targeting ${afterRoute.target}`);
+}
+console.log(`✓ Solid walking city NPCs, non-sliding physics & route redirection verified (${npcManager.npcs.map(n => n.config.name).join(', ')}).`);
+
+// Verify Pistol Equip, Ballistic Shooting Physics, Vehicle Damage & NPC Health/Knockdown
+player.setPistolEquipped(true);
+player.group.userData.ignoreBullet = true;
+const muzzleOut = new THREE.Vector3();
+if (!player.getPistolMuzzleWorldPosition(muzzleOut)) {
+  throw new Error('Expected valid pistol muzzle world position when equipped');
+}
+const pistolSys = new PistolSystem(scene);
+const aimCam = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+const targetNpc = npcManager.npcs[1];
+targetNpc.group.updateMatrixWorld(true);
+aimCam.position.set(targetNpc.position.x, targetNpc.position.y + 1.0, targetNpc.position.z - 4.0);
+aimCam.lookAt(targetNpc.position.x, targetNpc.position.y + 1.0, targetNpc.position.z);
+aimCam.updateMatrixWorld(true);
+
+const shot1 = pistolSys.fire(aimCam, muzzleOut, npcManager, env.town.cars, (x, z) => env.getGroundHeight(x, z));
+if (!shot1.fired || shot1.hitKind !== 'npc' || targetNpc.health >= 100) {
+  throw new Error(`Expected pistol shot to hit NPC and reduce health, got hitKind=${shot1.hitKind}, hp=${targetNpc.health}`);
+}
+// Fire lethal follow-up shots
+for (let s = 0; s < 3; s++) {
+  pistolSys.update(0.25);
+  pistolSys.fire(aimCam, muzzleOut, npcManager, env.town.cars, (x, z) => env.getGroundHeight(x, z));
+}
+if (!targetNpc.isDowned || targetNpc.health !== 0) {
+  throw new Error(`Expected NPC to be downed at 0 HP, got hp=${targetNpc.health}, isDowned=${targetNpc.isDowned}`);
+}
+targetNpc.update(0.2);
+
+// Verify shooting a vehicle applies damage
+const testTargetCar = env.town.cars[0];
+testTargetCar.repair();
+testTargetCar.group.updateMatrixWorld(true);
+aimCam.position.set(testTargetCar.position.x, testTargetCar.position.y + 1.1, testTargetCar.position.z - 5.0);
+aimCam.lookAt(testTargetCar.position.x, testTargetCar.position.y + 0.9, testTargetCar.position.z);
+aimCam.updateMatrixWorld(true);
+pistolSys.update(0.25);
+const carShot = pistolSys.fire(aimCam, muzzleOut, npcManager, env.town.cars, (x, z) => env.getGroundHeight(x, z));
+if (!carShot.fired || carShot.hitKind !== 'vehicle' || testTargetCar.damage <= 0) {
+  throw new Error(`Expected pistol shot to hit vehicle and add damage, got hitKind=${carShot.hitKind}, dmg=${testTargetCar.damage}`);
+}
+testTargetCar.repair();
+player.setPistolEquipped(false);
+const sfxPistol = new SoundEffects();
+if (typeof sfxPistol.playGunshot !== 'function' || typeof sfxPistol.playBulletImpact !== 'function') {
+  throw new Error('SoundEffects missing pistol audio methods');
+}
+console.log('✓ 9mm Pistol, shooting ballistics, vehicle impact & NPC health/blood/knockdown verified.');
 
 console.log('--- ALL CHARACTER LOCOMOTION & VISUALS TESTS PASSED SUCCESSFULLY! ---');

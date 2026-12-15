@@ -1,0 +1,251 @@
+export interface MenuSettingsState {
+  isMuted: boolean;
+  viewMode: 'tpp' | 'fpp';
+  shadowsEnabled: boolean;
+}
+
+/**
+ * LAYER 3: OPEN-WORLD GAME MAIN MENU & SETTINGS OVERLAY
+ * Displayed over the live slow-moving 3D city flyover after engine initialization.
+ */
+export class MainMenuView {
+  private el: HTMLElement;
+  public isOpen: boolean = false;
+  private activeScreen: 'main' | 'settings' = 'main';
+  private statusMessage: string = '';
+  private settings: MenuSettingsState = {
+    isMuted: false,
+    viewMode: 'tpp',
+    shadowsEnabled: true
+  };
+
+  public onExplore?: () => void;
+  public onContinueStory?: () => void;
+  public onToggleSound?: () => boolean;
+  public onChangeViewMode?: (mode: 'tpp' | 'fpp') => void;
+  public onToggleShadows?: () => boolean;
+
+  constructor() {
+    this.el = document.createElement('div');
+    this.el.id = 'mainMenuOverlay';
+    this.el.className = 'main-menu-overlay';
+    document.body.appendChild(this.el);
+  }
+
+  public setSettings(partial: Partial<MenuSettingsState>) {
+    this.settings = { ...this.settings, ...partial };
+    if (this.isOpen && this.activeScreen === 'settings') {
+      this.render();
+    }
+  }
+
+  public show() {
+    this.isOpen = true;
+    this.activeScreen = 'main';
+    this.statusMessage = '';
+    this.render();
+    this.el.classList.add('open');
+  }
+
+  public hide() {
+    this.isOpen = false;
+    this.el.classList.remove('open');
+  }
+
+  public showStatusNotice(message: string) {
+    this.statusMessage = message;
+    if (this.isOpen && this.activeScreen === 'main') {
+      this.render();
+    }
+  }
+
+  private render() {
+    if (this.activeScreen === 'settings') {
+      this.renderSettings();
+      return;
+    }
+
+    this.el.innerHTML = `
+      <div class="main-menu-shell">
+        <div class="main-menu-panel">
+          <div class="menu-eyebrow">
+            <span class="menu-pill">OPEN WORLD</span>
+            <span class="menu-edition">CITY SANDBOX • v1.0</span>
+          </div>
+
+          <h1 class="menu-logo-title">
+            THE DEDUCTIBLE<br>
+            <span class="menu-logo-accent">DETECTIVE</span>
+          </h1>
+          <p class="menu-tagline">
+            Roam the open city, drive vehicles across town &amp; Pinecrest Ridge, or investigate high-stakes insurance claims.
+          </p>
+
+          <nav class="menu-nav" aria-label="Main Menu">
+            <button class="menu-btn menu-btn-primary" id="btnMenuExplore">
+              <div class="menu-btn-icon">🌆</div>
+              <div class="menu-btn-copy">
+                <span class="menu-btn-title">EXPLORE</span>
+                <span class="menu-btn-sub">Enter the open world &amp; roam freely</span>
+              </div>
+              <span class="menu-btn-arrow">→</span>
+            </button>
+
+            <button class="menu-btn menu-btn-secondary" id="btnMenuContinue">
+              <div class="menu-btn-icon">📖</div>
+              <div class="menu-btn-copy">
+                <span class="menu-btn-title">
+                  CONTINUE STORY
+                  <span class="menu-soon-tag">SOON</span>
+                </span>
+                <span class="menu-btn-sub">Resume active casualty case campaign</span>
+              </div>
+              <span class="menu-btn-arrow">›</span>
+            </button>
+
+            <button class="menu-btn menu-btn-secondary" id="btnMenuSettings">
+              <div class="menu-btn-icon">⚙️</div>
+              <div class="menu-btn-copy">
+                <span class="menu-btn-title">SETTINGS</span>
+                <span class="menu-btn-sub">Audio, camera perspective, graphics &amp; controls</span>
+              </div>
+              <span class="menu-btn-arrow">›</span>
+            </button>
+          </nav>
+
+          ${this.statusMessage ? `
+            <div class="menu-status-notice" id="menuStatusNotice">${this.statusMessage}</div>
+          ` : ''}
+
+          <div class="menu-footer-hints">
+            <span><span class="kbd">WASD</span> Move / Drive</span>
+            <span><span class="kbd">F</span> Enter Vehicle</span>
+            <span><span class="kbd">V</span> Camera</span>
+            <span><span class="kbd">I</span> Inventory</span>
+          </div>
+        </div>
+
+        <div class="menu-city-badge">
+          <span class="menu-live-dot"></span>
+          LIVE CITY VIEW • RUE DE LA BOULANGERIE
+        </div>
+      </div>
+    `;
+
+    this.el.querySelector('#btnMenuExplore')?.addEventListener('click', () => {
+      if (this.onExplore) this.onExplore();
+    });
+
+    this.el.querySelector('#btnMenuContinue')?.addEventListener('click', () => {
+      if (this.onContinueStory) this.onContinueStory();
+    });
+
+    this.el.querySelector('#btnMenuSettings')?.addEventListener('click', () => {
+      this.activeScreen = 'settings';
+      this.statusMessage = '';
+      this.render();
+    });
+  }
+
+  private renderSettings() {
+    this.el.innerHTML = `
+      <div class="main-menu-shell">
+        <div class="main-menu-panel main-menu-settings-panel">
+          <div class="menu-settings-header">
+            <div>
+              <div class="menu-eyebrow" style="margin-bottom:6px;">
+                <span class="menu-pill">PREFERENCES</span>
+              </div>
+              <h2 class="menu-settings-title">GAME SETTINGS</h2>
+            </div>
+            <button class="btn-close" id="btnSettingsBack" title="Back to Menu">✕</button>
+          </div>
+
+          <div class="menu-settings-list">
+            <div class="menu-setting-row">
+              <div class="menu-setting-info">
+                <div class="menu-setting-name">🔊 Sound &amp; Engine Audio</div>
+                <div class="menu-setting-desc">Procedural SFX, shutter clicks &amp; vehicle engines</div>
+              </div>
+              <button class="btn ${this.settings.isMuted ? '' : 'btn-primary'}" id="btnSettingAudio">
+                ${this.settings.isMuted ? '🔇 MUTED' : '🔊 ON'}
+              </button>
+            </div>
+
+            <div class="menu-setting-row">
+              <div class="menu-setting-info">
+                <div class="menu-setting-name">👁️ Default Camera Mode</div>
+                <div class="menu-setting-desc">Third-Person GTA orbit or First-Person world view</div>
+              </div>
+              <button class="btn btn-primary" id="btnSettingCamera">
+                ${this.settings.viewMode === 'tpp' ? '🎥 TPP FREE' : '👁️ FPP WORLD'}
+              </button>
+            </div>
+
+            <div class="menu-setting-row">
+              <div class="menu-setting-info">
+                <div class="menu-setting-name">🌤️ Dynamic Shadows</div>
+                <div class="menu-setting-desc">Real-time directional sun shadows across the city</div>
+              </div>
+              <button class="btn ${this.settings.shadowsEnabled ? 'btn-primary' : ''}" id="btnSettingShadows">
+                ${this.settings.shadowsEnabled ? '✨ HIGH (ON)' : '⚡ FAST (OFF)'}
+              </button>
+            </div>
+          </div>
+
+          <div class="menu-controls-box">
+            <div class="menu-controls-title">OPEN WORLD CONTROLS</div>
+            <div class="menu-controls-grid">
+              <div><span class="kbd">W A S D</span> Walk / Steer</div>
+              <div><span class="kbd">Drag</span> Look 360°</div>
+              <div><span class="kbd">F</span> Enter / Exit Car</div>
+              <div><span class="kbd">Space</span> Jump / Handbrake</div>
+              <div><span class="kbd">V</span> Toggle TPP / FPP</div>
+              <div><span class="kbd">I</span> Field Inventory</div>
+            </div>
+          </div>
+
+          <div class="menu-settings-actions">
+            <button class="btn btn-primary btn-large" id="btnSettingsDone" style="width:100%; justify-content:center;">
+              ← BACK TO MAIN MENU
+            </button>
+          </div>
+        </div>
+
+        <div class="menu-city-badge">
+          <span class="menu-live-dot"></span>
+          LIVE CITY VIEW • RUE DE LA BOULANGERIE
+        </div>
+      </div>
+    `;
+
+    const goBack = () => {
+      this.activeScreen = 'main';
+      this.render();
+    };
+
+    this.el.querySelector('#btnSettingsBack')?.addEventListener('click', goBack);
+    this.el.querySelector('#btnSettingsDone')?.addEventListener('click', goBack);
+
+    this.el.querySelector('#btnSettingAudio')?.addEventListener('click', () => {
+      if (this.onToggleSound) {
+        this.settings.isMuted = this.onToggleSound();
+        this.render();
+      }
+    });
+
+    this.el.querySelector('#btnSettingCamera')?.addEventListener('click', () => {
+      const next: 'tpp' | 'fpp' = this.settings.viewMode === 'tpp' ? 'fpp' : 'tpp';
+      this.settings.viewMode = next;
+      if (this.onChangeViewMode) this.onChangeViewMode(next);
+      this.render();
+    });
+
+    this.el.querySelector('#btnSettingShadows')?.addEventListener('click', () => {
+      if (this.onToggleShadows) {
+        this.settings.shadowsEnabled = this.onToggleShadows();
+        this.render();
+      }
+    });
+  }
+}

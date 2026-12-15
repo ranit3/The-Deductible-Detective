@@ -9,6 +9,8 @@ import { InteractionRaycaster, RaycastHitInfo } from './InteractionRaycaster';
 import { DecorativePhysics } from './DecorativePhysics';
 import { DrivableCar, GlassZone, GlassState, HeadlightSide } from './DrivableCar';
 import { SkyAndClouds } from './SkyAndClouds';
+import { WalkingNPCManager } from './WalkingNPCs';
+import { PistolSystem, ShotResult } from './PistolSystem';
 
 export type CameraViewMode = 'tpp' | 'fpp';
 
@@ -28,6 +30,8 @@ export class SceneManager {
   public sky: SkyAndClouds;
   public player: PlayerCharacter;
   public claimantNPC: NPCClaimant;
+  public walkingNPCs: WalkingNPCManager;
+  public pistolSystem: PistolSystem;
   public clueMarkers: ClueMarkers;
   public raycaster: InteractionRaycaster;
   public physics: DecorativePhysics;
@@ -41,6 +45,8 @@ export class SceneManager {
   public fppYaw: number = Math.PI;
   public fppPitch: number = -0.05;
   private isDraggingFPP: boolean = false;
+  public isPointerLocked: boolean = false;
+  public canLockPointer: () => boolean = () => true;
   private lastPointerPos = { x: 0, y: 0 };
   private lastCarHeading: number = 0;
   private readonly upAxis = new THREE.Vector3(0, 1, 0);
@@ -48,6 +54,7 @@ export class SceneManager {
   private readonly _camPrevTarget = new THREE.Vector3();
   private readonly _camDeltaTarget = new THREE.Vector3();
   private readonly _camOffset = new THREE.Vector3();
+  private readonly _spherical = new THREE.Spherical();
   private readonly _fppEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly _lookDir = new THREE.Vector3();
   public onModeChange?: (isFPP: boolean) => void;
@@ -62,7 +69,24 @@ export class SceneManager {
   private readonly groundHeightFn = (x: number, z: number, currentY?: number) => this.environment.getGroundHeight(x, z, currentY);
   private readonly offroadFn = (x: number, z: number) => this.environment.isOffroadSurface(x, z);
   public activeCar: DrivableCar | null = null;
+  private pickingUpBike: DrivableCar | null = null;
+  private bikePickupTimer: number = 0;
+  private readonly bikePickupStandPos = new THREE.Vector3();
+  private bikePickupLookHeading: number = 0;
+  private mountingBike: DrivableCar | null = null;
+  private bikeMountTimer: number = 0;
+  private dismountingBike: DrivableCar | null = null;
+  private bikeDismountTimer: number = 0;
+  private readonly bikeDismountBailPos = new THREE.Vector3();
+  private bikeDismountBailHeading: number = 0;
+  private bikeDismountIsBail: boolean = false;
+  private enteringCar: DrivableCar | null = null;
+  private carEnterTimer: number = 0;
+  private exitingCar: DrivableCar | null = null;
+  private carExitTimer: number = 0;
   public isCameraViewfinderActive: () => boolean = () => false;
+  public isMenuCameraActive: boolean = false;
+  private menuCameraTime: number = 0;
 
   // Callbacks for spatial game events
   public onNearClue: ((clue: Clue | null) => void) | null = null;
@@ -76,6 +100,10 @@ export class SceneManager {
   public onClueClicked: ((clueId: string, hit: RaycastHitInfo) => void) | null = null;
   public onCameraAimUpdate: ((clue: Clue | null) => void) | null = null;
   public onBuildingTransition: ((buildingName: string, entering: boolean) => void) | null = null;
+  public onShotFired: ((result: ShotResult) => void) | null = null;
+  public onPistolReloaded: (() => void) | null = null;
+  private readonly _muzzlePos = new THREE.Vector3();
+  private shotClickStart = { x: 0, y: 0, active: false };
 
   constructor(container: HTMLElement, onReady?: () => void) {
     // 1. Scene & Sky
@@ -136,8 +164,11 @@ export class SceneManager {
       };
     });
     this.claimantNPC = new NPCClaimant(this.scene);
+    this.walkingNPCs = new WalkingNPCManager(this.scene);
+    this.pistolSystem = new PistolSystem(this.scene);
     this.clueMarkers = new ClueMarkers(this.scene);
     this.player = new PlayerCharacter(this.scene, onReady);
+    this.player.group.userData.ignoreBullet = true;
 
     // 7. Raycasted Hover & Click Interaction System
     this.raycaster = new InteractionRaycaster(this.camera, this.renderer.domElement);
@@ -155,6 +186,7 @@ export class SceneManager {
     // 9. Event Handlers
     window.addEventListener('resize', this.onResize.bind(this));
     this.bindFPPEvents();
+    this.bindPistolClickEvents();
 
     // 10. Start Loop
     requestAnimationFrame(this.animateBound);
@@ -356,6 +388,120 @@ export class SceneManager {
   }
 
   /**
+   * Toggles the detective's 9mm semi-auto pistol (disabled while driving).
+   */
+  public togglePistol(): boolean {
+    if (this.activeCar) {
+      this.player.setPistolEquipped(false);
+      return false;
+    }
+    const next = !this.player.isPistolEquipped;
+    this.player.setPistolEquipped(next);
+    return next;
+  }
+
+  /**
+   * Fires a round along the camera center crosshair if pistol is equipped and ready.
+   */
+  public firePistol(): ShotResult {
+    if (!this.player.isPistolEquipped || this.activeCar || this.isMenuCameraActive) {
+      return { fired: false, hitKind: 'none' };
+    }
+
+    if (this.isFPP || !this.player.getPistolMuzzleWorldPosition(this._muzzlePos)) {
+      // FPP muzzle origin just below-right of eye camera
+      this.camera.getWorldDirection(this._lookDir);
+      this._camOffset.crossVectors(this._lookDir, this.upAxis).normalize();
+      this._muzzlePos
+        .copy(this.camera.position)
+        .addScaledVector(this._lookDir, 0.55)
+        .addScaledVector(this._camOffset, 0.18);
+      this._muzzlePos.y -= 0.14;
+    }
+
+    const cars = this.environment.town?.cars || [];
+    const result = this.pistolSystem.fire(
+      this.camera,
+      this._muzzlePos,
+      this.walkingNPCs,
+      cars,
+      this.groundHeightFn
+    );
+
+    if (result.fired) {
+      this.player.triggerPistolRecoil();
+      if (this.onShotFired) this.onShotFired(result);
+    }
+    return result;
+  }
+
+  private bindPistolClickEvents() {
+    this.renderer.domElement.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (e.button === 0 && !this.isMenuCameraActive) {
+        if (this.isPointerLocked) {
+          if (this.player.isPistolEquipped && !this.activeCar) {
+            this.firePistol();
+          }
+          return;
+        }
+        if (this.canLockPointer()) {
+          try {
+            this.renderer.domElement.requestPointerLock?.();
+          } catch {
+            // Ignore pointer lock rejection in restricted environments
+          }
+        }
+        if (this.player.isPistolEquipped && !this.activeCar) {
+          this.shotClickStart = { x: e.clientX, y: e.clientY, active: true };
+        }
+      }
+    });
+    this.renderer.domElement.addEventListener('pointerup', (e: PointerEvent) => {
+      if (e.button === 0 && this.shotClickStart.active) {
+        this.shotClickStart.active = false;
+        const dist = Math.hypot(e.clientX - this.shotClickStart.x, e.clientY - this.shotClickStart.y);
+        if (dist < 6 && this.player.isPistolEquipped && !this.activeCar && !this.isMenuCameraActive) {
+          this.firePistol();
+        }
+      }
+    });
+  }
+
+  public releasePointerLock() {
+    if (typeof document !== 'undefined' && document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+    this.isPointerLocked = false;
+  }
+
+  /**
+   * Enables or disables the slow-moving panoramic city camera for the main menu.
+   */
+  public setMenuCameraActive(active: boolean) {
+    this.isMenuCameraActive = active;
+    if (active) {
+      this.releasePointerLock();
+      this.orbitControls.enabled = false;
+      this.isDraggingFPP = false;
+      this.environment.setCutaway(false);
+      this.player.group.visible = true;
+    } else {
+      this.resetOrbitBehindPlayer(0);
+      this.setCameraMode(this.cameraModePreference);
+      this.orbitControls.enabled = !this.isFPP && !this.isPointerLocked;
+    }
+  }
+
+  /**
+   * Toggles dynamic directional shadows at runtime (used by Settings).
+   */
+  public setShadowsEnabled(enabled: boolean): boolean {
+    this.renderer.shadowMap.enabled = enabled;
+    this.sunLight.castShadow = enabled;
+    return this.renderer.shadowMap.enabled;
+  }
+
+  /**
    * Positions the orbit camera behind a given world point and heading (e.g. after case dispatch).
    */
   public resetOrbitBehindPlayer(heading: number = 0) {
@@ -456,30 +602,64 @@ export class SceneManager {
     return best;
   }
 
+  private getFourWheelerStyle(car: DrivableCar): 'sedan' | 'suv' | 'endeavour' | 'hatchback' {
+    if (car.bodyType === 'suv' || car.bodyType === 'endeavour' || car.bodyType === 'hatchback') {
+      return car.bodyType;
+    }
+    return 'sedan';
+  }
+
   /**
    * Enters the nearest drivable car or exits the currently occupied car onto the driver's side.
    */
   public toggleEnterExitCar(): { action: 'entered' | 'exited' | 'none'; car: DrivableCar | null } {
+    if (this.pickingUpBike || this.mountingBike || this.dismountingBike || this.enteringCar || this.exitingCar) {
+      return { action: 'none', car: null };
+    }
     if (this.activeCar) {
       const car = this.activeCar;
-      car.setOccupied(false);
+      const isMoto = car.isTwoWheeler();
+      const isBail = isMoto && Math.abs(car.speed) >= 1.2;
+      car.setOccupied(false, !isMoto);
       this.player.setMotorcycleRidePose(false);
-      const exitPos = car.getExitPosition();
-      const groundY = this.environment.getGroundHeight(exitPos.x, exitPos.z, 0);
-      this.player.setPosition(exitPos.x, groundY, exitPos.z);
-      this.player.group.visible = true;
       this.activeCar = null;
-      if (this.cameraModePreference === 'fpp') {
-        this.isFPP = true;
-        this.player.setFirstPerson(true);
-        this.orbitControls.enabled = false;
-      } else {
+
+      if (isMoto) {
+        this.dismountingBike = car;
+        this.bikeDismountTimer = 0;
+        this.bikeDismountIsBail = isBail;
+        this.bikeDismountBailPos.copy(car.position);
+        this.bikeDismountBailHeading = car.heading;
         this.isFPP = false;
         this.player.setFirstPerson(false);
+        this.player.group.visible = true;
         this.orbitControls.enabled = true;
-        this.orbitControls.target.set(this.player.position.x, this.player.position.y + 1.35, this.player.position.z);
-        this.orbitControls.update();
+        this.player.setBikeMountPose(
+          true,
+          1.0,
+          this.bikeDismountBailPos,
+          this.bikeDismountBailHeading,
+          car.bodyType === 'sportbike' ? 'sportbike' : 'scrambler'
+        );
+        if (this.onDrivingUpdate) this.onDrivingUpdate(null, 0);
+        return { action: 'exited', car };
       }
+
+      car.pulseDriverDoor(0.85);
+      this.exitingCar = car;
+      this.carExitTimer = 0;
+      this.isFPP = false;
+      this.player.setFirstPerson(false);
+      this.player.group.visible = true;
+      this.orbitControls.enabled = true;
+      this.player.setCarEnterPose(
+        true,
+        1.0,
+        car.position,
+        car.heading,
+        this.getFourWheelerStyle(car),
+        car.exitOffset
+      );
       if (this.onDrivingUpdate) this.onDrivingUpdate(null, 0);
       return { action: 'exited', car };
     }
@@ -489,45 +669,60 @@ export class SceneManager {
       return { action: 'none', car: null };
     }
 
-    this.activeCar = nearCar;
-    this.lastCarHeading = nearCar.heading;
-    nearCar.setOccupied(true);
-    this.player.setFirstPerson(false);
-    const isMoto = nearCar.isTwoWheeler();
-    this.player.group.visible = isMoto && this.cameraModePreference !== 'fpp';
-    if (isMoto) {
-      this.player.setMotorcycleRidePose(
+    if (nearCar.isTwoWheeler() && nearCar.isFallen) {
+      // Play human crouch-and-lift pickup animation before mounting the fallen motorcycle
+      this.pickingUpBike = nearCar;
+      this.bikePickupTimer = 0;
+      nearCar.beginPickup();
+      const sideX = -nearCar.getFallSide() * 0.88;
+      const cosH = Math.cos(nearCar.heading);
+      const sinH = Math.sin(nearCar.heading);
+      const standX = nearCar.position.x + sideX * cosH;
+      const standZ = nearCar.position.z - sideX * sinH;
+      const groundY = this.environment.getGroundHeight(standX, standZ, 0);
+      this.bikePickupStandPos.set(standX, groundY, standZ);
+      this.bikePickupLookHeading = Math.atan2(nearCar.position.x - standX, nearCar.position.z - standZ);
+      this.isFPP = false;
+      this.player.setFirstPerson(false);
+      this.player.group.visible = true;
+      this.player.setBikePickupPose(true, 0, this.bikePickupStandPos, this.bikePickupLookHeading);
+      return { action: 'entered', car: nearCar };
+    }
+
+    if (nearCar.isTwoWheeler()) {
+      // Play leg-swing mount animation for upright/parked motorcycles
+      this.mountingBike = nearCar;
+      this.bikeMountTimer = 0;
+      this.isFPP = false;
+      this.player.setFirstPerson(false);
+      this.player.group.visible = true;
+      this.orbitControls.enabled = true;
+      this.player.setBikeMountPose(
         true,
+        0,
         nearCar.position,
         nearCar.heading,
-        nearCar.suspPitch,
-        nearCar.suspRoll,
-        nearCar.steerAngle,
-        nearCar.group,
         nearCar.bodyType === 'sportbike' ? 'sportbike' : 'scrambler'
       );
+      return { action: 'entered', car: nearCar };
     }
 
-    if (this.cameraModePreference === 'fpp') {
-      this.isFPP = true;
-      this.orbitControls.enabled = false;
-      this.fppYaw = Math.atan2(-Math.sin(nearCar.heading), -Math.cos(nearCar.heading));
-      this.fppPitch = -0.04;
-    } else {
-      this.isFPP = false;
-      this.orbitControls.enabled = true;
-      const fx = Math.sin(nearCar.heading);
-      const fz = Math.cos(nearCar.heading);
-      this.orbitControls.target.set(nearCar.position.x, nearCar.position.y + 1.1, nearCar.position.z);
-      this.camera.position.set(
-        nearCar.position.x - fx * 8.0,
-        nearCar.position.y + 4.2,
-        nearCar.position.z - fz * 8.0
-      );
-      this.orbitControls.update();
-    }
-
-    if (this.onDrivingUpdate) this.onDrivingUpdate(nearCar, nearCar.getSpeedKmh());
+    // Play open-door step-and-duck enter animation for 4-wheelers
+    this.enteringCar = nearCar;
+    this.carEnterTimer = 0;
+    nearCar.pulseDriverDoor(0.85);
+    this.isFPP = false;
+    this.player.setFirstPerson(false);
+    this.player.group.visible = true;
+    this.orbitControls.enabled = true;
+    this.player.setCarEnterPose(
+      true,
+      0,
+      nearCar.position,
+      nearCar.heading,
+      this.getFourWheelerStyle(nearCar),
+      nearCar.exitOffset
+    );
     return { action: 'entered', car: nearCar };
   }
 
@@ -540,13 +735,205 @@ export class SceneManager {
 
     const cars = this.environment.town?.cars || [];
 
+    // Menu Flyover Mode: slow-moving panoramic city view with no player input
+    if (this.isMenuCameraActive) {
+      this.menuCameraTime += delta;
+      const t = this.menuCameraTime * 0.065;
+      const camX = Math.sin(t) * 29 + Math.cos(t * 0.5) * 4;
+      const camZ = -6 + Math.cos(t) * 24;
+      const camY = 10.5 + Math.sin(t * 0.8) * 2.2;
+      const lookX = Math.sin(t * 0.6) * 5;
+      const lookZ = -6 + Math.cos(t * 0.4) * 3;
+
+      this.camera.position.set(camX, camY, camZ);
+      this.camera.lookAt(lookX, 2.2, lookZ);
+
+      for (let i = 0; i < cars.length; i++) {
+        cars[i].update(delta, this.environment.colliders, this.groundHeightFn, cars, this.offroadFn);
+        cars[i].setShadowsEnabled(true);
+      }
+
+      this._camTargetGoal.set(0, 0, -6);
+      this.walkingNPCs.update(delta, this.groundHeightFn, undefined, cars, this.environment.colliders);
+      this.environment.update(now * 0.001, delta, this._camTargetGoal);
+      this.sky.update(now * 0.001, this.camera.position);
+
+      this.sunLight.target.position.set(0, 0, -6);
+      this.sunLight.position.set(24, 44, -24);
+      this.sunLight.target.updateMatrixWorld();
+
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
     // 1. Update Drivable Vehicles in Town (zero per-frame array/closure allocation)
     for (let i = 0; i < cars.length; i++) {
       cars[i].update(delta, this.environment.colliders, this.groundHeightFn, cars, this.offroadFn);
     }
 
-    // 2. Update Player Locomotion OR Sync Position to Driven Car/Motorcycle
-    if (this.activeCar) {
+    // 2. Update Player Locomotion, Bike Pickup Sequence, OR Sync Position to Driven Car/Motorcycle
+    if (this.pickingUpBike) {
+      this.bikePickupTimer += delta;
+      const duration = 0.95;
+      const progress = Math.min(1, this.bikePickupTimer / duration);
+      const liftT = Math.max(0, Math.min(1, (progress - 0.30) / 0.58));
+      this.pickingUpBike.setPickupRoll(liftT);
+      this.player.group.visible = true;
+      this.player.setBikePickupPose(true, progress, this.bikePickupStandPos, this.bikePickupLookHeading);
+      if (this.onNearCar) this.onNearCar(null);
+
+      if (progress >= 1) {
+        const bike = this.pickingUpBike;
+        this.pickingUpBike = null;
+        this.player.setBikePickupPose(false);
+        bike.finishPickup(false);
+        // Chain smoothly into the leg-swing mount animation
+        this.mountingBike = bike;
+        this.bikeMountTimer = 0;
+        this.player.setBikeMountPose(
+          true,
+          0,
+          bike.position,
+          bike.heading,
+          bike.bodyType === 'sportbike' ? 'sportbike' : 'scrambler'
+        );
+      }
+    } else if (this.mountingBike) {
+      this.bikeMountTimer += delta;
+      const bike = this.mountingBike;
+      const progress = Math.min(1, this.bikeMountTimer / 0.52);
+      this.player.group.visible = true;
+      this.player.setBikeMountPose(
+        true,
+        progress,
+        bike.position,
+        bike.heading,
+        bike.bodyType === 'sportbike' ? 'sportbike' : 'scrambler'
+      );
+      if (this.onNearCar) this.onNearCar(null);
+
+      if (progress >= 1) {
+        this.mountingBike = null;
+        this.player.setBikeMountPose(false);
+        bike.setOccupied(true);
+        this.activeCar = bike;
+        this.lastCarHeading = bike.heading;
+        if (this.cameraModePreference === 'fpp') {
+          this.isFPP = true;
+          this.orbitControls.enabled = false;
+          this.fppYaw = Math.atan2(-Math.sin(bike.heading), -Math.cos(bike.heading));
+          this.fppPitch = -0.04;
+        } else {
+          this.isFPP = false;
+          this.orbitControls.enabled = true;
+        }
+        this.player.group.visible = !this.isFPP;
+        this.player.setMotorcycleRidePose(
+          true,
+          bike.position,
+          bike.heading,
+          bike.suspPitch,
+          bike.suspRoll,
+          bike.steerAngle,
+          bike.group,
+          bike.bodyType === 'sportbike' ? 'sportbike' : 'scrambler'
+        );
+      }
+    } else if (this.dismountingBike) {
+      this.bikeDismountTimer += delta;
+      const bike = this.dismountingBike;
+      const duration = this.bikeDismountIsBail ? 0.28 : 0.48;
+      const progress = Math.min(1, this.bikeDismountTimer / duration);
+      const refPos = this.bikeDismountIsBail ? this.bikeDismountBailPos : bike.position;
+      const refHeading = this.bikeDismountIsBail ? this.bikeDismountBailHeading : bike.heading;
+      this.player.group.visible = true;
+      this.player.setBikeMountPose(
+        true,
+        1 - progress,
+        refPos,
+        refHeading,
+        bike.bodyType === 'sportbike' ? 'sportbike' : 'scrambler'
+      );
+
+      if (progress >= 1) {
+        this.dismountingBike = null;
+        this.player.setBikeMountPose(false);
+        const standPos = this.player.position.clone();
+        standPos.y = this.environment.getGroundHeight(standPos.x, standPos.z, 0);
+        this.player.setPosition(standPos.x, standPos.y, standPos.z);
+        if (this.cameraModePreference === 'fpp') {
+          this.isFPP = true;
+          this.player.setFirstPerson(true);
+          this.orbitControls.enabled = false;
+        } else {
+          this.isFPP = false;
+          this.player.setFirstPerson(false);
+          this.orbitControls.enabled = true;
+        }
+      }
+    } else if (this.enteringCar) {
+      this.carEnterTimer += delta;
+      const car = this.enteringCar;
+      const progress = Math.min(1, this.carEnterTimer / 0.72);
+      this.player.group.visible = true;
+      this.player.setCarEnterPose(
+        true,
+        progress,
+        car.position,
+        car.heading,
+        this.getFourWheelerStyle(car),
+        car.exitOffset
+      );
+      if (this.onNearCar) this.onNearCar(null);
+
+      if (progress >= 1) {
+        this.enteringCar = null;
+        this.player.setCarEnterPose(false);
+        car.setOccupied(true, true);
+        this.activeCar = car;
+        this.lastCarHeading = car.heading;
+        this.player.group.visible = false;
+        if (this.cameraModePreference === 'fpp') {
+          this.isFPP = true;
+          this.orbitControls.enabled = false;
+          this.fppYaw = Math.atan2(-Math.sin(car.heading), -Math.cos(car.heading));
+          this.fppPitch = -0.04;
+        } else {
+          this.isFPP = false;
+          this.orbitControls.enabled = true;
+        }
+      }
+    } else if (this.exitingCar) {
+      this.carExitTimer += delta;
+      const car = this.exitingCar;
+      const progress = Math.min(1, this.carExitTimer / 0.68);
+      this.player.group.visible = true;
+      this.player.setCarEnterPose(
+        true,
+        1 - progress,
+        car.position,
+        car.heading,
+        this.getFourWheelerStyle(car),
+        car.exitOffset
+      );
+
+      if (progress >= 1) {
+        this.exitingCar = null;
+        this.player.setCarEnterPose(false);
+        const standPos = this.player.position.clone();
+        standPos.y = this.environment.getGroundHeight(standPos.x, standPos.z, 0);
+        this.player.setPosition(standPos.x, standPos.y, standPos.z);
+        if (this.cameraModePreference === 'fpp') {
+          this.isFPP = true;
+          this.player.setFirstPerson(true);
+          this.orbitControls.enabled = false;
+        } else {
+          this.isFPP = false;
+          this.player.setFirstPerson(false);
+          this.orbitControls.enabled = true;
+        }
+      }
+    } else if (this.activeCar) {
       if (this.activeCar.isTwoWheeler()) {
         this.player.group.visible = !this.isFPP;
         this.player.setMotorcycleRidePose(
@@ -574,6 +961,7 @@ export class SceneManager {
       for (let i = 0; i < cars.length; i++) {
         this.combinedPlayerColliders.push(cars[i].getCollider());
       }
+      this.walkingNPCs.appendColliders(this.combinedPlayerColliders);
       this.player.update(delta, this.camera, this.combinedPlayerColliders, true, this.groundHeightFn);
       if (this.onNearCar) this.onNearCar(this.findNearestCar());
     }
@@ -633,11 +1021,20 @@ export class SceneManager {
       this.onNearClue(nearbyClue);
     }
 
-    // 5. Update NPC Claimant Proximity
+    // 5. Update NPC Claimant Proximity & Walking City Pedestrians
     const isNearNPC = this.activeCar ? false : this.claimantNPC.update(now * 0.001, this.player.position);
     if (this.onNearNPC) {
       this.onNearNPC(isNearNPC, this.claimantNPC.name);
     }
+    this.walkingNPCs.update(
+      delta,
+      this.groundHeightFn,
+      this.activeCar ? undefined : this.player.position,
+      cars,
+      this.environment.colliders,
+      this.camera.position
+    );
+    this.pistolSystem.update(delta, this.onPistolReloaded ?? undefined);
 
     // 6. Update Decorative Rapier Physics (Step 8)
     this.physics.update(delta, this.player.position);
@@ -663,14 +1060,44 @@ export class SceneManager {
   private bindFPPEvents() {
     this.renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 
+    document.addEventListener('pointerlockchange', () => {
+      this.isPointerLocked = document.pointerLockElement === this.renderer.domElement;
+      this.orbitControls.enabled = !this.isFPP && !this.isPointerLocked && !this.isMenuCameraActive;
+    });
+
     this.renderer.domElement.addEventListener('pointerdown', (e: PointerEvent) => {
-      if (this.isFPP) {
+      if (this.isFPP && !this.isPointerLocked) {
         this.isDraggingFPP = true;
         this.lastPointerPos = { x: e.clientX, y: e.clientY };
       }
     });
 
     window.addEventListener('pointermove', (e: PointerEvent) => {
+      if (this.isMenuCameraActive) return;
+
+      if (this.isPointerLocked) {
+        if (!this.canLockPointer()) {
+          this.releasePointerLock();
+          return;
+        }
+        const dx = e.movementX || 0;
+        const dy = e.movementY || 0;
+        const sens = 0.0024;
+        if (this.isFPP) {
+          this.fppYaw -= dx * sens;
+          this.fppPitch = Math.max(-1.25, Math.min(1.25, this.fppPitch - dy * sens));
+        } else {
+          this._camOffset.copy(this.camera.position).sub(this.orbitControls.target);
+          this._spherical.setFromVector3(this._camOffset);
+          this._spherical.theta -= dx * sens;
+          this._spherical.phi = Math.max(0.16, Math.min(Math.PI / 2 - 0.04, this._spherical.phi - dy * 0.0020));
+          this._camOffset.setFromSpherical(this._spherical);
+          this.camera.position.copy(this.orbitControls.target).add(this._camOffset);
+          this.camera.lookAt(this.orbitControls.target);
+        }
+        return;
+      }
+
       if (this.isFPP && this.isDraggingFPP) {
         const dx = e.clientX - this.lastPointerPos.x;
         const dy = e.clientY - this.lastPointerPos.y;
@@ -681,6 +1108,17 @@ export class SceneManager {
         this.fppPitch = Math.max(-1.25, Math.min(1.25, this.fppPitch - dy * sensitivity));
       }
     });
+
+    this.renderer.domElement.addEventListener('wheel', (e: WheelEvent) => {
+      if (this.isPointerLocked && !this.isFPP && !this.isMenuCameraActive) {
+        this._camOffset.copy(this.camera.position).sub(this.orbitControls.target);
+        this._spherical.setFromVector3(this._camOffset);
+        this._spherical.radius = Math.max(2.6, Math.min(32, this._spherical.radius + e.deltaY * 0.004));
+        this._camOffset.setFromSpherical(this._spherical);
+        this.camera.position.copy(this.orbitControls.target).add(this._camOffset);
+        this.camera.lookAt(this.orbitControls.target);
+      }
+    }, { passive: true });
 
     window.addEventListener('pointerup', () => {
       this.isDraggingFPP = false;
@@ -741,7 +1179,7 @@ export class SceneManager {
         // Driver-seat / Rider-helmet eye position in local vehicle coordinates
         const isMoto = car.isTwoWheeler();
         const headX = isMoto ? 0 : (car.bodyType === 'hatchback' ? 0.27 : 0.32);
-        const headY = car.bodyType === 'sportbike' ? 1.28 : (isMoto ? 1.38 : (car.bodyType === 'suv' ? 1.46 : 1.18));
+        const headY = car.bodyType === 'sportbike' ? 1.28 : (isMoto ? 1.38 : (car.bodyType === 'endeavour' ? 1.56 : (car.bodyType === 'suv' ? 1.46 : 1.18)));
         const headZ = car.bodyType === 'sportbike' ? -0.06 : (isMoto ? -0.14 : 0.08);
         const c = Math.cos(car.heading);
         const s = Math.sin(car.heading);
@@ -783,11 +1221,15 @@ export class SceneManager {
         this.camera.position.copy(this.orbitControls.target).add(this._camOffset);
       }
       this.lastCarHeading = car.heading;
-      this.orbitControls.update();
+      if (this.isPointerLocked) {
+        this.camera.lookAt(this.orbitControls.target);
+      } else {
+        this.orbitControls.update();
+      }
       return;
     }
 
-    // On foot: translate orbit target & camera together so user's dragged angle persists 360°
+    // On foot: translate orbit target & camera together so user's free-look angle persists 360°
     this._camTargetGoal.set(
       this.player.position.x,
       this.player.position.y + 1.35,
@@ -797,7 +1239,11 @@ export class SceneManager {
     this.orbitControls.target.lerp(this._camTargetGoal, Math.min(1.0, 12.0 * delta));
     this._camDeltaTarget.copy(this.orbitControls.target).sub(this._camPrevTarget);
     this.camera.position.add(this._camDeltaTarget);
-    this.orbitControls.update();
+    if (this.isPointerLocked) {
+      this.camera.lookAt(this.orbitControls.target);
+    } else {
+      this.orbitControls.update();
+    }
   }
 
   public dispose() {

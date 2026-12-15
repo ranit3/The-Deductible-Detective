@@ -10,7 +10,7 @@ export class CaseBriefingView {
   constructor() {
     this.el = document.createElement('div');
     this.el.id = 'caseBriefingModal';
-    this.el.className = 'modal-backdrop open';
+    this.el.className = 'modal-backdrop';
     document.body.appendChild(this.el);
   }
 

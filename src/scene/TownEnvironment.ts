@@ -551,6 +551,22 @@ export class TownEnvironment {
         position: [41.5, 0.03, 22.3],
         heading: Math.PI / 2 // Parked at Oakridge East Trailhead facing Mountain Bridge & Ridge
       },
+      {
+        id: 'car_endeavour_red',
+        name: 'Sunset Red Endeavour 4x4 SUV',
+        modelKey: 'car_endeavour_red',
+        bodyType: 'endeavour',
+        position: [2.0, 0.03, 22.4],
+        heading: Math.PI / 2 // Parked along Oakridge Blvd
+      },
+      {
+        id: 'car_endeavour_black',
+        name: 'Obsidian Sport Endeavour 4x4 SUV',
+        modelKey: 'car_endeavour_black',
+        bodyType: 'endeavour',
+        position: [-28.4, 0.03, 8.5],
+        heading: 0 // Parked along West End Ave
+      },
       // Small Hatchbacks
       {
         id: 'car_bakery_hatch',

@@ -6,6 +6,7 @@ import { CaseBriefingView } from './CaseBriefingView';
 import { CityMapView } from './CityMapView';
 import { DialogueBoxView } from './DialogueBoxView';
 import { InventoryView } from './InventoryView';
+import { MainMenuView } from './MainMenuView';
 import { NotebookView } from './NotebookView';
 import { ReportFormView } from './ReportFormView';
 import { ScoreModalView } from './ScoreModalView';
@@ -27,6 +28,7 @@ export class UIManager {
   public reportView: ReportFormView;
   public scoreView: ScoreModalView;
   public inventoryView: InventoryView;
+  public mainMenuView: MainMenuView;
 
   // DOM Elements
   private hudPrompt: HTMLElement;
@@ -34,6 +36,7 @@ export class UIManager {
   private toastTimer: any = null;
   private clueCardEl: HTMLElement | null;
   private reticleEl: HTMLElement | null;
+  private gunCrosshairEl: HTMLElement | null;
   private drivingHudEl: HTMLElement | null;
   private buildingTransitionEl: HTMLElement | null = null;
   private transitionTimer: any = null;
@@ -42,6 +45,7 @@ export class UIManager {
   private lastDrivingHudKey: string = '';
 
   public onToggleView?: () => void;
+  public onTogglePistol?: () => void;
   public onOpenCameraClick?: () => void;
   public onRepairVehicle?: () => void;
   public onBeforeOpenInventory?: () => void;
@@ -58,11 +62,13 @@ export class UIManager {
     this.reportView = new ReportFormView(caseManager);
     this.scoreView = new ScoreModalView();
     this.inventoryView = new InventoryView(caseManager);
+    this.mainMenuView = new MainMenuView();
 
     this.hudPrompt = document.getElementById('interact-prompt')!;
     this.toastEl = document.getElementById('toastTip')!;
     this.clueCardEl = document.getElementById('clueInspectCard');
     this.reticleEl = document.getElementById('fppReticle');
+    this.gunCrosshairEl = document.getElementById('gunCrosshair');
     this.drivingHudEl = document.getElementById('drivingHud');
 
     this.createBuildingTransitionOverlay();
@@ -100,6 +106,11 @@ export class UIManager {
   }
 
   private bindHUDControls() {
+    // Toggle Pistol Equip (G)
+    document.getElementById('btnTogglePistol')?.addEventListener('click', () => {
+      if (this.onTogglePistol) this.onTogglePistol();
+    });
+
     // Toggle Camera Perspective (TPP Free vs FPP World)
     document.getElementById('btnToggleView')?.addEventListener('click', () => {
       if (this.onToggleView) this.onToggleView();
@@ -153,6 +164,26 @@ export class UIManager {
       this.reticleEl.classList.add('visible');
     } else {
       this.reticleEl.classList.remove('visible');
+    }
+  }
+
+  public setPistolHUD(equipped: boolean, ammo: number, magSize: number, reloading: boolean) {
+    const btn = document.getElementById('btnTogglePistol');
+    const label = document.getElementById('pistolHudLabel');
+    if (label) {
+      if (!equipped) {
+        label.textContent = 'PISTOL [G]';
+      } else if (reloading) {
+        label.textContent = 'RELOADING...';
+      } else {
+        label.textContent = `9MM ${ammo}/${magSize}`;
+      }
+    }
+    if (btn) {
+      btn.style.background = equipped ? '#FCA5A5' : '#E2E8F0';
+    }
+    if (this.gunCrosshairEl) {
+      this.gunCrosshairEl.classList.toggle('visible', equipped && !this.isAnyModalOpen());
     }
   }
 
@@ -256,8 +287,24 @@ export class UIManager {
     if (overlay) overlay.classList.add('hidden');
   }
 
+  public setHudVisible(visible: boolean) {
+    const topHud = document.querySelector('.ui-top');
+    if (topHud) {
+      topHud.classList.toggle('hud-hidden', !visible);
+    }
+    if (this.toastEl) {
+      this.toastEl.classList.toggle('hud-hidden', !visible);
+    }
+    if (!visible) {
+      this.showPrompt(false);
+      this.hideClueCard();
+      this.setFppReticleVisible(false);
+    }
+  }
+
   public isAnyModalOpen(): boolean {
     return (
+      this.mainMenuView.isOpen ||
       this.inventoryView.isOpen ||
       this.cityMapView.isOpen ||
       this.notebookView.isOpen ||

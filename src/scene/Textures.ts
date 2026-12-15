@@ -360,29 +360,58 @@ export class Textures {
   }
 
   /**
-   * Procedural rubber tire tread texture for realistic wheel cylinders.
+   * Procedural rubber tire tread & sidewall texture for LatheGeometry wheels.
+   * U (horizontal) wraps around the circumference; V (vertical) spans sidewall -> tread -> sidewall.
    */
   public static createTireTreadTexture(): THREE.CanvasTexture | null {
-    return this.makeCanvas('tire_tread', 128, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#0F172A';
+    return this.makeCanvas('tire_tread_v2', 256, 256, (ctx, w, h) => {
+      // Dark charcoal rubber base
+      ctx.fillStyle = '#1E232B';
       ctx.fillRect(0, 0, w, h);
 
-      // Circumferential rain grooves
-      ctx.fillStyle = '#020617';
-      [34, 62, 90].forEach(x => ctx.fillRect(x, 0, 5, h));
+      // Clean slightly-textured sidewalls (top & bottom bands)
+      ctx.fillStyle = '#171B22';
+      ctx.fillRect(0, 0, w, 58);
+      ctx.fillRect(0, h - 58, w, 58);
 
-      // Angled tread sipes
-      ctx.strokeStyle = '#1E293B';
-      ctx.lineWidth = 4;
-      for (let y = -16; y < h + 16; y += 16) {
+      // Subtle sidewall shoulder ribs
+      ctx.fillStyle = '#262C36';
+      ctx.fillRect(0, 52, w, 5);
+      ctx.fillRect(0, h - 57, w, 5);
+
+      // Deep circumferential rain grooves along the tread crown (horizontal = around circumference)
+      ctx.fillStyle = '#07090D';
+      [88, 125, 162].forEach(y => ctx.fillRect(0, y, w, 7));
+
+      // Chunky raised tread blocks & angled chevron sipes for visible grip
+      const stepX = 32;
+      for (let x = -stepX; x < w + stepX; x += stepX) {
+        // Outer shoulder lugs
+        ctx.fillStyle = '#2B323E';
+        ctx.fillRect(x + 2, 60, 20, 26);
+        ctx.fillRect(x + 12, h - 86, 20, 26);
+
+        // Dark lug separation slots
+        ctx.fillStyle = '#090C11';
+        ctx.fillRect(x + 22, 58, 10, 30);
+        ctx.fillRect(x + 2, h - 88, 10, 30);
+
+        // Angled center rib sipes
+        ctx.strokeStyle = '#090C11';
+        ctx.lineWidth = 5;
         ctx.beginPath();
-        ctx.moveTo(8, y);
-        ctx.lineTo(56, y + 10);
-        ctx.moveTo(w - 8, y);
-        ctx.lineTo(w - 56, y + 10);
+        ctx.moveTo(x + 4, 95);
+        ctx.lineTo(x + 20, 125);
+        ctx.moveTo(x + 20, 132);
+        ctx.lineTo(x + 6, 162);
         ctx.stroke();
+
+        // Subtle tread block highlight
+        ctx.fillStyle = '#313947';
+        ctx.fillRect(x + 8, 100, 10, 18);
+        ctx.fillRect(x + 14, 138, 10, 18);
       }
-    }, 1, 3);
+    }, 6, 1);
   }
 
   /**

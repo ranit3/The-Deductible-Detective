@@ -42,6 +42,11 @@ export class PlayerCharacter {
   private rightHandMesh: THREE.Mesh | null = null;
   private clipboardGroup: THREE.Group | null = null;
   private magnifierGroup: THREE.Group | null = null;
+  private pistolGroup: THREE.Group | null = null;
+  private pistolSlideMesh: THREE.Mesh | null = null;
+  private pistolMuzzleAnchor: THREE.Object3D | null = null;
+  public isPistolEquipped: boolean = false;
+  private pistolRecoil: number = 0;
   private gripAnchorCache = new WeakMap<THREE.Object3D, { negX: THREE.Object3D | null; posX: THREE.Object3D | null }>();
   private shadowDisc: THREE.Mesh | null = null;
   private walkCycle: number = 0;
@@ -364,6 +369,13 @@ export class PlayerCharacter {
     magLens.position.set(0, -0.21, 0.13);
     magGroup.add(magLens);
     this.rightForearmPivot.add(magGroup);
+
+    // Detailed Detective Semi-Auto 9mm Pistol (toggled via [G])
+    this.pistolGroup = this.buildPistolMesh();
+    this.pistolGroup.position.set(0, -0.21, 0.02);
+    this.pistolGroup.rotation.set(Math.PI * 0.5, 0, 0);
+    this.pistolGroup.visible = false;
+    this.rightForearmPivot.add(this.pistolGroup);
 
     this.rightArmPivot.add(this.rightForearmPivot);
     this.torsoPivot.add(this.rightArmPivot);
@@ -790,6 +802,19 @@ export class PlayerCharacter {
           }
         }
 
+        if (this.isPistolEquipped) {
+          this.pistolRecoil = Math.max(0, this.pistolRecoil - dt * 7.5);
+          if (this.pistolSlideMesh) {
+            this.pistolSlideMesh.position.z = 0.068 - this.pistolRecoil * 0.032;
+          }
+          if (this.rightArmPivot) {
+            this.rightArmPivot.rotation.set(-1.38 - this.pistolRecoil * 0.28, -0.06, 0);
+          }
+          if (this.rightForearmPivot) {
+            this.rightForearmPivot.rotation.x = -0.14 - this.pistolRecoil * 0.22;
+          }
+        }
+
         if (this.shadowDisc) {
           this.shadowDisc.visible = this.isGrounded;
         }
@@ -878,6 +903,283 @@ export class PlayerCharacter {
     const rotMat = new THREE.Matrix4().makeBasis(localX, localY, localZ);
     armPivot.quaternion.setFromRotationMatrix(rotMat);
     forearmPivot.rotation.set(-elbowBend, 0, 0);
+  }
+
+  /**
+   * Two-handed crouch-and-heave animation for picking up a fallen motorcycle off the ground.
+   */
+  public setBikePickupPose(
+    active: boolean,
+    progress: number = 0,
+    standPos?: THREE.Vector3,
+    lookHeading: number = 0
+  ) {
+    if (!active || !standPos) {
+      this.proceduralRoot.position.set(0, 0, 0);
+      this.proceduralRoot.rotation.set(0, 0, 0);
+      if (this.torsoPivot) this.torsoPivot.rotation.set(0, 0, 0);
+      if (this.headGroup) this.headGroup.rotation.set(0, 0, 0);
+      if (this.leftLegPivot) this.leftLegPivot.rotation.set(0, 0, 0);
+      if (this.rightLegPivot) this.rightLegPivot.rotation.set(0, 0, 0);
+      if (this.leftShinPivot) this.leftShinPivot.rotation.set(0, 0, 0);
+      if (this.rightShinPivot) this.rightShinPivot.rotation.set(0, 0, 0);
+      if (this.leftArmPivot) this.leftArmPivot.rotation.set(0, 0, 0);
+      if (this.rightArmPivot) this.rightArmPivot.rotation.set(0, 0, 0);
+      if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(0, 0, 0);
+      if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(0, 0, 0);
+      if (this.clipboardGroup) this.clipboardGroup.visible = true;
+      if (this.magnifierGroup) this.magnifierGroup.visible = true;
+      return;
+    }
+
+    const p = Math.max(0, Math.min(1, progress));
+    this.position.copy(standPos);
+    this.velX = 0;
+    this.velZ = 0;
+    this.group.position.copy(standPos);
+    this.group.rotation.set(0, lookHeading, 0);
+    if (this.clipboardGroup) this.clipboardGroup.visible = false;
+    if (this.magnifierGroup) this.magnifierGroup.visible = false;
+
+    // 0.0..0.30: crouch & reach down; 0.30..0.88: heave upright; 0.88..1.0: settle
+    let crouch = 0;
+    let armReach = 0;
+    let elbowBend = 0;
+    if (p < 0.30) {
+      const t = p / 0.30;
+      crouch = t * t * (3 - 2 * t);
+      armReach = crouch;
+      elbowBend = 0.35 * crouch;
+    } else if (p < 0.88) {
+      const t = (p - 0.30) / 0.58;
+      const eased = t * t * (3 - 2 * t);
+      crouch = 1 - eased;
+      armReach = 1 - 0.55 * eased;
+      elbowBend = 0.35 + 0.55 * Math.sin(t * Math.PI);
+    } else {
+      const t = (p - 0.88) / 0.12;
+      armReach = 0.45 * (1 - t);
+      elbowBend = 0.35 * (1 - t);
+    }
+
+    this.proceduralRoot.position.set(0, -0.26 * crouch, 0);
+    if (this.torsoPivot) this.torsoPivot.rotation.set(0.76 * crouch, 0, 0, 'YXZ');
+    if (this.headGroup) this.headGroup.rotation.set(-0.42 * crouch, 0, 0, 'YXZ');
+    if (this.leftLegPivot) this.leftLegPivot.rotation.set(-0.82 * crouch, 0, -0.10 * crouch);
+    if (this.rightLegPivot) this.rightLegPivot.rotation.set(-0.82 * crouch, 0, 0.10 * crouch);
+    if (this.leftShinPivot) this.leftShinPivot.rotation.set(1.22 * crouch, 0, 0);
+    if (this.rightShinPivot) this.rightShinPivot.rotation.set(1.22 * crouch, 0, 0);
+    if (this.leftArmPivot) this.leftArmPivot.rotation.set(-1.18 * armReach, 0.12 * armReach, 0);
+    if (this.rightArmPivot) this.rightArmPivot.rotation.set(-1.18 * armReach, -0.12 * armReach, 0);
+    if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(-elbowBend, 0, 0);
+    if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(-elbowBend, 0, 0);
+  }
+
+  /**
+   * Leg-swing mount/dismount animation (progress 0 = standing on left side, 1 = seated astride bike).
+   * Play 0 -> 1 to mount, and 1 -> 0 to dismount smoothly.
+   */
+  public setBikeMountPose(
+    active: boolean,
+    progress: number = 0,
+    bikePos?: THREE.Vector3,
+    heading: number = 0,
+    rideStyle: 'scrambler' | 'sportbike' = 'scrambler'
+  ) {
+    if (!active || !bikePos) {
+      this.proceduralRoot.position.set(0, 0, 0);
+      this.proceduralRoot.rotation.set(0, 0, 0);
+      if (this.torsoPivot) this.torsoPivot.rotation.set(0, 0, 0);
+      if (this.headGroup) this.headGroup.rotation.set(0, 0, 0);
+      if (this.leftLegPivot) this.leftLegPivot.rotation.set(0, 0, 0);
+      if (this.rightLegPivot) this.rightLegPivot.rotation.set(0, 0, 0);
+      if (this.leftShinPivot) this.leftShinPivot.rotation.set(0, 0, 0);
+      if (this.rightShinPivot) this.rightShinPivot.rotation.set(0, 0, 0);
+      if (this.leftArmPivot) this.leftArmPivot.rotation.set(0, 0, 0);
+      if (this.rightArmPivot) this.rightArmPivot.rotation.set(0, 0, 0);
+      if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(0, 0, 0);
+      if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(0, 0, 0);
+      if (this.clipboardGroup) this.clipboardGroup.visible = true;
+      if (this.magnifierGroup) this.magnifierGroup.visible = true;
+      if (this.shadowDisc) this.shadowDisc.visible = true;
+      return;
+    }
+
+    const p = Math.max(0, Math.min(1, progress));
+    const isSport = rideStyle === 'sportbike';
+    const seatT = p * p * (3 - 2 * p);
+    const swingT = Math.max(0, Math.min(1, (p - 0.12) / 0.76));
+    const swingArc = Math.sin(swingT * Math.PI);
+
+    // Slide laterally from left side of bike (+0.74m) onto saddle center (0m)
+    const localX = 0.74 * (1 - seatT);
+    const localZ = -0.14 + (isSport ? 0.03 : 0) * seatT;
+    const cosH = Math.cos(heading);
+    const sinH = Math.sin(heading);
+    const wx = bikePos.x + localX * cosH + localZ * sinH;
+    const wz = bikePos.z - localX * sinH + localZ * cosH;
+    const wy = bikePos.y;
+
+    this.position.set(wx, wy, wz);
+    this.velX = 0;
+    this.velZ = 0;
+    this.group.position.set(wx, wy, wz);
+    // Rotate from facing bike (-1.15 rad) to facing forward along heading
+    this.group.rotation.set(0, heading - 1.15 * (1 - seatT), 0, 'YXZ');
+
+    this.proceduralRoot.position.set(0, 0.16 * swingArc + 0.14 * seatT, 0);
+    this.proceduralRoot.rotation.set(0, 0, 0);
+    if (this.shadowDisc) this.shadowDisc.visible = seatT < 0.5;
+    if (this.clipboardGroup) this.clipboardGroup.visible = false;
+    if (this.magnifierGroup) this.magnifierGroup.visible = false;
+
+    const targetTorsoPitch = isSport ? 0.72 : 0.50;
+    const thighPitch = isSport ? -0.96 : -0.84;
+    const shinBend = isSport ? 1.52 : 1.30;
+
+    if (this.torsoPivot) this.torsoPivot.rotation.set(targetTorsoPitch * seatT + 0.18 * swingArc, 0, 0, 'YXZ');
+    if (this.headGroup) this.headGroup.rotation.set(-targetTorsoPitch * 0.78 * seatT, 0, 0, 'YXZ');
+
+    // Left leg stays planted on ground early then tucks onto left peg
+    if (this.leftLegPivot) this.leftLegPivot.rotation.set(thighPitch * seatT, 0, -0.25 * seatT);
+    if (this.leftShinPivot) this.leftShinPivot.rotation.set(shinBend * seatT, 0, 0);
+
+    // Right leg swings high out & over the rear saddle
+    if (this.rightLegPivot) {
+      this.rightLegPivot.rotation.set(
+        thighPitch * seatT - 0.65 * swingArc,
+        0,
+        0.25 * seatT + 0.92 * swingArc
+      );
+    }
+    if (this.rightShinPivot) {
+      this.rightShinPivot.rotation.set(shinBend * seatT + 1.15 * swingArc, 0, 0);
+    }
+
+    // Hands reach onto grips
+    const armReach = Math.min(1, p * 1.35);
+    if (this.leftArmPivot) this.leftArmPivot.rotation.set(-0.98 * armReach, 0.10 * armReach, 0);
+    if (this.rightArmPivot) this.rightArmPivot.rotation.set(-0.98 * armReach, -0.10 * armReach, 0);
+    if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(-0.35 * armReach, 0, 0);
+    if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(-0.35 * armReach, 0, 0);
+  }
+
+  /**
+   * Four-wheeler enter/exit animation (progress 0 = standing outside open driver door, 1 = seated in driver seat).
+   * Play 0 -> 1 to enter, and 1 -> 0 to exit smoothly.
+   */
+  public setCarEnterPose(
+    active: boolean,
+    progress: number = 0,
+    carPos?: THREE.Vector3,
+    heading: number = 0,
+    bodyType: 'sedan' | 'suv' | 'endeavour' | 'hatchback' = 'sedan',
+    exitOffset: number = 1.75
+  ) {
+    if (!active || !carPos) {
+      this.proceduralRoot.position.set(0, 0, 0);
+      this.proceduralRoot.rotation.set(0, 0, 0);
+      if (this.torsoPivot) this.torsoPivot.rotation.set(0, 0, 0);
+      if (this.headGroup) this.headGroup.rotation.set(0, 0, 0);
+      if (this.leftLegPivot) this.leftLegPivot.rotation.set(0, 0, 0);
+      if (this.rightLegPivot) this.rightLegPivot.rotation.set(0, 0, 0);
+      if (this.leftShinPivot) this.leftShinPivot.rotation.set(0, 0, 0);
+      if (this.rightShinPivot) this.rightShinPivot.rotation.set(0, 0, 0);
+      if (this.leftArmPivot) this.leftArmPivot.rotation.set(0, 0, 0);
+      if (this.rightArmPivot) this.rightArmPivot.rotation.set(0, 0, 0);
+      if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(0, 0, 0);
+      if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(0, 0, 0);
+      if (this.clipboardGroup) this.clipboardGroup.visible = true;
+      if (this.magnifierGroup) this.magnifierGroup.visible = true;
+      if (this.shadowDisc) this.shadowDisc.visible = true;
+      return;
+    }
+
+    const p = Math.max(0, Math.min(1, progress));
+    // Wait briefly at doorway (0..0.18) while door swings open, then step/duck smoothly into cabin (0.18..0.88), then settle (0.88..1.0)
+    const moveT = Math.max(0, Math.min(1, (p - 0.16) / 0.72));
+    const seatT = moveT * moveT * (3 - 2 * moveT);
+    const duckT = Math.max(0, Math.min(1, (p - 0.22) / 0.56));
+    const duckArc = Math.sin(duckT * Math.PI);
+    const stepT = Math.max(0, Math.min(1, (p - 0.18) / 0.45));
+    const stepArc = Math.sin(stepT * Math.PI);
+
+    // Body-specific driver seat coordinates matching vehicle builders
+    let seatX = 0.32;
+    let seatZ = 0.06;
+    let seatRootY = -0.20;
+    if (bodyType === 'hatchback') {
+      seatX = 0.27;
+      seatZ = -0.08;
+      seatRootY = -0.22;
+    } else if (bodyType === 'suv') {
+      seatX = 0.35;
+      seatZ = 0.12;
+      seatRootY = 0.02;
+    } else if (bodyType === 'endeavour') {
+      seatX = 0.37;
+      seatZ = 0.10;
+      seatRootY = 0.10;
+    }
+
+    const standX = Math.max(1.28, exitOffset * 0.86);
+    const standZ = seatZ - 0.14;
+    const localX = standX + (seatX - standX) * seatT;
+    const localZ = standZ + (seatZ - standZ) * seatT;
+
+    const cosH = Math.cos(heading);
+    const sinH = Math.sin(heading);
+    const wx = carPos.x + localX * cosH + localZ * sinH;
+    const wz = carPos.z - localX * sinH + localZ * cosH;
+    const wy = carPos.y;
+
+    this.position.set(wx, wy, wz);
+    this.velX = 0;
+    this.velZ = 0;
+    this.group.position.set(wx, wy, wz);
+    // Face into the open driver doorway (-1.35 rad) and smoothly turn forward along vehicle heading
+    this.group.rotation.set(0, heading - 1.35 * (1 - seatT), 0, 'YXZ');
+
+    // Duck & lower pelvis into seat cushion height
+    const rootY = seatRootY * seatT - 0.08 * duckArc + 0.06 * stepArc * (1 - seatT);
+    this.proceduralRoot.position.set(0, rootY, 0);
+    this.proceduralRoot.rotation.set(0, 0, 0);
+    if (this.shadowDisc) this.shadowDisc.visible = seatT < 0.45;
+    if (this.clipboardGroup) this.clipboardGroup.visible = false;
+    if (this.magnifierGroup) this.magnifierGroup.visible = false;
+
+    // Torso & head duck under roof frame mid-entry, then recline slightly against seatback
+    const torsoPitch = -0.14 * seatT + 0.46 * duckArc;
+    const headPitch = 0.06 * seatT + 0.24 * duckArc;
+    if (this.torsoPivot) this.torsoPivot.rotation.set(torsoPitch, 0, 0, 'YXZ');
+    if (this.headGroup) this.headGroup.rotation.set(headPitch, 0, 0, 'YXZ');
+
+    // Right leg (inner) steps over sill first; both legs bend into seated driving posture
+    const thighSeated = -1.35;
+    const shinSeated = 1.25;
+    if (this.rightLegPivot) {
+      this.rightLegPivot.rotation.set(thighSeated * seatT - 0.55 * stepArc, 0, 0.06 * seatT);
+    }
+    if (this.rightShinPivot) {
+      this.rightShinPivot.rotation.set(shinSeated * seatT + 0.65 * stepArc, 0, 0);
+    }
+
+    const leftLegT = Math.max(0, Math.min(1, (seatT - 0.14) / 0.86));
+    const leftSmooth = leftLegT * leftLegT * (3 - 2 * leftLegT);
+    if (this.leftLegPivot) {
+      this.leftLegPivot.rotation.set(thighSeated * leftSmooth, 0, -0.06 * leftSmooth);
+    }
+    if (this.leftShinPivot) {
+      this.leftShinPivot.rotation.set(shinSeated * leftSmooth, 0, 0);
+    }
+
+    // Arms reach toward steering wheel once seated
+    const wheelReach = Math.max(0, Math.min(1, (p - 0.55) / 0.40));
+    const armPitch = -0.82 * wheelReach - 0.25 * duckArc;
+    if (this.leftArmPivot) this.leftArmPivot.rotation.set(armPitch, 0.12 * wheelReach, 0);
+    if (this.rightArmPivot) this.rightArmPivot.rotation.set(armPitch, -0.12 * wheelReach, 0);
+    if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(-0.45 * wheelReach, 0, 0);
+    if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(-0.45 * wheelReach, 0, 0);
   }
 
   /**
@@ -1011,5 +1313,101 @@ export class PlayerCharacter {
         this.proceduralRoot.visible = true;
       }
     }
+  }
+
+  private buildPistolMesh(): THREE.Group {
+    const gun = new THREE.Group();
+    const matSlide = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.30, metalness: 0.82 });
+    const matFrame = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.62, metalness: 0.25 });
+    const matGrip = new THREE.MeshStandardMaterial({ color: 0x27272A, roughness: 0.88, metalness: 0.08 });
+    const matBarrel = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.22, metalness: 0.92 });
+    const matSight = new THREE.MeshStandardMaterial({ color: 0x22C55E, emissive: 0x16A34A, emissiveIntensity: 0.65 });
+
+    // Lower polymer/steel frame + dust cover
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.022, 0.165), matFrame);
+    frame.position.set(0, 0.022, 0.068);
+    frame.castShadow = true;
+    gun.add(frame);
+
+    // Ergonomic grip (angled back) + baseplate
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.027, 0.095, 0.038), matGrip);
+    grip.position.set(0, -0.022, 0.008);
+    grip.rotation.x = 0.24;
+    grip.castShadow = true;
+    gun.add(grip);
+
+    const magPad = new THREE.Mesh(new THREE.BoxGeometry(0.029, 0.012, 0.042), matFrame);
+    magPad.position.set(0, -0.068, -0.003);
+    magPad.rotation.x = 0.24;
+    gun.add(magPad);
+
+    // Trigger guard + curved trigger
+    const guardBottom = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.006, 0.044), matFrame);
+    guardBottom.position.set(0, -0.004, 0.048);
+    gun.add(guardBottom);
+
+    const guardFront = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.026, 0.006), matFrame);
+    guardFront.position.set(0, 0.008, 0.068);
+    gun.add(guardFront);
+
+    const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.018, 0.008), matBarrel);
+    trigger.position.set(0, 0.008, 0.044);
+    trigger.rotation.x = 0.25;
+    gun.add(trigger);
+
+    // Reciprocating steel slide
+    const slide = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.028, 0.175), matSlide);
+    slide.position.set(0, 0.046, 0.068);
+    slide.castShadow = true;
+    this.pistolSlideMesh = slide;
+    gun.add(slide);
+
+    // Ejection port + glowing tritium iron sights on slide
+    const port = new THREE.Mesh(new THREE.BoxGeometry(0.031, 0.009, 0.038), matBarrel);
+    port.position.set(0.001, 0.009, 0.010);
+    slide.add(port);
+
+    const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.007, 0.008), matSight);
+    frontSight.position.set(0, 0.017, 0.078);
+    slide.add(frontSight);
+
+    const rearSight = new THREE.Mesh(new THREE.BoxGeometry(0.020, 0.007, 0.008), matSight);
+    rearSight.position.set(0, 0.017, -0.076);
+    slide.add(rearSight);
+
+    // Rifled barrel protruding at muzzle
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.032, 10), matBarrel);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0.044, 0.162);
+    gun.add(barrel);
+
+    // Muzzle world anchor
+    const muzzle = new THREE.Object3D();
+    muzzle.position.set(0, 0.044, 0.185);
+    this.pistolMuzzleAnchor = muzzle;
+    gun.add(muzzle);
+
+    return gun;
+  }
+
+  public setPistolEquipped(equipped: boolean) {
+    this.isPistolEquipped = equipped;
+    if (this.pistolGroup) this.pistolGroup.visible = equipped;
+    if (this.magnifierGroup) this.magnifierGroup.visible = !equipped;
+    if (!equipped) {
+      this.pistolRecoil = 0;
+      if (this.pistolSlideMesh) this.pistolSlideMesh.position.z = 0.068;
+    }
+  }
+
+  public triggerPistolRecoil() {
+    this.pistolRecoil = 1.0;
+  }
+
+  public getPistolMuzzleWorldPosition(out: THREE.Vector3): boolean {
+    if (!this.pistolMuzzleAnchor || !this.isPistolEquipped) return false;
+    this.group.updateMatrixWorld(true);
+    this.pistolMuzzleAnchor.getWorldPosition(out);
+    return true;
   }
 }

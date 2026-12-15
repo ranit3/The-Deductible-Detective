@@ -3,7 +3,7 @@ import { BoundingBox2D } from './PlayerCharacter';
 import { WORLD_BOUNDS } from './MountainOffroad';
 import { Textures } from './Textures';
 
-export type CarBodyType = 'sedan' | 'suv' | 'hatchback' | 'motorcycle' | 'sportbike';
+export type CarBodyType = 'sedan' | 'suv' | 'endeavour' | 'hatchback' | 'motorcycle' | 'sportbike';
 export type GlassZone = 'front' | 'rear' | 'left' | 'right';
 export type GlassState = 0 | 1 | 2; // 0 = intact, 1 = cracked, 2 = broken/shattered
 export type HeadlightSide = 'left' | 'right';
@@ -89,23 +89,51 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     collisionRadius: 1.12,
     height: 2.25,
     exitOffset: 1.88,
-    maxForwardSpeed: 20.5,
-    maxReverseSpeed: -5.0,
-    acceleration: 9.8,
-    reverseAccel: 5.4,
-    brakeDecel: 14.5,
-    rollingDrag: 0.62,
-    aeroDrag: 0.0060,
-    maxSteerAngle: 0.48,
-    maxLatAccel: 8.6,
-    steerRate: 1.35,
-    steerReturnRate: 2.4,
-    springK: 130.0,
-    damperC: 14.5,
-    pitchK: 105.0,
-    pitchC: 13.0,
-    rollK: 105.0,
-    rollC: 13.0
+    maxForwardSpeed: 24.5,
+    maxReverseSpeed: -5.4,
+    acceleration: 11.4,
+    reverseAccel: 5.8,
+    brakeDecel: 16.5,
+    rollingDrag: 0.56,
+    aeroDrag: 0.0056,
+    maxSteerAngle: 0.52,
+    maxLatAccel: 10.6,
+    steerRate: 1.65,
+    steerReturnRate: 3.0,
+    springK: 148.0,
+    damperC: 16.8,
+    pitchK: 122.0,
+    pitchC: 15.2,
+    rollK: 132.0,
+    rollC: 16.0
+  },
+  endeavour: {
+    mass: 2580,
+    wheelRadius: 0.44,
+    wheelBase: 2.96,
+    trackHalfWidth: 1.05,
+    halfWidth: 1.07,
+    halfLength: 2.48,
+    collisionRadius: 1.24,
+    height: 2.38,
+    exitOffset: 1.98,
+    maxForwardSpeed: 25.5,
+    maxReverseSpeed: -5.6,
+    acceleration: 11.8,
+    reverseAccel: 6.0,
+    brakeDecel: 17.0,
+    rollingDrag: 0.58,
+    aeroDrag: 0.0058,
+    maxSteerAngle: 0.50,
+    maxLatAccel: 10.4,
+    steerRate: 1.60,
+    steerReturnRate: 2.9,
+    springK: 158.0,
+    damperC: 18.0,
+    pitchK: 128.0,
+    pitchC: 16.0,
+    rollK: 145.0,
+    rollC: 17.5
   },
   hatchback: {
     mass: 1050,
@@ -287,6 +315,10 @@ export class DrivableCar {
   private pitchVel: number = 0;
   private rollVel: number = 0;
   private prevSpeed: number = 0;
+  public isFallen: boolean = false;
+  private abandonedInMotion: boolean = false;
+  private isBeingPickedUp: boolean = false;
+  private fallSide: number = -1;
 
   private readonly wheelRadius: number;
   private readonly wheelBase: number;
@@ -295,7 +327,7 @@ export class DrivableCar {
   public readonly halfLength: number;
   private readonly collisionRadius: number;
   private readonly height: number;
-  private readonly exitOffset: number;
+  public readonly exitOffset: number;
   private wheels: THREE.Object3D[] = [];
   private wheelHubs: {
     FL: THREE.Object3D | null;
@@ -518,15 +550,66 @@ export class DrivableCar {
     });
   }
 
-  public setOccupied(occupied: boolean) {
+  public setOccupied(occupied: boolean, skipDoorPulse: boolean = false) {
     this.settledIdleFrames = 0;
     const wasOccupied = this.isOccupied;
     this.isOccupied = occupied;
-    if (!occupied) {
+    if (occupied) {
+      this.abandonedInMotion = false;
+      this.isFallen = false;
+      this.isBeingPickedUp = false;
+    } else {
       this.keys = { w: false, s: false, a: false, d: false, space: false };
+      if (this.isTwoWheeler() && Math.abs(this.speed) >= 1.2) {
+        // Jumped off a moving bike: kickstand stays up, bike coasts then tips over
+        this.abandonedInMotion = true;
+        this.isFallen = false;
+        this.fallSide = Math.abs(this.suspRoll) > 0.05
+          ? Math.sign(this.suspRoll)
+          : (Math.abs(this.steerAngle) > 0.03 ? -Math.sign(this.steerAngle) : -1);
+      } else {
+        this.abandonedInMotion = false;
+        this.isFallen = false;
+      }
     }
-    if (occupied !== wasOccupied && !this.doorsOpen) {
+    if (!skipDoorPulse && occupied !== wasOccupied && !this.doorsOpen) {
       this.pulseDriverDoor(occupied ? 0.65 : 1.05);
+    }
+  }
+
+  public getFallSide(): number {
+    return this.fallSide;
+  }
+
+  public beginPickup(): void {
+    this.settledIdleFrames = 0;
+    this.isBeingPickedUp = true;
+    this.rollVel = 0;
+  }
+
+  public setPickupRoll(t: number): void {
+    const clamped = Math.max(0, Math.min(1, t));
+    // Smooth ease-in-out lift from fallen angle (1.28 rad) back to upright (0)
+    const eased = clamped < 0.5 ? 2 * clamped * clamped : 1 - Math.pow(-2 * clamped + 2, 2) / 2;
+    this.suspRoll = this.fallSide * 1.28 * (1 - eased);
+    this.rollVel = 0;
+    if (this.carBody) {
+      this.carBody.rotation.z = this.suspRoll;
+      this.carBody.position.y = Math.max(0, (Math.abs(Math.sin(this.suspRoll)) - 0.12) * 0.26);
+    }
+  }
+
+  public finishPickup(occupy: boolean = true): void {
+    this.isBeingPickedUp = false;
+    this.isFallen = false;
+    this.abandonedInMotion = false;
+    this.rollVel = 0;
+    this.suspRoll = 0;
+    if (this.carBody) {
+      this.carBody.position.y = 0;
+    }
+    if (occupy) {
+      this.setOccupied(true);
     }
   }
 
@@ -968,7 +1051,7 @@ export class DrivableCar {
 
       // Trigger pooled shatter burst around the broken window
       if (this.shatterGroup) {
-        const yBase = this.bodyType === 'suv' ? 1.36 : 1.08;
+        const yBase = (this.bodyType === 'suv' || this.bodyType === 'endeavour') ? 1.40 : 1.08;
         this.shatterOrigin = {
           x: zone === 'left' ? this.halfWidth * 0.78 : (zone === 'right' ? -this.halfWidth * 0.78 : 0),
           y: yBase,
@@ -1094,6 +1177,7 @@ export class DrivableCar {
       Math.abs(this.rollVel) < 0.002 &&
       Math.abs(this.throttleInput) < 0.01 &&
       Math.abs(this.brakeInput) < 0.01 &&
+      (!this.abandonedInMotion || (this.isFallen && !this.isBeingPickedUp && Math.abs(this.suspRoll - this.fallSide * 1.28) < 0.03 && Math.abs(this.rollVel) < 0.02)) &&
       this.autoCloseTimerFL <= 0 &&
       !this.smokeGroup?.visible &&
       !this.shatterGroup?.visible;
@@ -1112,19 +1196,22 @@ export class DrivableCar {
     if (this.glassHitCooldown.rear > 0) this.glassHitCooldown.rear = Math.max(0, this.glassHitCooldown.rear - dt);
     if (this.glassHitCooldown.left > 0) this.glassHitCooldown.left = Math.max(0, this.glassHitCooldown.left - dt);
     if (this.glassHitCooldown.right > 0) this.glassHitCooldown.right = Math.max(0, this.glassHitCooldown.right - dt);
-    const isBrakingOrReversing = this.isOccupied && (this.keys.space || (this.keys.s && this.speed > 0.2) || this.keys.s);
+    const isBrakingOrReversing = this.isOccupied && (this.keys.space || this.keys.s || (this.keys.w && this.speed < -0.25));
     this.prevSpeed = this.speed;
 
     // Damage gently reduces top engine speed (still >= 62% so player never gets soft-locked)
     const effectiveMaxFwd = this.maxForwardSpeed * (1 - 0.38 * (this.damage * 0.01));
 
     // 1. Progressive Throttle, Torque Curve, Braking, Coasting & Aerodynamic Drag
-    const wantThrottle = this.isOccupied && this.keys.w && !this.keys.space ? 1 : 0;
-    const wantBrake = this.isOccupied && (this.keys.space || (this.keys.s && this.speed > 0.25)) ? 1 : 0;
+    const wantThrottle = this.isOccupied && this.keys.w && !this.keys.space && this.speed >= -0.25 ? 1 : 0;
+    const wantBrake = this.isOccupied && (this.keys.space || (this.keys.s && this.speed > 0.25) || (this.keys.w && this.speed < -0.25)) ? 1 : 0;
     const wantReverse = this.isOccupied && this.keys.s && !this.keys.space && this.speed <= 0.25 ? 1 : 0;
 
     this.throttleInput += (wantThrottle - this.throttleInput) * Math.min(1.0, (wantThrottle > 0 ? 12.0 : 10.0) * dt);
     this.brakeInput += (wantBrake - this.brakeInput) * Math.min(1.0, (wantBrake > 0 ? 9.5 : 10.0) * dt);
+    if (wantThrottle > 0 && !this.keys.space) {
+      this.brakeInput = 0;
+    }
 
     if (this.throttleInput > 0.01 && this.speed >= -0.25) {
       const speedNorm = Math.max(0, Math.min(1.0, this.speed / Math.max(1, effectiveMaxFwd)));
@@ -1163,7 +1250,12 @@ export class DrivableCar {
 
     // 2. Speed-Sensitive Progressive Steering (A: +steerAngle Left, D: -steerAngle Right)
     const absSpeed = Math.abs(this.speed);
-    const steerInput = this.isOccupied ? ((this.keys.a ? 1 : 0) - (this.keys.d ? 1 : 0)) : 0;
+    let steerInput = this.isOccupied ? ((this.keys.a ? 1 : 0) - (this.keys.d ? 1 : 0)) : 0;
+    if (isMoto && !this.isOccupied && this.abandonedInMotion && !this.isFallen) {
+      // Unstable front fork wobble/drift as an abandoned moving bike loses gyroscopic balance
+      const instability = Math.max(0, Math.min(1, 1.0 - absSpeed / 6.5));
+      steerInput = -this.fallSide * 0.24 * instability;
+    }
     const gripSteerLimit = Math.atan((this.maxLatAccel * this.wheelBase) / (absSpeed * absSpeed + 2.2));
     const effectiveMaxSteer = Math.min(this.maxSteerAngle, gripSteerLimit);
     const targetSteer = steerInput * effectiveMaxSteer;
@@ -1185,7 +1277,8 @@ export class DrivableCar {
     let targetYawRate = 0;
     if (absSpeed > 0.12) {
       const handbrakeSlip = !isMoto && this.keys.space && absSpeed > 3.5 ? 1.32 : 1.0;
-      targetYawRate = (this.speed / this.wheelBase) * Math.tan(this.steerAngle) * handbrakeSlip;
+      const fallenYawDamp = isMoto && this.isFallen ? Math.max(0.15, 1.0 - Math.abs(this.suspRoll) / 1.45) : 1.0;
+      targetYawRate = (this.speed / this.wheelBase) * Math.tan(this.steerAngle) * handbrakeSlip * fallenYawDamp;
     }
     const yawResp = isMoto ? 7.5 : 9.0;
     this.yawVel += (targetYawRate - this.yawVel) * Math.min(1.0, yawResp * dt);
@@ -1304,6 +1397,9 @@ export class DrivableCar {
             const intensity = Math.min(1, impactPower / 15.0);
             this.pitchVel += (fwdX * nx + fwdZ * nz) * intensity * 1.4;
             this.rollVel += (fwdX * nz - fwdZ * nx) * intensity * 1.4;
+            if (isMoto && !this.isOccupied && this.abandonedInMotion) {
+              this.isFallen = true;
+            }
             if (this.crashSfxCooldown <= 0 && this.onCrash) {
               this.crashSfxCooldown = 0.18;
               this.onCrash(intensity, dmgAdded);
@@ -1412,6 +1508,9 @@ export class DrivableCar {
           const scaleB = (2.0 * this.mass) / (this.mass + other.mass);
           const dmgA = this.applyImpactDamage(impactPower, contactX, contactZ, scaleA);
           other.applyImpactDamage(impactPower, contactX, contactZ, scaleB);
+          if (isMoto && !this.isOccupied && this.abandonedInMotion) {
+            this.isFallen = true;
+          }
 
           if (this.crashSfxCooldown <= 0 && this.onCrash && impactPower > 1.5) {
             this.crashSfxCooldown = 0.18;
@@ -1456,33 +1555,55 @@ export class DrivableCar {
     let terrainRoll = 0;
     let cornerRoll = 0;
     if (isMoto) {
-      // Motorcycles lean INTO turns (counter-lean) and rest gently on their left kickstand when parked
-      if (!this.isOccupied && Math.abs(this.speed) < 0.25) {
+      if (!this.isOccupied && this.abandonedInMotion) {
+        if (!this.isFallen) {
+          // Engine braking + air resistance slows riderless bike so it coasts ~10-18m before tipping
+          const coastEngineBrake = 2.2 * dt;
+          this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), coastEngineBrake);
+          if (Math.abs(this.speed) < 4.5) {
+            this.isFallen = true;
+          }
+        }
+        if (this.isFallen) {
+          cornerRoll = this.fallSide * 1.28; // ~73° tipped onto its side on the ground
+          // Chassis/handlebar scraping friction slows the sliding fallen bike to a stop
+          const scrapeDrag = 7.5 * dt;
+          this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), scrapeDrag);
+        } else {
+          // Slight gyroscopic wobble before tipping over
+          const instability = Math.max(0, Math.min(1, 1.0 - Math.abs(this.speed) / 6.5));
+          cornerRoll = this.fallSide * 0.22 * instability + Math.sin(this.position.x + this.position.z) * 0.04 * instability;
+        }
+      } else if (!this.isOccupied && Math.abs(this.speed) < 0.25) {
+        // Motorcycles lean INTO turns (counter-lean) and rest gently on their left kickstand when parked
         cornerRoll = -0.105; // ~6° kickstand lean to rider's left (+X)
       } else {
         cornerRoll = Math.max(-0.46, Math.min(0.46, -latAccel * 0.036));
       }
     } else {
       terrainRoll = Math.atan2(posXAvgH - negXAvgH, tw * 2);
-      cornerRoll = latAccel * 0.0042; // Outward lean in 4-wheel car corners
+      cornerRoll = latAccel * ((this.bodyType === 'suv' || this.bodyType === 'endeavour') ? 0.0046 : 0.0042); // Controlled anti-roll lean in corners
     }
-    const targetRoll = Math.max(-0.50, Math.min(0.50, terrainRoll + cornerRoll));
+    const maxRollLimit = (isMoto && this.isFallen) ? 1.45 : 0.50;
+    const targetRoll = Math.max(-maxRollLimit, Math.min(maxRollLimit, terrainRoll + cornerRoll));
 
     // Gentle slope gravity effect & realistic offroad gravel/trail suspension chatter
+    const isSuvClass = this.bodyType === 'suv' || this.bodyType === 'endeavour';
     const offroad = isOffroadSurface ? isOffroadSurface(this.position.x, this.position.z) : false;
     if (offroad && Math.abs(this.speed) > 1.2) {
       const speedNorm = Math.min(1.0, Math.abs(this.speed) / 14.0);
-      const chatter = Math.sin(this.position.x * 3.1 + this.position.z * 2.7) * 0.45 * speedNorm;
+      const chatterAmp = isSuvClass ? 0.22 : 0.45;
+      const chatter = Math.sin(this.position.x * 3.1 + this.position.z * 2.7) * chatterAmp * speedNorm;
       this.heaveVel += chatter * dt * 8.0;
-      this.rollVel += Math.cos(this.position.x * 2.3 - this.position.z * 3.4) * 0.35 * speedNorm * dt * 6.0;
+      this.rollVel += Math.cos(this.position.x * 2.3 - this.position.z * 3.4) * (chatterAmp * 0.8) * speedNorm * dt * 6.0;
       // Extra gravel rolling resistance compared to paved asphalt (SUVs retain more momentum)
-      const gravelDrag = this.bodyType === 'suv' ? 0.55 : 1.15;
+      const gravelDrag = isSuvClass ? 0.50 : 1.15;
       this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), gravelDrag * dt);
     }
 
     if (Math.abs(terrainPitch) > 0.04) {
       // terrainPitch < 0 means front is higher (uphill); sin(terrainPitch) < 0 pushes speed negative
-      const gradeAssist = this.bodyType === 'suv' ? 2.4 : 3.2;
+      const gradeAssist = isSuvClass ? 2.4 : 3.2;
       this.speed += Math.sin(terrainPitch) * gradeAssist * dt;
       if (Math.abs(terrainPitch) > 0.46 || Math.abs(terrainRoll) > 0.48) {
         this.speed *= Math.max(0.75, 1.0 - 2.5 * dt);
@@ -1501,9 +1622,27 @@ export class DrivableCar {
       this.pitchVel += pitchForce * subDt;
       this.suspPitch += this.pitchVel * subDt;
 
-      const rollForce = this.rollK * (targetRoll - this.suspRoll) - this.rollC * this.rollVel;
-      this.rollVel += rollForce * subDt;
-      this.suspRoll += this.rollVel * subDt;
+      if (isMoto && this.isBeingPickedUp) {
+        // Driven directly by setPickupRoll() during human pickup animation
+      } else if (isMoto && this.isFallen) {
+        // Hard-body gravity tip-over onto pavement (accelerates under gravity, crisp ground impact)
+        this.rollVel += this.fallSide * 15.5 * Math.max(0.28, Math.abs(Math.sin(this.suspRoll)) + 0.25) * subDt;
+        this.suspRoll += this.rollVel * subDt;
+        const hardLimit = 1.28;
+        if (Math.abs(this.suspRoll) >= hardLimit) {
+          this.suspRoll = this.fallSide * hardLimit;
+          if (Math.abs(this.rollVel) > 0.9) {
+            this.rollVel = -this.rollVel * 0.22;
+            this.heaveVel -= 0.9;
+          } else {
+            this.rollVel = 0;
+          }
+        }
+      } else {
+        const rollForce = this.rollK * (targetRoll - this.suspRoll) - this.rollC * this.rollVel;
+        this.rollVel += rollForce * subDt;
+        this.suspRoll += this.rollVel * subDt;
+      }
     }
 
     // Clamp chassis floor clearance so underbody never bottoms through pavement
@@ -1519,6 +1658,10 @@ export class DrivableCar {
     if (this.carBody) {
       this.carBody.rotation.x = this.suspPitch;
       this.carBody.rotation.z = this.suspRoll;
+      // Lift fallen motorcycle chassis so tires, footpegs, and handlebars rest ON the ground rather than clipping beneath it
+      this.carBody.position.y = isMoto
+        ? Math.max(0, (Math.abs(Math.sin(this.suspRoll)) - 0.12) * 0.26)
+        : 0;
     }
 
     // Keep each tire planted on its own local elevation while body bounces on springs
@@ -1536,7 +1679,7 @@ export class DrivableCar {
         this.shockSpring.scale.y = Math.max(0.70, Math.min(1.22, 1.0 - rearTravel * 1.45));
       }
       if (this.kickstandPivot) {
-        const standDeployed = !this.isOccupied && Math.abs(this.speed) < 0.25;
+        const standDeployed = !this.isOccupied && !this.abandonedInMotion && !this.isFallen && Math.abs(this.speed) < 0.25;
         // Deployed: angled down & left onto pavement; Retracted: folded up & back flush against frame
         const standTargetX = standDeployed ? 0.32 : 1.48;
         const standTargetZ = standDeployed ? 0.38 : -0.04;

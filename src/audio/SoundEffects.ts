@@ -299,15 +299,17 @@ export class SoundEffects {
   /**
    * Starts a continuous procedural idle-to-redline Web Audio engine loop for the driven vehicle.
    */
-  public startEngineAudio(bodyType: 'sedan' | 'suv' | 'hatchback' | 'motorcycle' | 'sportbike' = 'sedan') {
+  public startEngineAudio(bodyType: 'sedan' | 'suv' | 'endeavour' | 'hatchback' | 'motorcycle' | 'sportbike' = 'sedan') {
     this.stopEngineAudio();
     if (this.muted) return;
     this.init();
     if (!this.ctx) return;
 
     this.engineBodyScale =
-      bodyType === 'suv'
-        ? 0.80
+      bodyType === 'endeavour'
+        ? 0.72
+        : bodyType === 'suv'
+          ? 0.80
         : bodyType === 'hatchback'
           ? 1.22
           : bodyType === 'motorcycle'
@@ -519,6 +521,107 @@ export class SoundEffects {
       gain.connect(this.ctx!.destination);
       osc.start(start);
       osc.stop(start + 0.15);
+    });
+  }
+
+  // Punchy semi-auto 9mm gunshot crack + low-end thump
+  public playGunshot() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+
+    // Supersonic crack (bandpassed white noise burst)
+    const dur = 0.22;
+    const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.045));
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buf;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1600, t);
+    filter.frequency.exponentialRampToValueAtTime(340, t + 0.16);
+    filter.Q.value = 0.85;
+
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.42, t);
+    nGain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.ctx.destination);
+    noise.start(t);
+
+    // Sub punch
+    const osc = this.ctx.createOscillator();
+    const oGain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(190, t);
+    osc.frequency.exponentialRampToValueAtTime(42, t + 0.09);
+    oGain.gain.setValueAtTime(0.32, t);
+    oGain.gain.exponentialRampToValueAtTime(0.001, t + 0.10);
+    osc.connect(oGain);
+    oGain.connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.11);
+  }
+
+  public playBulletImpact(kind: 'metal' | 'concrete' | 'flesh') {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+
+    if (kind === 'metal') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1450 + Math.random() * 400, t);
+      osc.frequency.exponentialRampToValueAtTime(420, t + 0.08);
+      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    } else if (kind === 'flesh') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(165, t);
+      osc.frequency.exponentialRampToValueAtTime(55, t + 0.07);
+      gain.gain.setValueAtTime(0.18, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+    } else {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(520, t);
+      osc.frequency.exponentialRampToValueAtTime(120, t + 0.05);
+      gain.gain.setValueAtTime(0.08, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+    }
+
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.1);
+  }
+
+  public playReload() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    [340, 720].forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = 'square';
+      const start = t + i * 0.12;
+      osc.frequency.setValueAtTime(freq, start);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.35, start + 0.04);
+      gain.gain.setValueAtTime(0.08, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.05);
+      osc.connect(gain);
+      gain.connect(this.ctx!.destination);
+      osc.start(start);
+      osc.stop(start + 0.055);
     });
   }
 }
