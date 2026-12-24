@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { VehicleBuilderContext } from './VehicleContext';
+import { Textures } from '../Textures';
+import { createPillarBetween } from './VehicleSculpt';
 
 export type EndeavourVariant = 'black' | 'red' | 'pearl';
 
@@ -143,6 +145,115 @@ function createCurvedShoulderSkin(
         indices.push(a, b, d, b, c, d);
       } else {
         indices.push(a, d, b, b, d, c);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Creates a smoothly curved wrap-around bumper geometry with beveled edges.
+ */
+function createWrapBumperGeometry(
+  halfWidth: number,
+  height: number,
+  depth: number,
+  curvePullback: number,
+  dirSign: 1 | -1
+): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  const hw = halfWidth - 0.04;
+  const d = depth * 0.5;
+  if (dirSign > 0) {
+    shape.moveTo(-hw, -d);
+    shape.quadraticCurveTo(-hw, d * 0.5, -hw * 0.84, d * 0.88);
+    shape.quadraticCurveTo(0, d + curvePullback, hw * 0.84, d * 0.88);
+    shape.quadraticCurveTo(hw, d * 0.5, hw, -d);
+    shape.closePath();
+  } else {
+    shape.moveTo(-hw, d);
+    shape.quadraticCurveTo(-hw, -d * 0.5, -hw * 0.84, -d * 0.88);
+    shape.quadraticCurveTo(0, -d - curvePullback, hw * 0.84, -d * 0.88);
+    shape.quadraticCurveTo(hw, -d * 0.5, hw, d);
+    shape.closePath();
+  }
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: height - 0.04,
+    bevelEnabled: true,
+    bevelThickness: 0.035,
+    bevelSize: 0.035,
+    bevelSegments: 3
+  });
+  geo.rotateX(Math.PI / 2);
+  geo.translate(0, (height - 0.04) * 0.5, 0);
+  return geo;
+}
+
+/**
+ * Creates a beveled aerodynamic roof rail following a smooth fore-aft profile.
+ */
+function createSweptRoofRailGeometry(length: number, height: number, width: number): THREE.BufferGeometry {
+  const hl = length * 0.5;
+  const shape = new THREE.Shape();
+  shape.moveTo(-hl, 0);
+  shape.quadraticCurveTo(-hl + 0.14, height, -hl + 0.30, height);
+  shape.lineTo(hl - 0.30, height);
+  shape.quadraticCurveTo(hl - 0.12, height, hl, 0);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: width,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.010,
+    bevelSegments: 2
+  });
+  geo.translate(0, 0, -width * 0.5);
+  geo.rotateY(Math.PI / 2);
+  return geo;
+}
+
+/**
+ * Creates a smooth convex door outer skin that blends into the curved front/rear flanks.
+ */
+function createCurvedDoorSkinGeometry(
+  doorLen: number,
+  doorH: number,
+  sideSign: number
+): THREE.BufferGeometry {
+  const nz = 12;
+  const ny = 6;
+  const cols = nz + 1;
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  for (let j = 0; j <= ny; j++) {
+    const v = j / ny;
+    const y = 0.02 + (doorH - 0.03) * v;
+    const bulge = 0.045 * Math.sin(v * Math.PI) - 0.022 * Math.pow(1 - v, 2);
+    for (let i = 0; i <= nz; i++) {
+      const u = i / nz;
+      const z = -u * doorLen;
+      const x = sideSign * (0.042 + bulge);
+      positions.push(x, y, z);
+    }
+  }
+
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nz; i++) {
+      const a = j * cols + i;
+      const b = j * cols + (i + 1);
+      const c = (j + 1) * cols + (i + 1);
+      const d = (j + 1) * cols + i;
+      if (sideSign > 0) {
+        indices.push(a, d, b, b, d, c);
+      } else {
+        indices.push(a, b, d, b, c, d);
       }
     }
   }
@@ -317,12 +428,13 @@ export function createCarEndeavourSUV(
     wellLiner.position.set(0, 0.44, wz);
     bodyGroup.add(wellLiner);
 
-    [-1.03, 1.03].forEach(wx => {
+    [-1.025, 1.025].forEach(wx => {
       const archLip = new THREE.Mesh(
-        new THREE.TorusGeometry(0.52, 0.046, 8, 18, Math.PI),
+        new THREE.TorusGeometry(0.525, 0.052, 10, 22, Math.PI),
         paintMat
       );
       archLip.rotation.y = Math.PI / 2;
+      archLip.scale.set(1.0, 1.0, 0.72);
       archLip.position.set(wx, 0.44, wz);
       bodyGroup.add(archLip);
     });
@@ -451,10 +563,11 @@ export function createCarEndeavourSUV(
   srRearGlass.position.set(0, srY + 0.004, srCenterZ - 0.34);
   bodyGroup.add(srRearGlass);
 
-  // Flush low-profile Endeavour roof rails
+  // Flush low-profile swept Endeavour roof rails
+  const railGeo = createSweptRoofRailGeometry(2.26, 0.045, 0.038);
   [-0.70, 0.70].forEach(rx => {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.036, 2.24), isSport ? glossBlackMat : silverSkidMat);
-    rail.position.set(rx, roofY + 0.075, -0.68);
+    const rail = new THREE.Mesh(railGeo, isSport ? glossBlackMat : silverSkidMat);
+    rail.position.set(rx, roofY + 0.055, -0.68);
     bodyGroup.add(rail);
   });
 
@@ -463,34 +576,28 @@ export function createCarEndeavourSUV(
   sharkFin.position.set(0, roofY + 0.115, -1.72);
   bodyGroup.add(sharkFin);
 
-  // Inward-tumbled A, B, C, and forward-raked D Pillars (flush into roofCap)
-  [-0.82, 0.82].forEach(px => {
-    const sign = Math.sign(px);
-    const tumbleZ = sign * 0.17;
-
-    const aPillar = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.78, 0.11), paintMat);
-    aPillar.name = 'aPillar';
-    aPillar.position.set(px, 1.49, 0.90);
-    aPillar.rotation.set(-0.66, 0, tumbleZ * 0.7);
-    bodyGroup.add(aPillar);
-
-    const bPillar = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.66, 0.15), glossBlackMat);
-    bPillar.name = 'bPillar';
-    bPillar.position.set(px + sign * 0.045, 1.50, -0.22);
-    bPillar.rotation.z = tumbleZ;
-    bodyGroup.add(bPillar);
-
-    const cPillar = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.66, 0.14), glossBlackMat);
-    cPillar.name = 'cPillar';
-    cPillar.position.set(px + sign * 0.045, 1.50, -1.16);
-    cPillar.rotation.set(0.14, 0, tumbleZ);
-    bodyGroup.add(cPillar);
-
-    const dPillar = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.68, 0.20), paintMat);
-    dPillar.name = 'dPillar';
-    dPillar.position.set(px + sign * 0.035, 1.51, -1.98);
-    dPillar.rotation.set(0.45, 0, tumbleZ * 0.85);
-    bodyGroup.add(dPillar);
+  // Inward-tumbled A, B, C, and forward-raked D Pillars (tucked cleanly under roofCap eaves!)
+  ([-1, 1] as const).forEach(side => {
+    bodyGroup.add(createPillarBetween(
+      [side * 0.94, beltY - 0.02, 1.08],
+      [side * 0.75, roofY - 0.015, 0.62],
+      0.082, 0.10, paintMat, 'aPillar'
+    ));
+    bodyGroup.add(createPillarBetween(
+      [side * 0.94, beltY - 0.02, -0.22],
+      [side * 0.76, roofY - 0.01, -0.22],
+      0.068, 0.135, glossBlackMat, 'bPillar'
+    ));
+    bodyGroup.add(createPillarBetween(
+      [side * 0.94, beltY - 0.02, -1.16],
+      [side * 0.76, roofY - 0.01, -1.16],
+      0.068, 0.125, glossBlackMat, 'cPillar'
+    ));
+    bodyGroup.add(createPillarBetween(
+      [side * 0.93, beltY - 0.02, -2.14],
+      [side * 0.75, roofY - 0.015, -1.94],
+      0.092, 0.17, paintMat, 'dPillar'
+    ));
   });
 
   // 4. Endeavour Luxury Brown Leather Interior, Detailed Dashboard & Hinged Doors
@@ -749,14 +856,20 @@ export function createCarEndeavourSUV(
     mirrorMat: isSport ? glossBlackMat : chromeMat
   });
 
-  // Add brown leather door cards & brushed aluminum handles inside hinged front doors (relative to doorPivot at y = sillTopY = 0.50)
+  // Add sculpted convex outer door skins + brown leather door cards inside hinged front doors
   const doorH = beltY - 0.50;
   (['doorFL', 'doorFR'] as const).forEach(doorName => {
     const doorPivot = bodyGroup.getObjectByName(doorName);
     if (!doorPivot) return;
     const isLeft = doorName === 'doorFL';
     const innerSign = isLeft ? -1 : 1;
+    const outerSign = isLeft ? 1 : -1;
     const doorLen = doorFrontZ - doorRearZ;
+
+    const outerSkin = new THREE.Mesh(createCurvedDoorSkinGeometry(doorLen, doorH, outerSign), paintMat);
+    outerSkin.castShadow = true;
+    outerSkin.receiveShadow = true;
+    doorPivot.add(outerSkin);
 
     const leatherCard = new THREE.Mesh(
       new THREE.BoxGeometry(0.02, doorH - 0.14, doorLen - 0.14),
@@ -810,118 +923,168 @@ export function createCarEndeavourSUV(
     bodyGroup.add(qWall);
   });
 
-  // 6. PROUD Signature Ford Endeavour Front Fascia (positioned clearly in front of frontClip bevel at z=2.385!)
+  // 6. Sleek Refined Hexagonal Honeycomb Endeavour Front Grille
+  const grilleMeshTex = Textures.createGrilleMeshTexture(6, 3);
+  const grilleBackingOpts: THREE.MeshStandardMaterialParameters = {
+    color: grilleMeshTex ? 0xFFFFFF : 0x0A0E16,
+    roughness: 0.72,
+    metalness: 0.25
+  };
+  if (grilleMeshTex) grilleBackingOpts.map = grilleMeshTex;
+  const grilleBackingMat = new THREE.MeshStandardMaterial(grilleBackingOpts);
   const grilleGroup = new THREE.Group();
-  grilleGroup.position.set(0, 0.88, 2.43);
-  grilleGroup.rotation.x = -0.07;
+  grilleGroup.position.set(0, 0.89, 2.415);
+  grilleGroup.rotation.x = -0.10;
 
-  // Deep matte honeycomb backing
-  const grilleMesh = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.38, 0.06), glossBlackMat);
-  grilleGroup.add(grilleMesh);
+  // Deep matte honeycomb backing (sleeker tapered hex shape)
+  const hexOuter = new THREE.Shape();
+  hexOuter.moveTo(-0.56, 0.175);
+  hexOuter.lineTo(0.56, 0.175);
+  hexOuter.lineTo(0.47, -0.175);
+  hexOuter.lineTo(-0.47, -0.175);
+  hexOuter.closePath();
 
-  // Bold hexagonal outer grille frame
-  const topBar = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.055, 0.095), accentTrimMat);
-  topBar.position.set(0, 0.185, 0.015);
-  grilleGroup.add(topBar);
+  const hexHole = new THREE.Path();
+  hexHole.moveTo(-0.505, 0.135);
+  hexHole.lineTo(0.505, 0.135);
+  hexHole.lineTo(0.425, -0.135);
+  hexHole.lineTo(-0.425, -0.135);
+  hexHole.closePath();
+  hexOuter.holes.push(hexHole);
 
-  const botBar = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.055, 0.095), accentTrimMat);
-  botBar.position.set(0, -0.185, 0.015);
-  grilleGroup.add(botBar);
+  const grilleBackingGeo = new THREE.ExtrudeGeometry(
+    (() => {
+      const s = new THREE.Shape();
+      s.moveTo(-0.52, 0.145);
+      s.lineTo(0.52, 0.145);
+      s.lineTo(0.44, -0.145);
+      s.lineTo(-0.44, -0.145);
+      s.closePath();
+      return s;
+    })(),
+    { depth: 0.055, bevelEnabled: false }
+  );
+  grilleBackingGeo.translate(0, 0, -0.025);
+  grilleGroup.add(new THREE.Mesh(grilleBackingGeo, grilleBackingMat));
 
-  [-0.57, 0.57].forEach(gx => {
-    const sideBar = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.38, 0.095), accentTrimMat);
-    sideBar.position.set(gx, 0, 0.015);
-    sideBar.rotation.z = gx > 0 ? -0.26 : 0.26;
-    grilleGroup.add(sideBar);
+  const hexFrameGeo = new THREE.ExtrudeGeometry(hexOuter, {
+    depth: 0.055,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.010,
+    bevelSegments: 2
   });
+  hexFrameGeo.translate(0, 0, -0.015);
+  grilleGroup.add(new THREE.Mesh(hexFrameGeo, accentTrimMat));
 
-  // 3 Prominent Horizontal Endeavour Grille Slats + Blue Oval Emblem
-  [0.095, 0.0, -0.095].forEach(sy => {
-    const slat = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.048, 0.10), grilleSlatMat);
-    slat.position.set(0, sy, 0.022);
+  // 3 Refined Horizontal Endeavour Grille Slats + Compact Blue Oval Emblem
+  [0.068, 0.0, -0.068].forEach((sy, idx) => {
+    const w = idx === 2 ? 0.90 : 0.99;
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(w, 0.028, 0.072), grilleSlatMat);
+    slat.position.set(0, sy, 0.024);
     grilleGroup.add(slat);
   });
 
-  const ovalRing = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.045, 16), chromeMat);
+  const ovalRing = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.036, 18), chromeMat);
   ovalRing.rotation.x = Math.PI / 2;
-  ovalRing.scale.set(1.48, 0.78, 1);
-  ovalRing.position.set(0, 0.01, 0.058);
+  ovalRing.scale.set(1.52, 0.72, 1);
+  ovalRing.position.set(0, 0.005, 0.052);
   grilleGroup.add(ovalRing);
 
-  const ovalCore = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.048, 16), ovalBlueMat);
+  const ovalCore = new THREE.Mesh(new THREE.CylinderGeometry(0.050, 0.050, 0.039, 18), ovalBlueMat);
   ovalCore.rotation.x = Math.PI / 2;
-  ovalCore.scale.set(1.44, 0.74, 1);
-  ovalCore.position.set(0, 0.01, 0.060);
+  ovalCore.scale.set(1.48, 0.68, 1);
+  ovalCore.position.set(0, 0.005, 0.054);
   grilleGroup.add(ovalCore);
 
   bodyGroup.add(grilleGroup);
 
-  // Wide Swept-Back Projector Headlights + Wrapping Corner Fog Lamp Pods (clearly proud of frontClip!)
-  [-0.78, 0.78].forEach((lx, idx) => {
+  // Sleek Dark-Housing Swept-Back Projector Headlights + C-Clamp DRLs + Corner Fog Lamp Pods
+  [-0.77, 0.77].forEach((lx, idx) => {
     const side = Math.sign(lx);
-    const lampHousing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.15, 0.14), trimDarkMat);
+    const lampHousing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.13), glossBlackMat);
     lampHousing.name = `headlightBezel_${idx}`;
-    lampHousing.position.set(lx, 0.91, 2.36);
+    lampHousing.position.set(lx, 0.915, 2.35);
     lampHousing.rotation.y = side * 0.24;
     lampHousing.rotation.z = -side * 0.05;
     bodyGroup.add(lampHousing);
 
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.10, 0.15), headlightMat.clone());
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.065, 0.14), headlightMat.clone());
     lamp.name = `headlight_${idx}`;
-    lamp.position.set(lx, 0.915, 2.375);
+    lamp.position.set(lx, 0.922, 2.365);
     lamp.rotation.y = side * 0.24;
     lamp.rotation.z = -side * 0.05;
     bodyGroup.add(lamp);
 
-    const drl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.026, 0.155), drlMat);
-    drl.position.set(lx, 0.86, 2.375);
+    // Twin projector rings inside dark headlamp housing
+    [-0.08, 0.07].forEach(px => {
+      const proj = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.006, 8, 14), chromeMat);
+      proj.position.set(lx + px, 0.924, 2.435 - Math.abs(px) * 0.14);
+      proj.rotation.y = side * 0.24;
+      bodyGroup.add(proj);
+    });
+
+    const drl = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.022, 0.145), drlMat);
+    drl.position.set(lx, 0.865, 2.365);
     drl.rotation.y = side * 0.24;
     drl.rotation.z = -side * 0.05;
     bodyGroup.add(drl);
 
-    // Signature wrapping corner fog-lamp shroud
-    const fogSurround = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.18, 0.12), bashGuardMat);
-    fogSurround.position.set(lx * 0.98, 0.54, 2.41);
-    fogSurround.rotation.y = side * 0.20;
+    // Signature wrapping corner fog-lamp shroud nestled flush into curved bumper
+    const fogSurround = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.17, 0.11), bashGuardMat);
+    fogSurround.position.set(lx * 0.96, 0.53, 2.40);
+    fogSurround.rotation.y = side * 0.26;
     bodyGroup.add(fogSurround);
 
-    const fogPocket = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.13), trimDarkMat);
-    fogPocket.position.set(lx * 0.99, 0.54, 2.418);
-    fogPocket.rotation.y = side * 0.20;
+    const fogPocket = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.11, 0.12), trimDarkMat);
+    fogPocket.position.set(lx * 0.97, 0.53, 2.408);
+    fogPocket.rotation.y = side * 0.26;
     bodyGroup.add(fogPocket);
 
-    const fog = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.14, 12), amberMat.clone());
+    const fog = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.13, 12), amberMat.clone());
     fog.name = `headlightBlinker_${idx}`;
     fog.rotation.x = Math.PI / 2;
-    fog.position.set(lx * 0.99, 0.54, 2.425);
+    fog.position.set(lx * 0.97, 0.53, 2.415);
     bodyGroup.add(fog);
   });
 
-  // Prominent Front Bumper + Distinctive Endeavour U-Shaped Chin Skid Bash Plate
-  const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.22, 0.20), paintMat);
+  // Prominent Wrap-Around Curved Front Bumper + Distinctive Endeavour Chin Skid Bash Plate
+  const frontBumper = new THREE.Mesh(
+    createWrapBumperGeometry(1.02, 0.22, 0.18, 0.075, 1),
+    paintMat
+  );
   frontBumper.name = 'frontBumper';
-  frontBumper.position.set(0, 0.52, 2.38);
+  frontBumper.position.set(0, 0.52, 2.35);
   frontBumper.castShadow = true;
   bodyGroup.add(frontBumper);
 
-  const frontBashPlate = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.16, 0.17), bashGuardMat);
-  frontBashPlate.position.set(0, 0.42, 2.42);
+  const frontBashPlate = new THREE.Mesh(
+    createWrapBumperGeometry(0.66, 0.15, 0.14, 0.04, 1),
+    bashGuardMat
+  );
+  frontBashPlate.position.set(0, 0.42, 2.39);
   bodyGroup.add(frontBashPlate);
 
   const lowerGrille = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.12, 0.17), glossBlackMat);
   lowerGrille.position.set(0, 0.52, 2.43);
   bodyGroup.add(lowerGrille);
 
-  // Rear Bumper + Corner Horizontal Red Reflectors
-  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.24, 0.18), paintMat);
+  // Curved Wrap-Around Rear Bumper + Corner Horizontal Red Reflectors
+  const rearBumper = new THREE.Mesh(
+    createWrapBumperGeometry(1.02, 0.23, 0.17, 0.065, -1),
+    paintMat
+  );
   rearBumper.name = 'rearBumper';
-  rearBumper.position.set(0, 0.50, -2.35);
+  rearBumper.position.set(0, 0.50, -2.33);
   rearBumper.castShadow = true;
   bodyGroup.add(rearBumper);
   ctx.addVehicleSmokePool(bodyGroup, 1.18, 1.82);
 
-  const rearSkid = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.11, 0.16), bashGuardMat);
-  rearSkid.position.set(0, 0.39, -2.36);
+  const rearSkid = new THREE.Mesh(
+    createWrapBumperGeometry(0.63, 0.11, 0.13, 0.035, -1),
+    bashGuardMat
+  );
+  rearSkid.position.set(0, 0.39, -2.35);
   bodyGroup.add(rearSkid);
 
   [-0.82, 0.82].forEach(rx => {
@@ -951,7 +1114,7 @@ export function createCarEndeavourSUV(
     red: 'ED-772R',
     pearl: 'ED-901P'
   };
-  const plateMat = ctx.addVehiclePlates(bodyGroup, plateMap[variant], [0, 0.60, 2.50], null);
+  const plateMat = ctx.addVehiclePlates(bodyGroup, plateMap[variant], [0, 0.60, 2.535], null);
 
   const trunkPivot = new THREE.Group();
   trunkPivot.name = 'trunkPivot';
@@ -1016,13 +1179,13 @@ export function createCarEndeavourSUV(
   // 8. Soft Underbody Contact Shadow
   ctx.addVehicleUnderShadow(root, 2.45, 5.15);
 
-  // 9. 4 Full-Size 6-Spoke Alloy Wheels (r = 0.44m, width = 0.30m)
+  // 9. 4 Full-Size 10-Spoke Alloy Wheels (r = 0.44m, width = 0.30m)
   ctx.buildVehicleWheelAssemblies(root, bodyGroup, trimDarkMat, {
     trackHalfWidth: 1.05,
     halfWheelBase: halfWB,
     tireRadius: 0.44,
     tireWidth: 0.30,
-    spokeCount: 6,
+    spokeCount: 10,
     coilColor: isSport ? 0xEF4444 : 0x38BDF8,
     rimMat: alloyRimMat
   });

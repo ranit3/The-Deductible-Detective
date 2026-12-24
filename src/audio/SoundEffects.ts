@@ -17,6 +17,13 @@ export class SoundEffects {
   private engineMasterGain: GainNode | null = null;
   private enginePhase: number = 0;
 
+  // Continuous procedural tire screech / gravel drift loop nodes
+  private driftActive: boolean = false;
+  private driftNoiseNode: AudioBufferSourceNode | null = null;
+  private driftFilterA: BiquadFilterNode | null = null;
+  private driftFilterB: BiquadFilterNode | null = null;
+  private driftGain: GainNode | null = null;
+
   private init() {
     if (typeof window === 'undefined') return;
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
@@ -33,6 +40,7 @@ export class SoundEffects {
     this.muted = muted;
     if (muted) {
       this.stopEngineAudio();
+      this.stopDriftAudio();
     }
   }
 
@@ -233,6 +241,42 @@ export class SoundEffects {
     osc.stop(t + 0.14);
   }
 
+  // Crisp stalk click + optional motorized servo whir for pop-up headlights
+  public playHeadlightToggle(on: boolean, isPopup: boolean = false) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+
+    const click = this.ctx.createOscillator();
+    const clickGain = this.ctx.createGain();
+    click.type = 'square';
+    click.frequency.setValueAtTime(on ? 1200 : 880, t);
+    click.frequency.exponentialRampToValueAtTime(on ? 720 : 480, t + 0.025);
+    clickGain.gain.setValueAtTime(0.06, t);
+    clickGain.gain.exponentialRampToValueAtTime(0.001, t + 0.03);
+    click.connect(clickGain);
+    clickGain.connect(this.ctx.destination);
+    click.start(t);
+    click.stop(t + 0.032);
+
+    if (isPopup) {
+      const servo = this.ctx.createOscillator();
+      const servoGain = this.ctx.createGain();
+      servo.type = 'sawtooth';
+      servo.frequency.setValueAtTime(on ? 190 : 250, t + 0.02);
+      servo.frequency.linearRampToValueAtTime(on ? 280 : 165, t + 0.28);
+      servoGain.gain.setValueAtTime(0.001, t + 0.02);
+      servoGain.gain.linearRampToValueAtTime(0.035, t + 0.06);
+      servoGain.gain.linearRampToValueAtTime(0.030, t + 0.24);
+      servoGain.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+      servo.connect(servoGain);
+      servoGain.connect(this.ctx.destination);
+      servo.start(t + 0.02);
+      servo.stop(t + 0.34);
+    }
+  }
+
   // Multi-layered metallic crash impact, crumple noise burst, and frame rattle scaled by crash severity
   public playCarCrash(intensity: number = 0.6, damageAdded: number = 12) {
     if (this.muted) return;
@@ -299,7 +343,7 @@ export class SoundEffects {
   /**
    * Starts a continuous procedural idle-to-redline Web Audio engine loop for the driven vehicle.
    */
-  public startEngineAudio(bodyType: 'sedan' | 'suv' | 'endeavour' | 'hatchback' | 'motorcycle' | 'sportbike' = 'sedan') {
+  public startEngineAudio(bodyType: 'sedan' | 'suv' | 'endeavour' | 'hatchback' | 'mini' | 'nsx' | 'motorcycle' | 'sportbike' = 'sedan') {
     this.stopEngineAudio();
     if (this.muted) return;
     this.init();
@@ -312,6 +356,10 @@ export class SoundEffects {
           ? 0.80
         : bodyType === 'hatchback'
           ? 1.22
+        : bodyType === 'mini'
+          ? 1.16
+        : bodyType === 'nsx'
+          ? 1.42
           : bodyType === 'motorcycle'
             ? 1.52
             : bodyType === 'sportbike'
@@ -457,6 +505,107 @@ export class SoundEffects {
       }, 130);
     } catch {
       // Ignore oscillator cleanup races
+    }
+  }
+
+  /**
+   * Starts / modulates continuous procedural tire screech (asphalt) or gravel skid (offroad) audio.
+   */
+  public updateDriftAudio(intensity: number, isOffroad: boolean = false) {
+    if (this.muted || intensity < 0.18) {
+      if (this.driftActive) this.stopDriftAudio();
+      return;
+    }
+    if (!this.driftActive) {
+      this.init();
+      if (!this.ctx) return;
+      const sr = this.ctx.sampleRate;
+      const buffer = this.ctx.createBuffer(1, sr * 1.2, sr);
+      const data = buffer.getChannelData(0);
+      let b0 = 0, b1 = 0;
+      for (let i = 0; i < data.length; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.992 * b0 + w * 0.055;
+        b1 = 0.96 * b1 + w * 0.14;
+        data[i] = Math.max(-1, Math.min(1, w * 0.5 + b0 + b1));
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buffer;
+      noise.loop = true;
+
+      const filterA = this.ctx.createBiquadFilter();
+      filterA.type = 'bandpass';
+      filterA.Q.value = 6.5;
+      filterA.frequency.value = 1280;
+
+      const filterB = this.ctx.createBiquadFilter();
+      filterB.type = 'bandpass';
+      filterB.Q.value = 4.2;
+      filterB.frequency.value = 2350;
+
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0.0001;
+
+      noise.connect(filterA);
+      noise.connect(filterB);
+      filterA.connect(gain);
+      filterB.connect(gain);
+      gain.connect(this.ctx.destination);
+      noise.start();
+
+      this.driftNoiseNode = noise;
+      this.driftFilterA = filterA;
+      this.driftFilterB = filterB;
+      this.driftGain = gain;
+      this.driftActive = true;
+    }
+
+    if (!this.ctx || !this.driftFilterA || !this.driftFilterB || !this.driftGain) return;
+    const t = this.ctx.currentTime;
+    const clamped = Math.max(0, Math.min(1, intensity));
+    if (isOffroad) {
+      this.driftFilterA.Q.setTargetAtTime(1.4, t, 0.05);
+      this.driftFilterA.frequency.setTargetAtTime(420 + clamped * 220, t, 0.05);
+      this.driftFilterB.Q.setTargetAtTime(1.2, t, 0.05);
+      this.driftFilterB.frequency.setTargetAtTime(860 + clamped * 320, t, 0.05);
+      this.driftGain.gain.setTargetAtTime(0.018 + clamped * 0.036, t, 0.045);
+    } else {
+      this.driftFilterA.Q.setTargetAtTime(7.2, t, 0.05);
+      this.driftFilterA.frequency.setTargetAtTime(1180 + clamped * 440, t, 0.05);
+      this.driftFilterB.Q.setTargetAtTime(4.8, t, 0.05);
+      this.driftFilterB.frequency.setTargetAtTime(2150 + clamped * 600, t, 0.05);
+      this.driftGain.gain.setTargetAtTime(0.012 + clamped * 0.034, t, 0.045);
+    }
+  }
+
+  public stopDriftAudio() {
+    if (!this.driftActive && !this.driftNoiseNode) return;
+    this.driftActive = false;
+    const noise = this.driftNoiseNode;
+    const gain = this.driftGain;
+    const fA = this.driftFilterA;
+    const fB = this.driftFilterB;
+    this.driftNoiseNode = null;
+    this.driftGain = null;
+    this.driftFilterA = null;
+    this.driftFilterB = null;
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    try {
+      gain?.gain.setTargetAtTime(0.0001, t, 0.03);
+      noise?.stop(t + 0.09);
+      setTimeout(() => {
+        try {
+          noise?.disconnect();
+          fA?.disconnect();
+          fB?.disconnect();
+          gain?.disconnect();
+        } catch {
+          // Ignore already disconnected nodes
+        }
+      }, 130);
+    } catch {
+      // Ignore cleanup race
     }
   }
 

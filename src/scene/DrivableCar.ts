@@ -3,7 +3,7 @@ import { BoundingBox2D } from './PlayerCharacter';
 import { WORLD_BOUNDS } from './MountainOffroad';
 import { Textures } from './Textures';
 
-export type CarBodyType = 'sedan' | 'suv' | 'endeavour' | 'hatchback' | 'motorcycle' | 'sportbike';
+export type CarBodyType = 'sedan' | 'suv' | 'endeavour' | 'hatchback' | 'mini' | 'nsx' | 'motorcycle' | 'sportbike';
 export type GlassZone = 'front' | 'rear' | 'left' | 'right';
 export type GlassState = 0 | 1 | 2; // 0 = intact, 1 = cracked, 2 = broken/shattered
 export type HeadlightSide = 'left' | 'right';
@@ -163,6 +163,62 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     rollK: 140.0,
     rollC: 15.5
   },
+  mini: {
+    mass: 1210,
+    wheelRadius: 0.34,
+    wheelBase: 2.36,
+    trackHalfWidth: 0.80,
+    halfWidth: 0.88,
+    halfLength: 1.90,
+    collisionRadius: 1.02,
+    height: 1.44,
+    exitOffset: 1.56,
+    maxForwardSpeed: 24.5,
+    maxReverseSpeed: -6.5,
+    acceleration: 12.6,
+    reverseAccel: 6.4,
+    brakeDecel: 18.0,
+    rollingDrag: 0.48,
+    aeroDrag: 0.0058,
+    maxSteerAngle: 0.60,
+    maxLatAccel: 10.8,
+    steerRate: 1.95,
+    steerReturnRate: 3.1,
+    springK: 175.0,
+    damperC: 18.5,
+    pitchK: 138.0,
+    pitchC: 15.8,
+    rollK: 152.0,
+    rollC: 16.5
+  },
+  nsx: {
+    mass: 1370,
+    wheelRadius: 0.34,
+    wheelBase: 2.56,
+    trackHalfWidth: 0.91,
+    halfWidth: 0.94,
+    halfLength: 2.33,
+    collisionRadius: 1.09,
+    height: 1.28,
+    exitOffset: 1.72,
+    maxForwardSpeed: 32.5, // ~117 km/h mid-engine supercar top speed
+    maxReverseSpeed: -6.8,
+    acceleration: 14.4,
+    reverseAccel: 6.5,
+    brakeDecel: 19.8,
+    rollingDrag: 0.44,
+    aeroDrag: 0.0042,
+    maxSteerAngle: 0.56,
+    maxLatAccel: 11.8,
+    steerRate: 1.92,
+    steerReturnRate: 3.3,
+    springK: 185.0,
+    damperC: 19.2,
+    pitchK: 150.0,
+    pitchC: 17.0,
+    rollK: 168.0,
+    rollC: 18.0
+  },
   motorcycle: {
     mass: 215,
     wheelRadius: 0.31,
@@ -247,6 +303,12 @@ export class DrivableCar {
   public position: THREE.Vector3;
   public heading: number;
   public speed: number = 0; // m/s signed along forward direction
+  public lateralSpeed: number = 0; // m/s signed sideways drift velocity (+right/local +X)
+  public slipAngle: number = 0; // radians between velocity vector and heading
+  public isDrifting: boolean = false;
+  public driftIntensity: number = 0; // 0..1 normalized smoke/skid/audio intensity
+  public brakingHard: boolean = false;
+  public onGroundSurface: 'asphalt' | 'offroad' = 'asphalt';
   public steerAngle: number = 0;
   public isOccupied: boolean = false;
 
@@ -254,6 +316,12 @@ export class DrivableCar {
   public suspPitch: number = 0;
   public suspRoll: number = 0;
   public heaveVel: number = 0;
+  private terrainFrame: THREE.Group | null = null;
+  private terrainPitchSmooth: number = 0;
+  private terrainRollSmooth: number = 0;
+  private bodySuspPitch: number = 0;
+  private bodySuspRoll: number = 0;
+  private bodyHeaveOffset: number = 0;
   public impactVelX: number = 0;
   public impactVelZ: number = 0;
   public impactAngVel: number = 0;
@@ -278,8 +346,15 @@ export class DrivableCar {
   public doorFRAngle: number = 0;
   public hoodOpen: boolean = false;
   public trunkOpen: boolean = false;
+  public roofOpen: boolean = false;
+  public engineHatchOpen: boolean = false;
+  public headlightsOn: boolean = false;
+  public headlightPopProgress: number = 0;
   public hoodAngle: number = 0;
   public trunkAngle: number = 0;
+  public engineHatchAngle: number = 0;
+  private roofOpenProgress: number = 0;
+  private roofBaseZ: number = 0;
   private autoCloseTimerFL: number = 0;
 
   // Tuned driving parameters (per vehicle class)
@@ -314,6 +389,11 @@ export class DrivableCar {
 
   private pitchVel: number = 0;
   private rollVel: number = 0;
+  public crashRoll: number = 0;
+  private crashRollVel: number = 0;
+  private crashPitch: number = 0;
+  private crashPitchVel: number = 0;
+  public isRolledOver: boolean = false;
   private prevSpeed: number = 0;
   public isFallen: boolean = false;
   private abandonedInMotion: boolean = false;
@@ -321,8 +401,8 @@ export class DrivableCar {
   private fallSide: number = -1;
 
   private readonly wheelRadius: number;
-  private readonly wheelBase: number;
-  private readonly trackHalfWidth: number;
+  public readonly wheelBase: number;
+  public readonly trackHalfWidth: number;
   public readonly halfWidth: number;
   public readonly halfLength: number;
   private readonly collisionRadius: number;
@@ -346,6 +426,13 @@ export class DrivableCar {
   private doorFRPivot: THREE.Object3D | null = null;
   private hoodPivot: THREE.Object3D | null = null;
   private trunkPivot: THREE.Object3D | null = null;
+  private engineHatchPivot: THREE.Object3D | null = null;
+  private engineHatchStruts: { mesh: THREE.Object3D; baseLocal: THREE.Vector3; attachHatch: THREE.Vector3 }[] = [];
+  private roofPivot: THREE.Object3D | null = null;
+  private roofCanopy: THREE.Object3D | null = null;
+  private roofRearGreenhouse: THREE.Object3D | null = null;
+  private roofFoldedStack: THREE.Object3D | null = null;
+  private doorWindowDrops: THREE.Object3D[] = [];
   private frontClipMesh: THREE.Object3D | null = null;
   private rearClipMesh: THREE.Object3D | null = null;
   private frontBumperMesh: THREE.Object3D | null = null;
@@ -364,6 +451,8 @@ export class DrivableCar {
       blinker: null, blinkerMat: null, damage: 0, state: 0
     }
   };
+  private popupHeadlights: { obj: THREE.Object3D; baseRotX: number; liftAngle: number }[] = [];
+  private headlightBeams: THREE.Mesh[] = [];
   private taillights: Record<HeadlightSide, { mesh: THREE.Mesh | null; mat: THREE.MeshStandardMaterial | null }> = {
     left: { mesh: null, mat: null },
     right: { mesh: null, mat: null }
@@ -435,6 +524,26 @@ export class DrivableCar {
       else if (child.name === 'doorFR') this.doorFRPivot = child;
       else if (child.name === 'hoodPivot') this.hoodPivot = child;
       else if (child.name === 'trunkPivot') this.trunkPivot = child;
+      else if (child.name === 'engineHatchPivot') this.engineHatchPivot = child;
+      else if (child.name.startsWith('engineHatchStrut_')) {
+        const b = child.userData?.baseLocal;
+        const a = child.userData?.attachHatch;
+        const baseLocal = b ? new THREE.Vector3(b.x, b.y, b.z) : child.position.clone();
+        const attachHatch = a ? new THREE.Vector3(a.x, a.y, a.z) : new THREE.Vector3(baseLocal.x, 0.05, -0.58);
+        this.engineHatchStruts.push({ mesh: child, baseLocal, attachHatch });
+      }
+      else if (child.name === 'roofPivot') {
+        this.roofPivot = child;
+        this.roofBaseZ = child.position.z;
+      } else if (child.name === 'roofCanopy') {
+        this.roofCanopy = child;
+      } else if (child.name === 'roofRearGreenhouse') {
+        this.roofRearGreenhouse = child;
+      } else if (child.name === 'roofFoldedStack') {
+        this.roofFoldedStack = child;
+      } else if (child.name === 'doorWindowDrop') {
+        this.doorWindowDrops.push(child);
+      }
       else if (child.name === 'frontClip') this.frontClipMesh = child;
       else if (child.name === 'rearClip') this.rearClipMesh = child;
       else if (child.name === 'frontBumper') {
@@ -478,23 +587,26 @@ export class DrivableCar {
       else if (child.name === 'wheelHubRL') this.wheelHubs.RL = child;
       else if (child.name === 'wheelHubRR') this.wheelHubs.RR = child;
       else if (child.name.startsWith('wheel')) this.wheels.push(child);
-      else if (child.name.startsWith('headlight_') && (child as THREE.Mesh).isMesh) {
-        const side: HeadlightSide = child.position.x >= 0 ? 'left' : 'right';
+      else if (child.name.startsWith('popupHeadlight_')) {
+        const lift = typeof child.userData?.popupLiftAngle === 'number' ? child.userData.popupLiftAngle : 0.72;
+        this.popupHeadlights.push({ obj: child, baseRotX: child.rotation.x, liftAngle: lift });
+      } else if (child.name.startsWith('headlight_') && (child as THREE.Mesh).isMesh) {
+        const side = this.getLampSide(child);
         const mesh = child as THREE.Mesh;
         this.headlights[side].mesh = mesh;
         this.headlights[side].mat = mesh.material as THREE.MeshStandardMaterial;
       } else if (child.name.startsWith('headlightBezel_')) {
-        const side: HeadlightSide = child.position.x >= 0 ? 'left' : 'right';
+        const side = this.getLampSide(child);
         this.headlights[side].bezel = child;
         this.headlights[side].bezelBasePos.copy(child.position);
         this.headlights[side].bezelBaseRot.copy(child.rotation);
       } else if (child.name.startsWith('headlightBlinker_') && (child as THREE.Mesh).isMesh) {
-        const side: HeadlightSide = child.position.x >= 0 ? 'left' : 'right';
+        const side = this.getLampSide(child);
         const mesh = child as THREE.Mesh;
         this.headlights[side].blinker = mesh;
         this.headlights[side].blinkerMat = mesh.material as THREE.MeshStandardMaterial;
       } else if (child.name.startsWith('taillight') && (child as THREE.Mesh).isMesh) {
-        const side: HeadlightSide = child.position.x >= 0 ? 'left' : 'right';
+        const side = this.getLampSide(child);
         const mesh = child as THREE.Mesh;
         this.taillights[side] = {
           mesh,
@@ -506,7 +618,22 @@ export class DrivableCar {
       }
     });
 
+    // Wrap 4-wheeler chassis + wheel hubs inside a terrain-aligned frame so wheels
+    // stay centered in their wheel arches on steep mountain slopes while carBody rolls/pitches independently.
+    if (!this.isTwoWheeler()) {
+      const frame = new THREE.Group();
+      frame.name = 'terrainFrame';
+      const existingChildren = [...this.group.children];
+      for (let i = 0; i < existingChildren.length; i++) {
+        frame.add(existingChildren[i]);
+      }
+      this.group.add(frame);
+      this.terrainFrame = frame;
+    }
+
     this.bindInput();
+    this.buildHeadlightBeams();
+    this.syncHeadlightMaterials();
 
     if (this.isTwoWheeler() && this.kickstandPivot) {
       this.kickstandPivot.rotation.set(0.32, 0, 0.38);
@@ -523,6 +650,94 @@ export class DrivableCar {
 
   public isTwoWheeler(): boolean {
     return this.bodyType === 'motorcycle' || this.bodyType === 'sportbike';
+  }
+
+  private getLampSide(obj: THREE.Object3D): HeadlightSide {
+    let x = 0;
+    let cur: THREE.Object3D | null = obj;
+    while (cur && cur !== this.group) {
+      x += cur.position.x;
+      cur = cur.parent;
+    }
+    return x >= 0 ? 'left' : 'right';
+  }
+
+  private buildHeadlightBeams() {
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xFEF9C3,
+      transparent: true,
+      opacity: 0.11,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide
+    });
+    const beamLen = 4.6;
+    const beamGeo = new THREE.ConeGeometry(0.58, beamLen, 14, 1, true);
+    beamGeo.translate(0, -beamLen * 0.5, 0);
+    beamGeo.rotateX(-Math.PI / 2);
+
+    const sides: HeadlightSide[] = this.isTwoWheeler() ? ['left'] : ['left', 'right'];
+    sides.forEach((side) => {
+      const slot = this.headlights[side];
+      if (!slot.mesh) return;
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.name = `headlightBeam_${side}`;
+      beam.visible = false;
+      beam.position.set(0, 0, 0.04);
+      beam.rotation.x = 0.09;
+      if (this.popupHeadlights.length > 0) {
+        // Compensate for the popped-up pod's upward pitch so low-beams aim slightly down onto the road!
+        const popNetTilt = this.popupHeadlights[0].baseRotX - this.popupHeadlights[0].liftAngle;
+        beam.position.set(0, -0.005, 0.03);
+        beam.rotation.x = -popNetTilt + 0.12;
+      }
+      slot.mesh.add(beam);
+      this.headlightBeams.push(beam);
+    });
+  }
+
+  public hasPopupHeadlights(): boolean {
+    return this.popupHeadlights.length > 0;
+  }
+
+  public setHeadlightsOn(on: boolean) {
+    this.settledIdleFrames = 0;
+    this.headlightsOn = on;
+    this.syncHeadlightMaterials();
+  }
+
+  public toggleHeadlights(): boolean {
+    this.setHeadlightsOn(!this.headlightsOn);
+    return this.headlightsOn;
+  }
+
+  private syncHeadlightMaterials() {
+    const hasPopup = this.popupHeadlights.length > 0;
+    const popupGlow = hasPopup ? Math.max(0, Math.min(1, (this.headlightPopProgress - 0.35) / 0.55)) : 1;
+    const beamActive = this.headlightsOn && (!hasPopup || this.headlightPopProgress > 0.55);
+
+    (['left', 'right'] as HeadlightSide[]).forEach((side, idx) => {
+      const slot = this.headlights[side];
+      if (slot.mat) {
+        if (slot.state === 2) {
+          slot.mat.emissiveIntensity = 0;
+        } else if (slot.state === 1) {
+          slot.mat.emissiveIntensity = this.headlightsOn ? 0.38 * popupGlow : 0.04;
+        } else if (this.headlightsOn) {
+          slot.mat.color.setHex(0xFEFCE8);
+          slot.mat.emissive.setHex(0xFEF08A);
+          slot.mat.emissiveIntensity = 2.0 * popupGlow;
+        } else {
+          slot.mat.color.setHex(0xE2E8F0);
+          slot.mat.emissive.setHex(0xFEF08A);
+          slot.mat.emissiveIntensity = 0.08;
+        }
+      }
+      const beam = this.headlightBeams[idx];
+      if (beam) {
+        beam.visible = beamActive && slot.state < 2;
+      }
+    });
   }
 
   private bindInput() {
@@ -649,6 +864,40 @@ export class DrivableCar {
     return this.trunkOpen;
   }
 
+  public hasOpenableRoof(): boolean {
+    return this.roofPivot !== null;
+  }
+
+  public hasEngineHatch(): boolean {
+    return this.engineHatchPivot !== null;
+  }
+
+  public setEngineHatchOpen(open: boolean) {
+    if (!this.engineHatchPivot) return;
+    this.settledIdleFrames = 0;
+    this.engineHatchOpen = open;
+  }
+
+  public toggleEngineHatch(): boolean {
+    if (!this.engineHatchPivot) return false;
+    this.settledIdleFrames = 0;
+    this.engineHatchOpen = !this.engineHatchOpen;
+    return this.engineHatchOpen;
+  }
+
+  public setRoofOpen(open: boolean) {
+    if (!this.roofPivot) return;
+    this.settledIdleFrames = 0;
+    this.roofOpen = open;
+  }
+
+  public toggleRoof(): boolean {
+    if (!this.roofPivot) return false;
+    this.settledIdleFrames = 0;
+    this.roofOpen = !this.roofOpen;
+    return this.roofOpen;
+  }
+
   /**
    * Exact 2D distance from a world point (wx, wz) to this vehicle's oriented bounding box surface.
    */
@@ -665,28 +914,32 @@ export class DrivableCar {
   }
 
   /**
-   * Determines which car compartment the player is standing next to: front hood, rear trunk/tailgate, or side doors.
+   * Determines which car compartment the player is standing next to: front hood, rear engine glass hatch (mid-engine), rear trunk/tailgate, or side doors.
    */
-  public getNearbyInteractZone(wx: number, wz: number): 'hood' | 'trunk' | 'doors' {
+  public getNearbyInteractZone(wx: number, wz: number): 'hood' | 'trunk' | 'engineHatch' | 'doors' {
     const dx = wx - this.position.x;
     const dz = wz - this.position.z;
     const c = Math.cos(this.heading);
     const s = Math.sin(this.heading);
     const localX = dx * c - dz * s;
     const localZ = dx * s + dz * c;
-    if (localZ > this.halfLength * 0.65 && Math.abs(localX) < this.halfWidth * 1.45) {
+    if (localZ > this.halfLength * 0.58 && Math.abs(localX) < this.halfWidth * 1.45) {
       return 'hood';
     }
     if (localZ < -this.halfLength * 0.65 && Math.abs(localX) < this.halfWidth * 1.45) {
       return 'trunk';
     }
+    if (this.engineHatchPivot && localZ >= -this.halfLength * 0.65 && localZ < -0.32 && Math.abs(localX) < this.halfWidth * 1.6) {
+      return 'engineHatch';
+    }
     return 'doors';
   }
 
-  public toggleZoneAt(wx: number, wz: number): { zone: 'hood' | 'trunk' | 'doors'; opened: boolean } {
+  public toggleZoneAt(wx: number, wz: number): { zone: 'hood' | 'trunk' | 'engineHatch' | 'doors'; opened: boolean } {
     const zone = this.getNearbyInteractZone(wx, wz);
     if (zone === 'hood') return { zone, opened: this.toggleHood() };
     if (zone === 'trunk') return { zone, opened: this.toggleTrunk() };
+    if (zone === 'engineHatch') return { zone, opened: this.toggleEngineHatch() };
     return { zone, opened: this.toggleDoors() };
   }
 
@@ -924,7 +1177,23 @@ export class DrivableCar {
    */
   public repair(): boolean {
     this.settledIdleFrames = 0;
-    if (!this.hasDamage()) return false;
+    const hadRoll = Math.abs(this.crashRoll) > 0.01 || this.isRolledOver;
+    this.crashRoll = 0;
+    this.crashRollVel = 0;
+    this.crashPitch = 0;
+    this.crashPitchVel = 0;
+    this.isRolledOver = false;
+    this.lateralSpeed = 0;
+    this.slipAngle = 0;
+    this.isDrifting = false;
+    this.driftIntensity = 0;
+    this.brakingHard = false;
+    if (this.terrainFrame) {
+      this.terrainFrame.rotation.z = this.terrainRollSmooth;
+      this.terrainFrame.rotation.x = this.terrainPitchSmooth;
+      this.terrainFrame.position.y = 0;
+    }
+    if (!this.hasDamage() && !hadRoll) return false;
 
     this.damage = 0;
     this.zoneDamage.front = 0;
@@ -964,9 +1233,9 @@ export class DrivableCar {
       this.headlightState[side] = 0;
       if (slot.mat) {
         slot.mat.map = null;
-        slot.mat.color.setHex(0xFEF9C3);
+        slot.mat.color.setHex(this.headlightsOn ? 0xFEFCE8 : 0xE2E8F0);
         slot.mat.emissive.setHex(0xFEF08A);
-        slot.mat.emissiveIntensity = 0.85;
+        slot.mat.emissiveIntensity = this.headlightsOn ? 2.0 : 0.08;
         slot.mat.roughness = 0.15;
         slot.mat.needsUpdate = true;
       }
@@ -1112,7 +1381,7 @@ export class DrivableCar {
           if (crackedTex) slot.mat.map = crackedTex;
           slot.mat.color.setHex(0xCBD5E1);
           slot.mat.emissive.setHex(0xFDE68A);
-          slot.mat.emissiveIntensity = 0.24;
+          slot.mat.emissiveIntensity = this.headlightsOn ? 0.38 : 0.03;
           slot.mat.roughness = 0.45;
           slot.mat.needsUpdate = true;
         }
@@ -1169,16 +1438,23 @@ export class DrivableCar {
     const isAtRest =
       !this.isOccupied &&
       Math.abs(this.speed) < 0.002 &&
+      Math.abs(this.lateralSpeed) < 0.005 &&
       Math.abs(this.impactVelX) < 0.002 &&
       Math.abs(this.impactVelZ) < 0.002 &&
       Math.abs(this.impactAngVel) < 0.002 &&
       Math.abs(this.heaveVel) < 0.002 &&
       Math.abs(this.pitchVel) < 0.002 &&
       Math.abs(this.rollVel) < 0.002 &&
+      Math.abs(this.crashRollVel) < 0.002 &&
+      Math.abs(this.crashPitchVel) < 0.002 &&
       Math.abs(this.throttleInput) < 0.01 &&
       Math.abs(this.brakeInput) < 0.01 &&
       (!this.abandonedInMotion || (this.isFallen && !this.isBeingPickedUp && Math.abs(this.suspRoll - this.fallSide * 1.28) < 0.03 && Math.abs(this.rollVel) < 0.02)) &&
+      (!this.isFallen || this.isBeingPickedUp || (Math.abs(this.suspRoll - this.fallSide * 1.28) < 0.03 && Math.abs(this.rollVel) < 0.02)) &&
       this.autoCloseTimerFL <= 0 &&
+      Math.abs(this.roofOpenProgress - (this.roofOpen ? 1 : 0)) < 0.005 &&
+      Math.abs(this.headlightPopProgress - (this.headlightsOn ? 1 : 0)) < 0.005 &&
+      Math.abs(this.engineHatchAngle - (this.engineHatchOpen ? 0.88 : 0)) < 0.005 &&
       !this.smokeGroup?.visible &&
       !this.shatterGroup?.visible;
     if (isAtRest) {
@@ -1203,9 +1479,10 @@ export class DrivableCar {
     const effectiveMaxFwd = this.maxForwardSpeed * (1 - 0.38 * (this.damage * 0.01));
 
     // 1. Progressive Throttle, Torque Curve, Braking, Coasting & Aerodynamic Drag
-    const wantThrottle = this.isOccupied && this.keys.w && !this.keys.space && this.speed >= -0.25 ? 1 : 0;
+    const canDrive = this.isOccupied && !this.isRolledOver;
+    const wantThrottle = canDrive && this.keys.w && !this.keys.space && this.speed >= -0.25 ? 1 : 0;
     const wantBrake = this.isOccupied && (this.keys.space || (this.keys.s && this.speed > 0.25) || (this.keys.w && this.speed < -0.25)) ? 1 : 0;
-    const wantReverse = this.isOccupied && this.keys.s && !this.keys.space && this.speed <= 0.25 ? 1 : 0;
+    const wantReverse = canDrive && this.keys.s && !this.keys.space && this.speed <= 0.25 ? 1 : 0;
 
     this.throttleInput += (wantThrottle - this.throttleInput) * Math.min(1.0, (wantThrottle > 0 ? 12.0 : 10.0) * dt);
     this.brakeInput += (wantBrake - this.brakeInput) * Math.min(1.0, (wantBrake > 0 ? 9.5 : 10.0) * dt);
@@ -1250,21 +1527,27 @@ export class DrivableCar {
 
     // 2. Speed-Sensitive Progressive Steering (A: +steerAngle Left, D: -steerAngle Right)
     const absSpeed = Math.abs(this.speed);
-    let steerInput = this.isOccupied ? ((this.keys.a ? 1 : 0) - (this.keys.d ? 1 : 0)) : 0;
+    const offroadNow = isOffroadSurface ? isOffroadSurface(this.position.x, this.position.z) : false;
+    this.onGroundSurface = offroadNow ? 'offroad' : 'asphalt';
+    const surfaceGripMult = offroadNow ? 0.68 : 1.0;
+
+    let steerInput = canDrive ? ((this.keys.a ? 1 : 0) - (this.keys.d ? 1 : 0)) : 0;
     if (isMoto && !this.isOccupied && this.abandonedInMotion && !this.isFallen) {
       // Unstable front fork wobble/drift as an abandoned moving bike loses gyroscopic balance
       const instability = Math.max(0, Math.min(1, 1.0 - absSpeed / 6.5));
       steerInput = -this.fallSide * 0.24 * instability;
     }
-    const gripSteerLimit = Math.atan((this.maxLatAccel * this.wheelBase) / (absSpeed * absSpeed + 2.2));
+    // Slightly looser steering authority while sliding so players can smoothly counter-steer & hold drifts
+    const driftSteerBonus = !isMoto && this.isDrifting ? 1.24 : 1.0;
+    const gripSteerLimit = Math.atan((this.maxLatAccel * surfaceGripMult * driftSteerBonus * this.wheelBase) / (absSpeed * absSpeed + 2.2));
     const effectiveMaxSteer = Math.min(this.maxSteerAngle, gripSteerLimit);
     const targetSteer = steerInput * effectiveMaxSteer;
 
     const speedNormSteer = Math.min(1.0, absSpeed / Math.max(1, this.maxForwardSpeed));
     const isReturning = steerInput === 0 || Math.sign(steerInput) !== Math.sign(this.steerAngle);
     const activeSteerRate = isReturning
-      ? this.steerReturnRate
-      : this.steerRate * (1.0 - 0.52 * speedNormSteer);
+      ? this.steerReturnRate * (this.isDrifting ? 1.3 : 1.0)
+      : this.steerRate * (1.0 - 0.48 * speedNormSteer);
     const maxSteerDelta = activeSteerRate * dt;
     const steerDiff = targetSteer - this.steerAngle;
     if (Math.abs(steerDiff) <= maxSteerDelta) {
@@ -1273,19 +1556,53 @@ export class DrivableCar {
       this.steerAngle += Math.sign(steerDiff) * maxSteerDelta;
     }
 
-    // 2b. Smooth Ackermann / Bicycle Yaw Dynamics + Crash Angular Spin
+    // 2b. Arcade-Sim Bicycle Yaw + Real Lateral Slip / Drift Physics
+    const handbrakeActive = !isMoto && canDrive && this.keys.space;
+    const hardServiceBrake = canDrive && !this.keys.space && this.keys.s && this.speed > 11.5;
+    this.brakingHard = canDrive && !this.isRolledOver && (
+      (this.keys.space && absSpeed > 7.0) ||
+      (this.keys.s && this.speed > 11.5)
+    );
+
     let targetYawRate = 0;
     if (absSpeed > 0.12) {
-      const handbrakeSlip = !isMoto && this.keys.space && absSpeed > 3.5 ? 1.32 : 1.0;
+      const handbrakeSlip = handbrakeActive && absSpeed > 7.0
+        ? (Math.abs(steerInput) > 0.05 ? 1.52 : 1.08)
+        : (hardServiceBrake && Math.abs(steerInput) > 0.05 ? 1.18 : 1.0);
       const fallenYawDamp = isMoto && this.isFallen ? Math.max(0.15, 1.0 - Math.abs(this.suspRoll) / 1.45) : 1.0;
       targetYawRate = (this.speed / this.wheelBase) * Math.tan(this.steerAngle) * handbrakeSlip * fallenYawDamp;
     }
-    const yawResp = isMoto ? 7.5 : 9.0;
+    const yawResp = isMoto ? 7.5 : (handbrakeActive ? 10.5 : (this.isDrifting ? 7.2 : 9.4));
     this.yawVel += (targetYawRate - this.yawVel) * Math.min(1.0, yawResp * dt);
+
+    // Gentle drift angular stability assist so cars hold rewarding slides without uncontrollable spinouts
+    if (!isMoto && Math.abs(this.lateralSpeed) > 2.0 && Math.abs(steerInput) < 0.1 && !handbrakeActive) {
+      this.yawVel *= Math.max(0, 1 - 3.8 * dt);
+    }
+
     const yawRate = this.yawVel;
-    this.heading += yawRate * dt;
+    const dHeading = yawRate * dt;
+    this.heading += dHeading;
+
+    // Exact rigid-body velocity rotation into the new heading frame (produces authentic outward tail swing!)
+    if (Math.abs(dHeading) > 1e-6) {
+      const cosD = Math.cos(dHeading);
+      const sinD = Math.sin(dHeading);
+      const newFwd = this.speed * cosD + this.lateralSpeed * sinD;
+      const newLat = -this.speed * sinD + this.lateralSpeed * cosD;
+      this.speed = newFwd;
+      this.lateralSpeed = newLat;
+    }
+
     if (Math.abs(this.impactAngVel) > 0.005) {
-      this.heading += this.impactAngVel * dt;
+      const dImp = this.impactAngVel * dt;
+      this.heading += dImp;
+      const cosI = Math.cos(dImp);
+      const sinI = Math.sin(dImp);
+      const nFwd = this.speed * cosI + this.lateralSpeed * sinI;
+      const nLat = -this.speed * sinI + this.lateralSpeed * cosI;
+      this.speed = nFwd;
+      this.lateralSpeed = nLat;
       const angDecel = 7.2 * dt;
       if (Math.abs(this.impactAngVel) <= angDecel) this.impactAngVel = 0;
       else this.impactAngVel -= Math.sign(this.impactAngVel) * angDecel;
@@ -1293,15 +1610,65 @@ export class DrivableCar {
       this.impactAngVel = 0;
     }
 
-    // 3. Integrate XZ Movement (Drive + Crash Drag-Away Slide) & Resolve Collisions
+    // Dynamic tire lateral grip: planted on everyday turns; breaks loose ONLY at high speed or immediate hard braking
+    const highSpeedDriftFloor = Math.max(12.5, this.maxForwardSpeed * 0.64);
+    const rawLatAccel = Math.abs(this.speed * yawRate);
+    const slipThreshold = this.maxLatAccel * surfaceGripMult * (isMoto ? 1.05 : 0.90);
+    const overLimit = rawLatAccel > slipThreshold && absSpeed > highSpeedDriftFloor;
+    let latGrip = 20.0 * surfaceGripMult;
+    if (handbrakeActive && absSpeed > 7.0) {
+      latGrip = Math.abs(steerInput) > 0.05 ? 2.25 : 4.6;
+    } else if (hardServiceBrake && Math.abs(steerInput) > 0.05) {
+      latGrip = 3.5;
+    } else if (overLimit) {
+      const excess = Math.min(1.0, (rawLatAccel - slipThreshold) / Math.max(2.0, this.maxLatAccel * 0.40));
+      latGrip = Math.max(3.4, 11.5 * surfaceGripMult - excess * 7.2);
+    } else if (absSpeed < 2.5) {
+      latGrip = 24.0;
+    }
+
+    // Extra subtle kick when initiating a handbrake turn at speed so powerslides feel snappy
+    if (!isMoto && handbrakeActive && absSpeed > 7.0 && Math.abs(steerInput) > 0.05) {
+      const kickDir = -Math.sign(steerInput);
+      this.lateralSpeed += kickDir * 3.6 * dt;
+    }
+
+    // Exponential damping (unconditionally stable) + safe clamp so slides never blow up
+    this.lateralSpeed *= Math.exp(-latGrip * dt);
+    if (Math.abs(this.lateralSpeed) < 0.015) this.lateralSpeed = 0;
+    else this.lateralSpeed = Math.max(-12.0, Math.min(12.0, this.lateralSpeed));
+
+    // Authentic tire scrub speed drag during sideways slides (gentle enough to sustain stylish drifts!)
+    this.slipAngle = absSpeed > 0.5 ? Math.atan2(this.lateralSpeed, Math.max(1.0, absSpeed)) : 0;
+    const absSlip = Math.abs(this.slipAngle);
+    if (absSlip > 0.18 && absSpeed > 5.0) {
+      const scrubDrag = Math.min(5.5, absSlip * (handbrakeActive ? 3.8 : 2.1)) * dt;
+      this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), scrubDrag);
+    }
+
+    // Normalize drift intensity (0..1) for skid marks, billowing smoke, tire screech audio & HUD LED
+    const latSlipRatio = absSpeed > 7.0 ? Math.max(0, (Math.abs(this.lateralSpeed) - 2.1) / 4.0) : 0;
+    const overLimitRatio = overLimit ? Math.min(1.0, (rawLatAccel - slipThreshold) / 3.2) : 0;
+    const brakeLockRatio = this.brakingHard
+      ? Math.min(1.0, Math.max(0, (absSpeed - 6.5) / 9.5)) * (handbrakeActive ? 1.0 : 0.72)
+      : 0;
+    const targetDriftIntensity = Math.min(1.0, Math.max(latSlipRatio, overLimitRatio * 0.85, brakeLockRatio));
+    const intensityRate = targetDriftIntensity > this.driftIntensity ? 14.0 : 7.5;
+    this.driftIntensity += (targetDriftIntensity - this.driftIntensity) * Math.min(1.0, intensityRate * dt);
+    if (this.driftIntensity < 0.03) this.driftIntensity = 0;
+    this.isDrifting = absSpeed > 7.0 && (Math.abs(this.lateralSpeed) > 2.2 || (overLimit && Math.abs(steerInput) > 0.05));
+
+    // 3. Integrate XZ Movement (Forward + Lateral Drift + Crash Drag-Away Slide) & Resolve Collisions
     const impactSpeedSq = this.impactVelX * this.impactVelX + this.impactVelZ * this.impactVelZ;
-    const isMoving = Math.abs(this.speed) > 0.01 || impactSpeedSq > 0.0004 || Math.abs(this.impactAngVel) > 0.01;
+    const isMoving = Math.abs(this.speed) > 0.01 || Math.abs(this.lateralSpeed) > 0.01 || impactSpeedSq > 0.0004 || Math.abs(this.impactAngVel) > 0.01;
 
     if (isMoving) {
       const fwdX = Math.sin(this.heading);
       const fwdZ = Math.cos(this.heading);
-      let nextX = this.position.x + (fwdX * this.speed + this.impactVelX) * dt;
-      let nextZ = this.position.z + (fwdZ * this.speed + this.impactVelZ) * dt;
+      const rightX = Math.cos(this.heading);
+      const rightZ = -Math.sin(this.heading);
+      let nextX = this.position.x + (fwdX * this.speed + rightX * this.lateralSpeed + this.impactVelX) * dt;
+      let nextZ = this.position.z + (fwdZ * this.speed + rightZ * this.lateralSpeed + this.impactVelZ) * dt;
 
       // Asphalt tire scrub friction decays crash slide/drag velocity realistically
       if (impactSpeedSq > 0.0004) {
@@ -1397,8 +1764,13 @@ export class DrivableCar {
             const intensity = Math.min(1, impactPower / 15.0);
             this.pitchVel += (fwdX * nx + fwdZ * nz) * intensity * 1.4;
             this.rollVel += (fwdX * nz - fwdZ * nx) * intensity * 1.4;
-            if (isMoto && !this.isOccupied && this.abandonedInMotion) {
+            if (isMoto && (impactPower > 3.5 || (!this.isOccupied && this.abandonedInMotion))) {
+              const sideAlign = fwdX * nz - fwdZ * nx;
+              this.fallSide = Math.abs(sideAlign) > 0.08 ? Math.sign(sideAlign) : (this.fallSide || -1);
               this.isFallen = true;
+              this.abandonedInMotion = true;
+              this.settledIdleFrames = 0;
+              this.rollVel += this.fallSide * Math.min(7.5, 2.5 + impactPower * 0.45);
             }
             if (this.crashSfxCooldown <= 0 && this.onCrash) {
               this.crashSfxCooldown = 0.18;
@@ -1492,25 +1864,66 @@ export class DrivableCar {
           other.impactVelZ += dvBz - cO * dvBFwd * 0.55;
           other.impactAngVel = Math.max(-5.5, Math.min(5.5, other.impactAngVel - (rCrossNB * j) * other.invInertia));
 
-          // Suspension jolt proportional to collision power
+          // Speed-gated impact lift & rollover physics:
+          // Low-speed impacts (< 6.0 m/s) keep vehicles upright with damage only;
+          // Medium/high-speed impacts lift partially or roll the vehicle based on speed, mass & side leverage.
           const impactPower = -relVn;
           const intensity = Math.min(1, impactPower / 14.0);
-          this.pitchVel += (fwdX * nx + fwdZ * nz) * intensity * 1.6;
-          this.rollVel += (fwdX * nz - fwdZ * nx) * intensity * 1.6;
-          this.heaveVel += intensity * 0.9;
-
-          other.pitchVel -= (sO * nx + cO * nz) * intensity * 1.6;
-          other.rollVel -= (sO * nz - cO * nx) * intensity * 1.6;
-          other.heaveVel += intensity * 0.9;
-
-          // Apply structural damage scaled by relative mass
           const scaleA = (2.0 * other.mass) / (this.mass + other.mass);
           const scaleB = (2.0 * this.mass) / (this.mass + other.mass);
+
+          if (impactPower >= 6.0) {
+            const liftFactor = Math.min(2.0, (impactPower - 6.0) / 5.5);
+            const applyImpactKick = (
+              car: DrivableCar,
+              cFwdX: number,
+              cFwdZ: number,
+              dirSign: number,
+              massScale: number
+            ) => {
+              if (car.isTwoWheeler()) return;
+              const sideAlign = cFwdX * nz - cFwdZ * nx;
+              const fwdAlign = cFwdX * nx + cFwdZ * nz;
+              const sideMag = Math.abs(sideAlign);
+              const rollDir = sideMag > 0.12 ? Math.sign(sideAlign) * dirSign : (dirSign >= 0 ? 1 : -1);
+              car.heaveVel += liftFactor * (1.85 + sideMag * 0.9) * massScale;
+              car.crashRollVel += rollDir * liftFactor * (2.6 + sideMag * 4.2) * massScale;
+              car.crashPitchVel += fwdAlign * dirSign * liftFactor * 1.9 * massScale;
+            };
+
+            applyImpactKick(this, fwdX, fwdZ, 1, scaleA);
+            applyImpactKick(other, sO, cO, -1, scaleB);
+          }
+
+          // Knock over two-wheelers realistically when struck by a car or heavy vehicle impact
+          const knockBikeOver = (
+            bike: DrivableCar,
+            bFwdX: number,
+            bFwdZ: number,
+            dirSign: number,
+            force: number
+          ) => {
+            if (!bike.isTwoWheeler() || bike.isBeingPickedUp) return;
+            const threshold = bike.isOccupied ? 3.2 : 1.8;
+            if (force < threshold) return;
+            // Tip the bike AWAY from the hitting vehicle along its local lateral axis
+            const sideAlign = bFwdX * nz - bFwdZ * nx;
+            const tipDir = Math.abs(sideAlign) > 0.08
+              ? Math.sign(sideAlign) * dirSign
+              : (bike.fallSide || -1);
+            bike.fallSide = tipDir >= 0 ? 1 : -1;
+            bike.isFallen = true;
+            bike.abandonedInMotion = true;
+            bike.settledIdleFrames = 0;
+            bike.rollVel += bike.fallSide * Math.min(8.5, 3.0 + force * 0.55);
+            bike.heaveVel += Math.min(2.2, Math.max(0, force - 1.5) * 0.14);
+          };
+          knockBikeOver(this, fwdX, fwdZ, 1, impactPower * Math.min(1.6, scaleA));
+          knockBikeOver(other, sO, cO, -1, impactPower * Math.min(1.6, scaleB));
+
+          // Apply structural damage scaled by relative mass
           const dmgA = this.applyImpactDamage(impactPower, contactX, contactZ, scaleA);
           other.applyImpactDamage(impactPower, contactX, contactZ, scaleB);
-          if (isMoto && !this.isOccupied && this.abandonedInMotion) {
-            this.isFallen = true;
-          }
 
           if (this.crashSfxCooldown <= 0 && this.onCrash && impactPower > 1.5) {
             this.crashSfxCooldown = 0.18;
@@ -1544,13 +1957,14 @@ export class DrivableCar {
     const negXAvgH = 0.5 * (hFL + hRL);
     const posXAvgH = 0.5 * (hFR + hRR);
 
-    // Longitudinal & lateral G-load transfer
+    // Longitudinal & lateral G-load transfer (includes sideways drift chassis roll!)
     const longAccel = dt > 0.0001 ? (this.speed - this.prevSpeed) / dt : 0;
-    const latAccel = this.speed * yawRate;
+    const latAccel = this.speed * yawRate + this.lateralSpeed * 1.4;
 
     const terrainPitch = Math.atan2(rearAvgH - frontAvgH, this.wheelBase);
-    const weightTransferPitch = -longAccel * (isMoto ? 0.0072 : 0.0038); // Pronounced fork dive on moto braking
-    const targetPitch = Math.max(-0.50, Math.min(0.50, terrainPitch + weightTransferPitch));
+    const weightTransferPitch = -longAccel * (isMoto ? 0.0072 : 0.0046); // Squat on accel, dive on braking
+    const targetBodyPitch = Math.max(-0.18, Math.min(0.18, weightTransferPitch));
+    const targetPitch = Math.max(-0.55, Math.min(0.55, terrainPitch + weightTransferPitch));
 
     let terrainRoll = 0;
     let cornerRoll = 0;
@@ -1582,9 +1996,10 @@ export class DrivableCar {
       }
     } else {
       terrainRoll = Math.atan2(posXAvgH - negXAvgH, tw * 2);
-      cornerRoll = latAccel * ((this.bodyType === 'suv' || this.bodyType === 'endeavour') ? 0.0046 : 0.0042); // Controlled anti-roll lean in corners
+      const isSuv = this.bodyType === 'suv' || this.bodyType === 'endeavour';
+      cornerRoll = Math.max(-0.18, Math.min(0.18, latAccel * (isSuv ? 0.0135 : 0.0105)));
     }
-    const maxRollLimit = (isMoto && this.isFallen) ? 1.45 : 0.50;
+    const maxRollLimit = (isMoto && this.isFallen) ? 1.45 : 0.55;
     const targetRoll = Math.max(-maxRollLimit, Math.min(maxRollLimit, terrainRoll + cornerRoll));
 
     // Gentle slope gravity effect & realistic offroad gravel/trail suspension chatter
@@ -1610,38 +2025,95 @@ export class DrivableCar {
       }
     }
 
-    // Sub-step spring-damper integration (2 substeps for crisp high-stiffness stability)
+    // Sub-step spring-damper integration (2 substeps for crisp stability + true airborne gravity)
     const subSteps = 2;
     const subDt = dt / subSteps;
+    const isAirborne = this.position.y > avgGroundY + 0.045;
     for (let s = 0; s < subSteps; s++) {
-      const heaveForce = this.springK * (avgGroundY - this.position.y) - this.damperC * this.heaveVel;
-      this.heaveVel += heaveForce * subDt;
+      if (this.position.y <= avgGroundY + 0.045) {
+        // Unilateral ground spring support (pushes up / damps contact, never glues car down in mid-air)
+        const heaveForce = this.springK * (avgGroundY - this.position.y) - this.damperC * this.heaveVel;
+        this.heaveVel += heaveForce * subDt;
+      } else {
+        // Free-fall gravity when wheels leave the ground over crests/bumps
+        this.heaveVel -= 13.5 * subDt;
+      }
       this.position.y += this.heaveVel * subDt;
 
-      const pitchForce = this.pitchK * (targetPitch - this.suspPitch) - this.pitchC * this.pitchVel;
-      this.pitchVel += pitchForce * subDt;
-      this.suspPitch += this.pitchVel * subDt;
+      if (isMoto) {
+        const pitchForce = this.pitchK * (targetPitch - this.suspPitch) - this.pitchC * this.pitchVel;
+        this.pitchVel += pitchForce * subDt;
+        this.suspPitch += this.pitchVel * subDt;
 
-      if (isMoto && this.isBeingPickedUp) {
-        // Driven directly by setPickupRoll() during human pickup animation
-      } else if (isMoto && this.isFallen) {
-        // Hard-body gravity tip-over onto pavement (accelerates under gravity, crisp ground impact)
-        this.rollVel += this.fallSide * 15.5 * Math.max(0.28, Math.abs(Math.sin(this.suspRoll)) + 0.25) * subDt;
-        this.suspRoll += this.rollVel * subDt;
-        const hardLimit = 1.28;
-        if (Math.abs(this.suspRoll) >= hardLimit) {
-          this.suspRoll = this.fallSide * hardLimit;
-          if (Math.abs(this.rollVel) > 0.9) {
-            this.rollVel = -this.rollVel * 0.22;
-            this.heaveVel -= 0.9;
-          } else {
-            this.rollVel = 0;
+        if (this.isBeingPickedUp) {
+          // Driven directly by setPickupRoll() during human pickup animation
+        } else if (this.isFallen) {
+          this.rollVel += this.fallSide * 15.5 * Math.max(0.28, Math.abs(Math.sin(this.suspRoll)) + 0.25) * subDt;
+          this.suspRoll += this.rollVel * subDt;
+          const hardLimit = 1.28;
+          if (Math.abs(this.suspRoll) >= hardLimit) {
+            this.suspRoll = this.fallSide * hardLimit;
+            if (Math.abs(this.rollVel) > 0.9) {
+              this.rollVel = -this.rollVel * 0.22;
+              this.heaveVel -= 0.9;
+            } else {
+              this.rollVel = 0;
+            }
           }
+        } else {
+          const rollForce = this.rollK * (targetRoll - this.suspRoll) - this.rollC * this.rollVel;
+          this.rollVel += rollForce * subDt;
+          this.suspRoll += this.rollVel * subDt;
         }
       } else {
-        const rollForce = this.rollK * (targetRoll - this.suspRoll) - this.rollC * this.rollVel;
+        // 4-wheeler: terrain slope tilts terrainFrame; body pitch/roll springs drive carBody independently
+        const slopeRate = isAirborne ? 1.8 : 11.0;
+        const clampedTerrainPitch = Math.max(-0.55, Math.min(0.55, terrainPitch));
+        const clampedTerrainRoll = Math.max(-0.55, Math.min(0.55, terrainRoll));
+        this.terrainPitchSmooth += (clampedTerrainPitch - this.terrainPitchSmooth) * Math.min(1, slopeRate * subDt);
+        this.terrainRollSmooth += (clampedTerrainRoll - this.terrainRollSmooth) * Math.min(1, slopeRate * subDt);
+
+        const bodyPitchGoal = isAirborne ? 0 : targetBodyPitch;
+        const bodyRollGoal = isAirborne ? 0 : cornerRoll;
+
+        const pitchForce = (this.pitchK * 0.72) * (bodyPitchGoal - this.bodySuspPitch) - (this.pitchC * 0.85) * this.pitchVel;
+        this.pitchVel += pitchForce * subDt;
+        this.bodySuspPitch += this.pitchVel * subDt;
+
+        const rollForce = (this.rollK * 0.62) * (bodyRollGoal - this.bodySuspRoll) - (this.rollC * 0.80) * this.rollVel;
         this.rollVel += rollForce * subDt;
-        this.suspRoll += this.rollVel * subDt;
+        this.bodySuspRoll += this.rollVel * subDt;
+
+        this.suspPitch = this.terrainPitchSmooth + this.bodySuspPitch;
+        this.suspRoll = this.terrainRollSmooth + this.bodySuspRoll;
+
+        // Impact lift & rollover angular integration (returns upright below tipping angle, rolls over past 0.68 rad)
+        const pitchRestore = -55.0 * this.crashPitch - 9.0 * this.crashPitchVel;
+        this.crashPitchVel += pitchRestore * subDt;
+        this.crashPitch += this.crashPitchVel * subDt;
+
+        const absRoll = Math.abs(this.crashRoll);
+        if (absRoll < 0.68) {
+          const uprightTorque = -42.0 * this.crashRoll - 7.5 * this.crashRollVel;
+          this.crashRollVel += uprightTorque * subDt;
+          this.crashRoll += this.crashRollVel * subDt;
+        } else {
+          const sign = Math.sign(this.crashRoll) || 1;
+          // Tip onto side (±PI/2) or roof (±PI) depending on angular momentum past 2.25 rad
+          const restAngle = absRoll > 2.25 ? sign * Math.PI : sign * (Math.PI * 0.5);
+          const tipTorque = 24.0 * (restAngle - this.crashRoll) - 4.2 * this.crashRollVel;
+          this.crashRollVel += tipTorque * subDt;
+          this.crashRoll += this.crashRollVel * subDt;
+          if (Math.abs(this.crashRoll) > Math.PI) {
+            this.crashRoll = sign * Math.PI;
+            this.crashRollVel = -this.crashRollVel * 0.2;
+          }
+          if (Math.abs(this.crashRoll - restAngle) < 0.04 && Math.abs(this.crashRollVel) < 0.15) {
+            this.crashRoll = restAngle;
+            this.crashRollVel = 0;
+          }
+        }
+        this.isRolledOver = Math.abs(this.crashRoll) > 0.75;
       }
     }
 
@@ -1655,13 +2127,27 @@ export class DrivableCar {
     this.group.position.copy(this.position);
     this.group.rotation.y = this.heading;
 
+    if (this.terrainFrame && !isMoto) {
+      this.terrainFrame.rotation.x = this.terrainPitchSmooth + this.crashPitch;
+      this.terrainFrame.rotation.z = this.terrainRollSmooth + this.crashRoll;
+      const rollLiftY =
+        Math.abs(Math.sin(this.crashRoll)) * (this.halfWidth * 0.72) +
+        Math.max(0, -Math.cos(this.crashRoll)) * (this.halfWidth * 1.15);
+      this.terrainFrame.position.y = rollLiftY;
+    }
+
     if (this.carBody) {
-      this.carBody.rotation.x = this.suspPitch;
-      this.carBody.rotation.z = this.suspRoll;
-      // Lift fallen motorcycle chassis so tires, footpegs, and handlebars rest ON the ground rather than clipping beneath it
-      this.carBody.position.y = isMoto
-        ? Math.max(0, (Math.abs(Math.sin(this.suspRoll)) - 0.12) * 0.26)
-        : 0;
+      if (isMoto) {
+        this.carBody.rotation.x = this.suspPitch;
+        this.carBody.rotation.z = this.suspRoll;
+        this.carBody.position.y = Math.max(0, (Math.abs(Math.sin(this.suspRoll)) - 0.12) * 0.26);
+      } else {
+        this.carBody.rotation.x = this.bodySuspPitch;
+        this.carBody.rotation.z = this.bodySuspRoll;
+        const targetHeave = Math.max(-0.10, Math.min(0.10, (avgGroundY - this.position.y) * 0.55));
+        this.bodyHeaveOffset += (targetHeave - this.bodyHeaveOffset) * Math.min(1, 14.0 * dt);
+        this.carBody.position.y = this.bodyHeaveOffset;
+      }
     }
 
     // Keep each tire planted on its own local elevation while body bounces on springs
@@ -1687,15 +2173,18 @@ export class DrivableCar {
         this.kickstandPivot.rotation.z += (standTargetZ - this.kickstandPivot.rotation.z) * Math.min(1.0, 12.0 * dt);
       }
     } else {
-      const setWheelTravel = (hub: THREE.Object3D | null, cornerH: number) => {
+      const sinTP = Math.sin(this.terrainPitchSmooth);
+      const sinTR = Math.sin(this.terrainRollSmooth);
+      const setWheelTravel = (hub: THREE.Object3D | null, cornerH: number, lx: number, lz: number) => {
         if (!hub) return;
-        const travelOffset = Math.max(-0.18, Math.min(0.22, cornerH - this.position.y));
+        const planeH = this.position.y - lz * sinTP + lx * sinTR;
+        const travelOffset = Math.max(-0.16, Math.min(0.16, cornerH - planeH));
         hub.position.y = this.wheelRadius + travelOffset;
       };
-      setWheelTravel(this.wheelHubs.FL, hFL);
-      setWheelTravel(this.wheelHubs.FR, hFR);
-      setWheelTravel(this.wheelHubs.RL, hRL);
-      setWheelTravel(this.wheelHubs.RR, hRR);
+      setWheelTravel(this.wheelHubs.FL, hFL, -tw, halfWB);
+      setWheelTravel(this.wheelHubs.FR, hFR, tw, halfWB);
+      setWheelTravel(this.wheelHubs.RL, hRL, -tw, -halfWB);
+      setWheelTravel(this.wheelHubs.RR, hRR, tw, -halfWB);
     }
 
     if (this.steerFL) this.steerFL.rotation.y = this.steerAngle;
@@ -1712,9 +2201,28 @@ export class DrivableCar {
       if (this.taillightDamage[side] >= 0.55) {
         tailMat.emissiveIntensity = 0.03;
       } else {
-        tailMat.emissiveIntensity = isBrakingOrReversing ? 1.8 : 0.25;
+        const runningGlow = this.headlightsOn ? 0.65 : 0.14;
+        tailMat.emissiveIntensity = isBrakingOrReversing ? 1.95 : runningGlow;
       }
     });
+
+    // 5b. Animate Pop-Up Headlights (Honda NSX) & sync headlight lens/beam glow
+    if (this.popupHeadlights.length > 0) {
+      const targetPop = this.headlightsOn ? 1 : 0;
+      const prevPop = this.headlightPopProgress;
+      this.headlightPopProgress += (targetPop - this.headlightPopProgress) * Math.min(1.0, 7.5 * dt);
+      if (Math.abs(targetPop - this.headlightPopProgress) < 0.002) {
+        this.headlightPopProgress = targetPop;
+      }
+      const p = this.headlightPopProgress;
+      for (let i = 0; i < this.popupHeadlights.length; i++) {
+        const slot = this.popupHeadlights[i];
+        slot.obj.rotation.x = slot.baseRotX - slot.liftAngle * p;
+      }
+      if (Math.abs(this.headlightPopProgress - prevPop) > 0.0005) {
+        this.syncHeadlightMaterials();
+      }
+    }
 
     // 6. Animate Hinged Front Doors (Boarding pulse + manual toggle + side-crash warp)
     if (this.autoCloseTimerFL > 0) {
@@ -1747,6 +2255,72 @@ export class DrivableCar {
 
     if (this.hoodPivot) this.hoodPivot.rotation.x = -this.hoodAngle;
     if (this.trunkPivot) this.trunkPivot.rotation.x = this.trunkAngle;
+
+    // 6b2. Animate Openable Rear Glass Engine Hatch + Telescoping Gas Struts (Honda NSX mid-engine)
+    if (this.engineHatchPivot) {
+      const targetHatch = this.engineHatchOpen ? 0.88 : 0;
+      this.engineHatchAngle += (targetHatch - this.engineHatchAngle) * doorLerp;
+      this.engineHatchPivot.rotation.x = this.engineHatchAngle;
+      const showStruts = this.engineHatchAngle > 0.04;
+      for (let i = 0; i < this.engineHatchStruts.length; i++) {
+        const s = this.engineHatchStruts[i];
+        s.mesh.visible = showStruts;
+        if (showStruts) {
+          const hx = s.attachHatch.x;
+          const hy = s.attachHatch.y;
+          const hz = s.attachHatch.z;
+          const cA = Math.cos(this.engineHatchAngle);
+          const sA = Math.sin(this.engineHatchAngle);
+          const tipX = this.engineHatchPivot.position.x + hx;
+          const tipY = this.engineHatchPivot.position.y + hy * cA - hz * sA;
+          const tipZ = this.engineHatchPivot.position.z + hy * sA + hz * cA;
+          const dx = tipX - s.baseLocal.x;
+          const dy = tipY - s.baseLocal.y;
+          const dz = tipZ - s.baseLocal.z;
+          const len = Math.max(0.02, Math.hypot(dx, dy, dz));
+          s.mesh.position.set(
+            (s.baseLocal.x + tipX) * 0.5,
+            (s.baseLocal.y + tipY) * 0.5,
+            (s.baseLocal.z + tipZ) * 0.5
+          );
+          s.mesh.scale.set(1, len, 1);
+          const dir = new THREE.Vector3(dx / len, dy / len, dz / len);
+          s.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+        }
+      }
+    }
+
+    // 6c. Animate Sliding/Folding Convertible & Panoramic Roof (when equipped)
+    if (this.roofPivot) {
+      const targetRoof = this.roofOpen ? 1 : 0;
+      this.roofOpenProgress += (targetRoof - this.roofOpenProgress) * Math.min(1.0, 6.5 * dt);
+      const p = this.roofOpenProgress;
+      this.roofPivot.position.z = this.roofBaseZ - 0.62 * p;
+      this.roofPivot.rotation.x = -0.10 * p;
+
+      if (this.roofCanopy) {
+        const closeFactor = Math.max(0.001, 1 - Math.min(1, p * 1.25));
+        this.roofCanopy.scale.set(1 - 0.08 * p, closeFactor, closeFactor);
+        this.roofCanopy.position.y = -0.46 * p;
+        this.roofCanopy.visible = p < 0.82;
+      }
+      if (this.roofRearGreenhouse) {
+        const rearClose = Math.max(0.001, 1 - Math.min(1, p * 1.35));
+        this.roofRearGreenhouse.scale.set(1, rearClose, 1);
+        this.roofRearGreenhouse.visible = p < 0.75;
+      }
+      if (this.roofFoldedStack) {
+        const stackT = Math.max(0, Math.min(1, (p - 0.25) / 0.75));
+        this.roofFoldedStack.visible = stackT > 0.02;
+        this.roofFoldedStack.scale.set(1, 0.25 + 0.75 * stackT, 0.4 + 0.6 * stackT);
+        this.roofFoldedStack.position.y = 0.74 + 0.12 * stackT;
+      }
+      for (let i = 0; i < this.doorWindowDrops.length; i++) {
+        this.doorWindowDrops[i].scale.y = Math.max(0.02, 1 - p);
+        this.doorWindowDrops[i].position.y = -0.03 * p;
+        this.doorWindowDrops[i].visible = p < 0.92;
+      }
+    }
 
     // 7. Pooled Engine-Bay Smoke Animation (Zero allocations; inactive when damage < 45%)
     if (this.smokeGroup && this.smokeGroup.visible) {

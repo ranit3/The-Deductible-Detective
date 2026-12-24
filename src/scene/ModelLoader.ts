@@ -6,6 +6,10 @@ import { createCarSedan } from './vehicles/SedanCar';
 import { createCarRuggedSUV } from './vehicles/RuggedSUV';
 import { createCarEndeavourSUV } from './vehicles/EndeavourSUV';
 import { createCarHatchback } from './vehicles/HatchbackCar';
+import { createCarMiniCooper } from './vehicles/MiniCooperCar';
+import { createCarHondaNSX } from './vehicles/HondaNSXCar';
+import { createAeroMirror, createSculptedHandle } from './vehicles/VehicleSculpt';
+import { optimizeVehicleHierarchy } from './vehicles/VehicleOptimizer';
 
 export interface ModelInstanceOptions {
   position?: THREE.Vector3 | [number, number, number];
@@ -258,37 +262,45 @@ export class ModelLoader {
       case 'park_bench':
         return this.createParkBench();
       case 'car_sedan':
-        return createCarSedan(this.getVehicleContext(), 'red');
+        return optimizeVehicleHierarchy(createCarSedan(this.getVehicleContext(), 'red'));
       case 'car_sedan_navy':
-        return createCarSedan(this.getVehicleContext(), 'navy');
+        return optimizeVehicleHierarchy(createCarSedan(this.getVehicleContext(), 'navy'));
       case 'car_sedan_cream':
-        return createCarSedan(this.getVehicleContext(), 'cream');
+        return optimizeVehicleHierarchy(createCarSedan(this.getVehicleContext(), 'cream'));
       case 'car_sedan_silver':
-        return createCarSedan(this.getVehicleContext(), 'silver');
+        return optimizeVehicleHierarchy(createCarSedan(this.getVehicleContext(), 'silver'));
       case 'car_suv_green':
-        return createCarRuggedSUV(this.getVehicleContext(), 'green');
+        return optimizeVehicleHierarchy(createCarRuggedSUV(this.getVehicleContext(), 'green'));
       case 'car_suv_white':
-        return createCarRuggedSUV(this.getVehicleContext(), 'white');
+        return optimizeVehicleHierarchy(createCarRuggedSUV(this.getVehicleContext(), 'white'));
       case 'car_suv_charcoal':
-        return createCarRuggedSUV(this.getVehicleContext(), 'charcoal');
+        return optimizeVehicleHierarchy(createCarRuggedSUV(this.getVehicleContext(), 'charcoal'));
       case 'car_endeavour_black':
-        return createCarEndeavourSUV(this.getVehicleContext(), 'black');
+        return optimizeVehicleHierarchy(createCarEndeavourSUV(this.getVehicleContext(), 'black'));
       case 'car_endeavour_red':
-        return createCarEndeavourSUV(this.getVehicleContext(), 'red');
+        return optimizeVehicleHierarchy(createCarEndeavourSUV(this.getVehicleContext(), 'red'));
       case 'car_endeavour_pearl':
-        return createCarEndeavourSUV(this.getVehicleContext(), 'pearl');
+        return optimizeVehicleHierarchy(createCarEndeavourSUV(this.getVehicleContext(), 'pearl'));
       case 'car_hatchback_mint':
-        return createCarHatchback(this.getVehicleContext(), 'mint');
+        return optimizeVehicleHierarchy(createCarHatchback(this.getVehicleContext(), 'mint'));
       case 'car_hatchback_yellow':
-        return createCarHatchback(this.getVehicleContext(), 'yellow');
+        return optimizeVehicleHierarchy(createCarHatchback(this.getVehicleContext(), 'yellow'));
       case 'car_hatchback_coral':
-        return createCarHatchback(this.getVehicleContext(), 'coral');
+        return optimizeVehicleHierarchy(createCarHatchback(this.getVehicleContext(), 'coral'));
+      case 'car_mini_sunny':
+        return optimizeVehicleHierarchy(createCarMiniCooper(this.getVehicleContext(), 'sunny'));
+      case 'car_mini_sage':
+        return optimizeVehicleHierarchy(createCarMiniCooper(this.getVehicleContext(), 'sage'));
+      case 'car_nsx_red':
+        return optimizeVehicleHierarchy(createCarHondaNSX(this.getVehicleContext(), 'red'));
+      case 'car_nsx_white':
+        return optimizeVehicleHierarchy(createCarHondaNSX(this.getVehicleContext(), 'white'));
       case 'bike_scrambler_crimson':
-        return this.createMotorcycle('crimson');
+        return optimizeVehicleHierarchy(this.createMotorcycle('crimson'));
       case 'bike_scrambler_slate':
-        return this.createMotorcycle('slate');
+        return optimizeVehicleHierarchy(this.createMotorcycle('slate'));
       case 'bike_sportbike_h2':
-        return this.createSportbikeH2();
+        return optimizeVehicleHierarchy(this.createSportbikeH2());
       case 'mailbox':
         return this.createMailbox();
       default:
@@ -918,36 +930,36 @@ export class ModelLoader {
       paintMat: new THREE.MeshStandardMaterial({
         color: paintHex,
         roughness: 0.18,
-        metalness: 0.48,
+        metalness: 0.28,
         envMapIntensity: 1.35
       }),
-      trimDarkMat: new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.7, metalness: 0.2 }),
-      claddingMat: new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.85, metalness: 0.08 }),
+      trimDarkMat: new THREE.MeshStandardMaterial({ color: 0x11161F, roughness: 0.65, metalness: 0.18 }),
+      claddingMat: new THREE.MeshStandardMaterial({ color: 0x1A202B, roughness: 0.78, metalness: 0.10 }),
       glassTintMat: new THREE.MeshStandardMaterial({
-        color: 0x1E293B,
-        roughness: 0.08,
+        color: 0x0E1726,
+        roughness: 0.06,
         metalness: 0.25,
-        envMapIntensity: 1.45,
+        envMapIntensity: 1.65,
         transparent: true,
-        opacity: 0.66
+        opacity: 0.74
       }),
       headlightMat: new THREE.MeshStandardMaterial({
-        color: 0xFEF9C3,
-        emissive: 0xFEF08A,
-        emissiveIntensity: 0.85,
-        roughness: 0.15
+        color: 0xFFFCE8,
+        emissive: 0xFEF3C7,
+        emissiveIntensity: 0.95,
+        roughness: 0.10
       }),
       brakeMat: new THREE.MeshStandardMaterial({
         color: 0xDC2626,
         emissive: 0xEF4444,
-        emissiveIntensity: 0.25,
-        roughness: 0.25
+        emissiveIntensity: 0.35,
+        roughness: 0.18
       }),
       amberMat: new THREE.MeshStandardMaterial({
         color: 0xF59E0B,
         emissive: 0xD97706,
-        emissiveIntensity: 0.35,
-        roughness: 0.25
+        emissiveIntensity: 0.42,
+        roughness: 0.18
       })
     };
   }
@@ -1049,15 +1061,18 @@ export class ModelLoader {
 
   private addVehicleUnderShadow(root: THREE.Group, width: number, length: number) {
     if (!ModelLoader.underShadowMat) {
-      ModelLoader.underShadowMat = new THREE.MeshBasicMaterial({
-        color: 0x09090B,
+      const shadowTex = Textures.createVehicleShadowTexture();
+      const matOpts: THREE.MeshBasicMaterialParameters = {
+        color: shadowTex ? 0xFFFFFF : 0x09090B,
         transparent: true,
-        opacity: 0.42,
+        opacity: shadowTex ? 0.88 : 0.42,
         depthWrite: false
-      });
+      };
+      if (shadowTex) matOpts.map = shadowTex;
+      ModelLoader.underShadowMat = new THREE.MeshBasicMaterial(matOpts);
     }
     const underShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, length),
+      new THREE.PlaneGeometry(width * 1.18, length * 1.14),
       ModelLoader.underShadowMat
     );
     underShadow.rotation.x = -Math.PI / 2;
@@ -1344,7 +1359,6 @@ export class ModelLoader {
     const rimMat = opts.rimMat ?? this.palette.metalChrome;
     const coilMat = new THREE.MeshStandardMaterial({ color: coilColor, roughness: 0.4, metalness: 0.3 });
     const barrelRadius = tireRadius * 0.65;
-    const spokeSpan = tireRadius * 1.06;
 
     // Rounded-shoulder LatheGeometry tire profile (smooth sidewalls, no boxy edges)
     const halfW = tireWidth * 0.5;
@@ -1360,7 +1374,29 @@ export class ModelLoader {
       new THREE.Vector2(tireRadius * 0.84, halfW * 0.99),
       new THREE.Vector2(barrelRadius * 0.98, halfW * 0.86)
     ];
-    const tireGeo = new THREE.LatheGeometry(tireProfile, 32);
+    const tireGeo = new THREE.LatheGeometry(tireProfile, 20);
+    // Shared geometries & materials across all 4 wheels so VehicleOptimizer batches cleanly
+    const barrelMat = new THREE.MeshStandardMaterial({ color: 0x11161F, roughness: 0.45, metalness: 0.55, side: THREE.DoubleSide });
+    const barrelGeo = new THREE.CylinderGeometry(barrelRadius, barrelRadius, tireWidth * 0.88, 16, 1, true);
+    barrelGeo.rotateZ(Math.PI / 2);
+    const backPlateGeo = new THREE.CircleGeometry(barrelRadius * 0.96, 14);
+    const lipGeo = new THREE.TorusGeometry(barrelRadius * 0.985, Math.max(0.013, tireRadius * 0.044), 6, 18);
+    lipGeo.rotateY(Math.PI / 2);
+    const spokeThick = Math.max(0.020, tireRadius * 0.072);
+    const spokeLen = barrelRadius * 1.94;
+    const spokeGeo = new THREE.BoxGeometry(0.026, spokeLen, spokeThick);
+    const centerCapGeo = new THREE.CylinderGeometry(tireRadius * 0.20, tireRadius * 0.22, 0.046, 12);
+    centerCapGeo.rotateZ(Math.PI / 2);
+    const badgeDotGeo = new THREE.CylinderGeometry(tireRadius * 0.09, tireRadius * 0.09, 0.052, 8);
+    badgeDotGeo.rotateZ(Math.PI / 2);
+    const lugGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.050, 5);
+    lugGeo.rotateZ(Math.PI / 2);
+    const rotorGeo = new THREE.CylinderGeometry(tireRadius * 0.50, tireRadius * 0.50, 0.032, 14);
+    rotorGeo.rotateZ(Math.PI / 2);
+    const caliperGeo = new THREE.BoxGeometry(0.062, tireRadius * 0.28, tireRadius * 0.18);
+    const strutGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.36, 6);
+    const coilGeo = new THREE.CylinderGeometry(0.062, 0.062, 0.22, 8);
+    const armGeo = new THREE.BoxGeometry(0.32, 0.045, 0.12);
 
     const wheelSpecs: Array<{ name: string; hubName: string; steerName?: string; x: number; y: number; z: number }> = [
       { name: 'wheelRL', hubName: 'wheelHubRL', x: -trackHalfWidth, y: tireRadius, z: -halfWheelBase },
@@ -1371,17 +1407,17 @@ export class ModelLoader {
 
     wheelSpecs.forEach(ws => {
       const dirSign = Math.sign(ws.x);
-      const strutRod = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.36, 8), this.palette.metalChrome);
+      const strutRod = new THREE.Mesh(strutGeo, this.palette.metalChrome);
       strutRod.position.set(ws.x - dirSign * 0.14, ws.y + 0.22, ws.z);
       strutRod.rotation.z = dirSign * 0.16;
       bodyGroup.add(strutRod);
 
-      const coilSpring = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.22, 10), coilMat);
+      const coilSpring = new THREE.Mesh(coilGeo, coilMat);
       coilSpring.position.set(ws.x - dirSign * 0.14, ws.y + 0.24, ws.z);
       coilSpring.rotation.z = dirSign * 0.16;
       bodyGroup.add(coilSpring);
 
-      const controlArm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.045, 0.12), trimDarkMat);
+      const controlArm = new THREE.Mesh(armGeo, trimDarkMat);
       controlArm.position.set(ws.x - dirSign * 0.22, ws.y - 0.02, ws.z);
       bodyGroup.add(controlArm);
 
@@ -1400,53 +1436,52 @@ export class ModelLoader {
       tire.castShadow = true;
       wheelPivot.add(tire);
 
-      const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(barrelRadius, barrelRadius, tireWidth + 0.01, 16),
-        trimDarkMat
-      );
-      barrel.rotation.z = Math.PI / 2;
+      // Open-ended inner dark alloy rim barrel so spokes, rotors & calipers show with true concave depth!
+      const barrel = new THREE.Mesh(barrelGeo, barrelMat);
       wheelPivot.add(barrel);
+
+      // Recessed inner dark wheel backplate behind brake rotor
+      const backPlate = new THREE.Mesh(backPlateGeo, trimDarkMat);
+      backPlate.rotation.y = dirSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+      backPlate.position.x = -dirSign * (tireWidth * 0.22);
+      wheelPivot.add(backPlate);
+
+      // Outer machined alloy rim lip ring for crisp deep-dish depth
+      const outerLip = new THREE.Mesh(lipGeo, rimMat);
+      outerLip.position.x = dirSign * (tireWidth * 0.43);
+      wheelPivot.add(outerLip);
 
       for (let s = 0; s < spokeCount; s++) {
         const angle = (s / spokeCount) * Math.PI * 2;
-        const spoke = new THREE.Mesh(
-          new THREE.BoxGeometry(tireWidth + 0.02, spokeSpan, 0.052),
-          rimMat
-        );
+        const spoke = new THREE.Mesh(spokeGeo, rimMat);
         spoke.rotation.x = angle;
+        spoke.position.x = dirSign * (tireWidth * 0.34);
         wheelPivot.add(spoke);
       }
 
-      const centerCap = new THREE.Mesh(
-        new THREE.CylinderGeometry(tireRadius * 0.23, tireRadius * 0.23, tireWidth + 0.03, 12),
-        rimMat
-      );
-      centerCap.rotation.z = Math.PI / 2;
+      // Recessed sculpted center hub cap + dark badge ring
+      const centerCap = new THREE.Mesh(centerCapGeo, rimMat);
+      centerCap.position.x = dirSign * (tireWidth * 0.35);
       wheelPivot.add(centerCap);
 
-      // 5 chrome lug nuts around hub cap
-      const lugGeo = new THREE.CylinderGeometry(0.015, 0.015, tireWidth + 0.036, 6);
+      const badgeDot = new THREE.Mesh(badgeDotGeo, trimDarkMat);
+      badgeDot.position.x = dirSign * (tireWidth * 0.355);
+      wheelPivot.add(badgeDot);
+
+      // 5 chrome lug nuts around recessed hub
       for (let l = 0; l < 5; l++) {
         const la = (l / 5) * Math.PI * 2;
         const lug = new THREE.Mesh(lugGeo, this.palette.metalChrome);
-        lug.rotation.z = Math.PI / 2;
-        lug.position.set(0, Math.cos(la) * tireRadius * 0.15, Math.sin(la) * tireRadius * 0.15);
+        lug.position.set(dirSign * (tireWidth * 0.355), Math.cos(la) * tireRadius * 0.14, Math.sin(la) * tireRadius * 0.14);
         wheelPivot.add(lug);
       }
 
-      // Stationary inner ventilated brake rotor disc & painted caliper
-      const rotor = new THREE.Mesh(
-        new THREE.CylinderGeometry(tireRadius * 0.52, tireRadius * 0.52, 0.035, 16),
-        this.palette.metalChrome
-      );
-      rotor.rotation.z = Math.PI / 2;
-      rotor.position.x = -dirSign * 0.03;
+      // Stationary inner ventilated brake rotor disc & painted caliper (visible behind spokes!)
+      const rotor = new THREE.Mesh(rotorGeo, this.palette.metalChrome);
+      rotor.position.x = dirSign * (tireWidth * 0.08);
 
-      const caliper = new THREE.Mesh(
-        new THREE.BoxGeometry(0.055, tireRadius * 0.28, tireRadius * 0.20),
-        coilMat
-      );
-      caliper.position.set(-dirSign * 0.03, tireRadius * 0.14, -tireRadius * 0.34);
+      const caliper = new THREE.Mesh(caliperGeo, coilMat);
+      caliper.position.set(dirSign * (tireWidth * 0.10), tireRadius * 0.14, -tireRadius * 0.32);
 
       if (ws.steerName) {
         const steerPivot = new THREE.Group();
@@ -1640,13 +1675,10 @@ export class ModelLoader {
       armrest.position.set(-sign * 0.09, doorH * 0.56, -doorLen * 0.52);
       pivot.add(armrest);
 
-      // Outer door handle
-      const handle = new THREE.Mesh(
-        new THREE.BoxGeometry(0.045, 0.042, 0.16),
-        opts.handleMat ?? this.palette.metalChrome
-      );
-      handle.position.set(sign * 0.03, doorH - 0.12, -doorLen + 0.18);
-      pivot.add(handle);
+      // Sculpted outer door handle in dark recessed pocket
+      const handleGrp = createSculptedHandle(sign, opts.handleMat ?? this.palette.metalChrome, trimDarkMat, 1.0);
+      handleGrp.position.set(sign * 0.025, doorH - 0.12, -doorLen + 0.19);
+      pivot.add(handleGrp);
 
       // Optional side molding / SUV lower cladding / Bureau gold stripe
       if (opts.moldingMat) {
@@ -1710,17 +1742,10 @@ export class ModelLoader {
 
       pivot.add(windowHolder);
 
-      // Wing Mirror mounted on the front corner of the door
-      const mirrorStem = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.05), trimDarkMat);
-      mirrorStem.position.set(sign * 0.09, doorH + 0.04, -0.16);
-      pivot.add(mirrorStem);
-
-      const mirrorHousing = opts.roundMirror
-        ? new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), opts.mirrorMat ?? paintMat)
-        : new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.11, 0.11), opts.mirrorMat ?? paintMat);
-      mirrorHousing.position.set(sign * 0.17, doorH + 0.06, -0.18);
-      mirrorHousing.castShadow = true;
-      pivot.add(mirrorHousing);
+      // Sculpted aerodynamic wing mirror mounted on the front corner of the door
+      const mirrorGrp = createAeroMirror(sign, trimDarkMat, opts.mirrorMat ?? paintMat, opts.roundMirror ? 0.96 : 1.05);
+      mirrorGrp.position.set(sign * 0.02, doorH + 0.01, -0.17);
+      pivot.add(mirrorGrp);
 
       bodyGroup.add(pivot);
     });

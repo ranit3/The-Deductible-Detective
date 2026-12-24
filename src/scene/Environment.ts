@@ -96,38 +96,16 @@ export class Environment {
       }
     }
 
-    // 5. Asphalt Road Grid (3 East-West Avenues & 3 North-South Streets)
-    const onEWRoad = x >= -33.0 && x <= 37.0 && (
-      (z >= 21.0 && z <= 27.0) ||
-      (z >= -9.5 && z <= -3.5) ||
-      (z >= -31.0 && z <= -25.0)
-    );
-    const onNSRoad = z >= -31.0 && z <= 27.0 && (
-      (x >= -33.0 && x <= -27.0) ||
-      (x >= 11.0 && x <= 17.0) ||
-      (x >= 31.0 && x <= 37.0)
-    );
-    if (onEWRoad || onNSRoad) {
-      return 0.03;
-    }
-
-    // 6. Raised Concrete Sidewalks around all 4 City Blocks & Outer Perimeter (1.6m collars)
-    // Skip East outer sidewalk opening at Oakridge Blvd exit (z in [21.0, 27.0])
-    const inNWWalk = x >= -27.0 && x <= 11.0 && z >= -3.5 && z <= 21.0 && (x <= -25.4 || x >= 9.4 || z <= -1.9 || z >= 19.4);
-    const inNEWalk = x >= 17.0 && x <= 31.0 && z >= -3.5 && z <= 21.0 && (x <= 18.6 || x >= 29.4 || z <= -1.9 || z >= 19.4);
-    const inSWWalk = x >= -27.0 && x <= 11.0 && z >= -25.0 && z <= -9.5 && (x <= -25.4 || x >= 9.4 || z <= -23.4 || z >= -11.1);
-    const inSEWalk = x >= 17.0 && x <= 31.0 && z >= -25.0 && z <= -9.5 && (x <= 18.6 || x >= 29.4 || z <= -23.4 || z >= -11.1);
+    // 5. East Oakridge Connector Road to Mountain Trailhead
     const onEastExitRoad = x >= 37.0 && x <= 47.0 && z >= 21.0 && z <= 27.0;
     if (onEastExitRoad) {
       return Math.max(0.03, this.mountain.getGroundHeight(x, z, currentY));
     }
 
-    const onOuterWalk = (
-      (x >= -34.6 && x <= 38.6 && (z >= 27.0 && z <= 28.6 || z >= -32.6 && z <= -31.0)) ||
-      (z >= -32.6 && z <= 28.6 && (x >= -34.6 && x <= -33.0 || (x >= 37.0 && x <= 38.6 && (z < 21.0 || z > 27.0))))
-    );
-    if (inNWWalk || inNEWalk || inSWWalk || inSEWalk || onOuterWalk) {
-      return 0.10;
+    // 6. Town Roadway Network (4-lane boulevards, 2-lane streets, curved corners & sidewalks)
+    const townH = this.town?.getGroundHeight(x, z);
+    if (townH !== null && townH !== undefined) {
+      return townH;
     }
 
     // 7. Mountain & Offroad Ridge Region outside the flat city meadow

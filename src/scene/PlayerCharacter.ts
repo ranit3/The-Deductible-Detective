@@ -46,12 +46,28 @@ export class PlayerCharacter {
   private pistolSlideMesh: THREE.Mesh | null = null;
   private pistolMuzzleAnchor: THREE.Object3D | null = null;
   public isPistolEquipped: boolean = false;
+  public isAiming: boolean = false;
+  public isInMissionBuilding: boolean = false;
   private pistolRecoil: number = 0;
+  private pistolAimPitch: number = 0;
+  private pistolAimYaw: number = 0;
+  private aimBlend: number = 0;
+  private hipFireHoldTimer: number = 0;
+  private aimSwayTime: number = 0;
+  private readonly _aimWorldDir = new THREE.Vector3();
+  private readonly _aimTargetWorld = new THREE.Vector3();
+  private readonly _aimLocalDir = new THREE.Vector3();
+  private readonly _aimShoulderPos = new THREE.Vector3();
+  private readonly _aimInvQuat = new THREE.Quaternion();
   private gripAnchorCache = new WeakMap<THREE.Object3D, { negX: THREE.Object3D | null; posX: THREE.Object3D | null }>();
   private shadowDisc: THREE.Mesh | null = null;
   private walkCycle: number = 0;
   private idleCycle: number = 0;
   private landingSquat: number = 0;
+  private turnRoll: number = 0;
+  private accelPitch: number = 0;
+  private prevHorizSpeed: number = 0;
+  private prevBodyYaw: number = 0;
   private isRidingMoto: boolean = false;
 
   // Position starts on porch in front of the bakery door (y: 0.10, z: -2.5)
@@ -95,340 +111,474 @@ export class PlayerCharacter {
   }
 
   /**
-   * Builds a finely proportioned (~1.60m tall, 0.36m shoulder width) Detective character
-   * with sculpted Lathe/Shape tailoring, natural skin tone, articulated knees & elbows,
-   * tailored trench coat lapels, pinched fedora, leather satchel, and forensic gear.
+   * Builds a finely proportioned (~1.48m tall, ~0.46m shoulder width) modern street-noir
+   * Detective character with a sculpted tailored dark wool field jacket over a heather
+   * crew tee, slim-fit indigo trousers, modern two-tone sneakers, seamless rounded shoulder/
+   * elbow/knee joints, layered swept-back espresso hair, sculpted hands, and expressive face.
    */
   private buildProceduralDetective(): THREE.Group {
     const root = new THREE.Group();
 
-    const matCoat = new THREE.MeshStandardMaterial({ color: 0x9A5B2C, roughness: 0.72, metalness: 0.04 });
-    const matCoatTrim = new THREE.MeshStandardMaterial({ color: 0x6E3B18, roughness: 0.68 });
-    const matHat = new THREE.MeshStandardMaterial({ color: 0x5C3317, roughness: 0.75 });
-    const matHatRibbon = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.5 });
-    const matSkin = new THREE.MeshStandardMaterial({ color: 0xE5B48A, roughness: 0.58 });
-    const matHair = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.85 });
-    const matShirt = new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.65 });
-    const matTie = new THREE.MeshStandardMaterial({ color: 0xB91C1C, roughness: 0.55 });
-    const matPants = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.82 });
-    const matShoes = new THREE.MeshStandardMaterial({ color: 0x171717, roughness: 0.38, metalness: 0.12 });
-    const matGlasses = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.2, metalness: 0.65 });
-    const matBrass = new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.28, metalness: 0.8 });
+    const matJacket = new THREE.MeshStandardMaterial({ color: 0x33475F, roughness: 0.76, metalness: 0.05 });
+    const matJacketDark = new THREE.MeshStandardMaterial({ color: 0x1E2C3D, roughness: 0.80, metalness: 0.06 });
+    const matAccent = new THREE.MeshStandardMaterial({ color: 0xBE123C, roughness: 0.54, metalness: 0.08 });
+    const matTee = new THREE.MeshStandardMaterial({ color: 0xE8ECF1, roughness: 0.84, metalness: 0.02 });
+    const matJeans = new THREE.MeshStandardMaterial({ color: 0x2B3E59, roughness: 0.86, metalness: 0.03 });
+    const matLeather = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.42, metalness: 0.14 });
+    const matSneakerUpper = new THREE.MeshStandardMaterial({ color: 0x26303D, roughness: 0.62, metalness: 0.06 });
+    const matSoleWhite = new THREE.MeshStandardMaterial({ color: 0xF1F5F9, roughness: 0.52, metalness: 0.02 });
+    const matSoleDark = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.75 });
+    const matSkin = new THREE.MeshStandardMaterial({ color: 0xDEB089, roughness: 0.56, metalness: 0.02 });
+    const matHair = new THREE.MeshStandardMaterial({ color: 0x221916, roughness: 0.82, metalness: 0.04 });
+    const matMetal = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.25, metalness: 0.85 });
+    const matGlasses = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.22, metalness: 0.68 });
+    const matBrass = new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.28, metalness: 0.82 });
+    const matSclera = new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.25 });
+    const matIris = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.18 });
+    const matMouth = new THREE.MeshStandardMaterial({ color: 0xA46952, roughness: 0.72 });
 
-    // --- 1. Sculpted Torso & Tailored Trench Coat (Pivots at waist y = 0.74m) ---
+    // Sculpted Pelvis / Hip Bridge (connects jacket hem cleanly to upper thighs)
+    const pelvis = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.128, 0.122, 0.14, 14),
+      matJeans
+    );
+    pelvis.scale.set(1.06, 1.0, 0.70);
+    pelvis.position.set(0, 0.67, 0);
+    pelvis.castShadow = true;
+    root.add(pelvis);
+
+    // --- 1. Sculpted Athletic Torso & Modern Open Field Jacket (Pivots at waist y = 0.72m) ---
     this.torsoPivot = new THREE.Group();
-    this.torsoPivot.position.set(0, 0.74, 0);
+    this.torsoPivot.position.set(0, 0.72, 0);
 
-    // Tapered chest/waist trench coat body (Lathe elliptical cross-section)
-    const coatProfile = [
-      new THREE.Vector2(0.0, -0.22),
-      new THREE.Vector2(0.175, -0.22), // Coat hem flare
-      new THREE.Vector2(0.150, -0.04), // Belt waist cinch
-      new THREE.Vector2(0.165, 0.14),  // Ribcage
-      new THREE.Vector2(0.178, 0.30),  // Broad tailored shoulders
-      new THREE.Vector2(0.095, 0.36),  // Collar neck opening
-      new THREE.Vector2(0.0, 0.36)
+    // Inner fitted crew-neck tee core (athletic tapered chest-to-waist)
+    const teeProfile = [
+      new THREE.Vector2(0.0, -0.04),
+      new THREE.Vector2(0.122, -0.04),
+      new THREE.Vector2(0.126, 0.08),
+      new THREE.Vector2(0.144, 0.24),
+      new THREE.Vector2(0.136, 0.34),
+      new THREE.Vector2(0.068, 0.38),
+      new THREE.Vector2(0.0, 0.38)
     ];
-    const coatGeo = new THREE.LatheGeometry(coatProfile, 16);
-    coatGeo.scale(1.0, 1.0, 0.62); // Human torso depth-to-width ratio
-    const coatMesh = new THREE.Mesh(coatGeo, matCoat);
-    coatMesh.castShadow = true;
-    coatMesh.receiveShadow = true;
-    this.torsoPivot.add(coatMesh);
+    const teeGeo = new THREE.LatheGeometry(teeProfile, 16);
+    teeGeo.scale(1.02, 1.0, 0.64);
+    const teeMesh = new THREE.Mesh(teeGeo, matTee);
+    teeMesh.castShadow = true;
+    teeMesh.receiveShadow = true;
+    this.torsoPivot.add(teeMesh);
 
-    // Shoulder pads / storm flap yoke
-    const yoke = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.172, 0.10, 14), matCoatTrim);
-    yoke.scale.set(1.04, 1.0, 0.66);
-    yoke.position.set(0, 0.27, 0);
-    yoke.castShadow = true;
-    this.torsoPivot.add(yoke);
+    // Seamless open wrap-around tailored field jacket shell (LatheGeometry with front chest V-opening, zero floating slabs!)
+    const jacketProfile = [
+      new THREE.Vector2(0.144, -0.155), // Tailored lower hem
+      new THREE.Vector2(0.138, -0.02),  // Trim waist cinch
+      new THREE.Vector2(0.148, 0.12),   // Mid ribs
+      new THREE.Vector2(0.160, 0.27),   // Broad athletic chest
+      new THREE.Vector2(0.144, 0.345),  // Rounded shoulder slope
+      new THREE.Vector2(0.086, 0.368)   // Neck collar seam
+    ];
+    const jacketShellGeo = new THREE.LatheGeometry(jacketProfile, 22, 0.29, Math.PI * 2 - 0.58);
+    jacketShellGeo.scale(1.03, 1.0, 0.67);
+    const jacketShellMat = matJacket.clone();
+    jacketShellMat.side = THREE.DoubleSide;
+    const jacketShell = new THREE.Mesh(jacketShellGeo, jacketShellMat);
+    jacketShell.castShadow = true;
+    jacketShell.receiveShadow = false;
+    this.torsoPivot.add(jacketShell);
 
-    // Crisp Shirt V-Insert, Collar & Crimson Tie
-    const shirtInsert = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.16, 0.03), matShirt);
-    shirtInsert.position.set(0, 0.26, 0.095);
-    this.torsoPivot.add(shirtInsert);
+    // Subtle dark inner jacket zipper plackets & tailored hip pocket welts hugging the front curve
+    ([-1, 1] as const).forEach((side) => {
+      const zipTrim = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.50, 0.014), matJacketDark);
+      zipTrim.position.set(side * 0.044, 0.095, 0.090);
+      zipTrim.rotation.y = side * -0.26;
+      zipTrim.rotation.z = side * -0.02;
+      this.torsoPivot!.add(zipTrim);
 
-    const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.028, 0.19, 6), matTie);
-    tie.scale.set(1.0, 1.0, 0.35);
-    tie.position.set(0, 0.19, 0.108);
-    this.torsoPivot.add(tie);
+      const metalZip = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.48, 0.016), matMetal);
+      metalZip.position.set(side * 0.039, 0.095, 0.091);
+      metalZip.rotation.y = side * -0.26;
+      metalZip.rotation.z = side * -0.02;
+      this.torsoPivot!.add(metalZip);
 
-    // Tailored Trench Lapels & Double-Breasted Buttons
-    [-1, 1].forEach((side) => {
-      const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.22, 0.024), matCoatTrim);
-      lapel.position.set(side * 0.07, 0.21, 0.102);
-      lapel.rotation.z = side * 0.18;
-      this.torsoPivot!.add(lapel);
-
-      for (let b = 0; b < 2; b++) {
-        const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.012, 8), matCoatTrim);
-        btn.rotation.x = Math.PI / 2;
-        btn.position.set(side * 0.048, 0.06 + b * 0.075, 0.108);
-        this.torsoPivot!.add(btn);
-      }
+      // Tailored angled hip pocket welt sitting flush against the jacket flank
+      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.015, 0.012), matJacketDark);
+      pocket.position.set(side * 0.098, -0.035, 0.078);
+      pocket.rotation.z = side * 0.20;
+      pocket.rotation.y = side * -0.62;
+      this.torsoPivot!.add(pocket);
     });
 
-    // Leather Trench Waist Belt & Brass Buckle
-    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.156, 0.156, 0.045, 16), matCoatTrim);
-    belt.scale.set(1.0, 1.0, 0.64);
-    belt.position.set(0, -0.02, 0);
-    this.torsoPivot.add(belt);
+    // Crimson chest welt pocket square accent on left breast (+X side)
+    const chestPocket = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.011, 0.011), matJacketDark);
+    chestPocket.position.set(0.094, 0.215, 0.088);
+    chestPocket.rotation.y = -0.58;
+    this.torsoPivot.add(chestPocket);
+    const pocketSquare = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.013, 0.008), matAccent);
+    pocketSquare.position.set(0.093, 0.228, 0.090);
+    pocketSquare.rotation.z = -0.10;
+    pocketSquare.rotation.y = -0.58;
+    this.torsoPivot.add(pocketSquare);
 
-    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.052, 0.022), matBrass);
-    buckle.position.set(0, -0.02, 0.102);
+    // Structured turned-up collar wrapping smoothly around sides & back of neck
+    const collarMat = matJacketDark.clone();
+    collarMat.side = THREE.DoubleSide;
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.082, 0.094, 0.058, 18, 1, true, 0.55, Math.PI * 2 - 1.10),
+      collarMat
+    );
+    collar.scale.set(1.0, 1.0, 0.86);
+    collar.position.set(0, 0.376, -0.006);
+    collar.castShadow = true;
+    this.torsoPivot.add(collar);
+
+    // Crew-neck tee neckline ring
+    const teeNeck = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.009, 6, 16), matTee);
+    teeNeck.rotation.x = Math.PI * 0.52;
+    teeNeck.position.set(0, 0.352, 0.010);
+    this.torsoPivot.add(teeNeck);
+
+    // Fitted dark leather belt + brushed silver buckle at waist
+    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.130, 0.130, 0.036, 16), matLeather);
+    belt.scale.set(1.02, 1.0, 0.66);
+    belt.position.set(0, -0.018, 0.002);
+    this.torsoPivot.add(belt);
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.032, 0.014), matMetal);
+    buckle.position.set(0, -0.018, 0.088);
     this.torsoPivot.add(buckle);
 
-    // Crossbody Leather Satchel Strap
-    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.012, 6, 20), matHat);
-    strap.scale.set(0.85, 1.45, 0.72);
-    strap.rotation.set(0.1, 0.25, 0.58);
-    strap.position.set(0, 0.12, 0);
-    this.torsoPivot.add(strap);
-
-    // --- 2. Sculpted Head, Facial Features, Glasses & Pinched Fedora ---
+    // --- 2. Sculpted Head, Expressive Face, Layered Hair & Sleek Half-Rim Glasses ---
     const headGroup = new THREE.Group();
     this.headGroup = headGroup;
-    headGroup.position.set(0, 0.42, 0);
+    headGroup.position.set(0, 0.425, 0.005);
 
-    // Neck cylinder
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.055, 0.08, 10), matSkin);
-    neck.position.y = -0.03;
+    // Tapered muscular neck with natural slight forward tilt
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.056, 0.095, 12), matSkin);
+    neck.position.set(0, -0.015, -0.005);
+    neck.rotation.x = 0.06;
     headGroup.add(neck);
 
-    // Rounded organic cranium + tapered jaw
-    const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.098, 16, 14), matSkin);
-    cranium.scale.set(0.92, 1.08, 0.98);
-    cranium.position.y = 0.07;
-    cranium.castShadow = true;
-    headGroup.add(cranium);
-
-    const jaw = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.054, 0.075, 12), matSkin);
-    jaw.scale.set(0.9, 1.0, 0.96);
-    jaw.position.set(0, 0.02, 0.012);
-    headGroup.add(jaw);
-
-    // Hair around temples & nape
-    const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.099, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), matHair);
-    hairBack.scale.set(0.94, 1.02, 1.02);
-    hairBack.position.set(0, 0.085, -0.012);
-    hairBack.rotation.x = -0.25;
-    headGroup.add(hairBack);
+    // Single smooth sculpted organic human head (LatheGeometry: zero jaw/chin seams!)
+    const headProfile = [
+      new THREE.Vector2(0.0, 0.0),      // Chin center bottom
+      new THREE.Vector2(0.044, 0.008),  // Smooth chin taper
+      new THREE.Vector2(0.068, 0.036),  // Lower jawline
+      new THREE.Vector2(0.082, 0.078),  // Cheekbones
+      new THREE.Vector2(0.086, 0.122),  // Temples
+      new THREE.Vector2(0.074, 0.164),  // Forehead curve
+      new THREE.Vector2(0.040, 0.186),  // Upper crown
+      new THREE.Vector2(0.0, 0.192)     // Crown apex
+    ];
+    const headGeo = new THREE.LatheGeometry(headProfile, 20);
+    headGeo.scale(0.94, 1.0, 1.04);
+    const headMesh = new THREE.Mesh(headGeo, matSkin);
+    headMesh.position.set(0, 0.006, 0.004);
+    headMesh.castShadow = true;
+    headGroup.add(headMesh);
 
     // Ears
-    [-0.088, 0.088].forEach((ex) => {
-      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 8), matSkin);
-      ear.scale.set(0.45, 0.9, 0.65);
-      ear.position.set(ex, 0.065, 0);
+    ([-0.083, 0.083] as const).forEach((ex) => {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 8), matSkin);
+      ear.scale.set(0.42, 0.92, 0.65);
+      ear.position.set(ex, 0.078, -0.002);
       headGroup.add(ear);
     });
 
-    // Sculpted Nose
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.036, 6), matSkin);
-    nose.rotation.x = Math.PI * 0.36;
-    nose.position.set(0, 0.062, 0.102);
-    headGroup.add(nose);
+    // Nose (bridge + rounded tip)
+    const noseBridge = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.034, 0.022), matSkin);
+    noseBridge.position.set(0, 0.076, 0.088);
+    noseBridge.rotation.x = -0.22;
+    headGroup.add(noseBridge);
+    const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), matSkin);
+    noseTip.scale.set(1.1, 0.8, 0.95);
+    noseTip.position.set(0, 0.060, 0.098);
+    headGroup.add(noseTip);
 
-    // Eyes, Eyebrows & Thin Wire-Frame Detective Spectacles
+    // Subtle mouth line
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.006, 0.010), matMouth);
+    mouth.position.set(0, 0.034, 0.074);
+    headGroup.add(mouth);
+
+    // Expressive eyes (sclera + iris + eyelids) & arched brows
     const lensMat = new THREE.MeshStandardMaterial({
-      color: 0x93C5FD,
-      roughness: 0.1,
+      color: 0xBAE6FD,
+      roughness: 0.08,
       metalness: 0.25,
       transparent: true,
-      opacity: 0.65
+      opacity: 0.28
     });
-    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.008, 0.01), matGlasses);
-    bridge.position.set(0, 0.082, 0.104);
-    headGroup.add(bridge);
+    const glassesBridge = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.005, 0.006), matGlasses);
+    glassesBridge.position.set(0, 0.090, 0.096);
+    headGroup.add(glassesBridge);
 
-    [-0.034, 0.034].forEach((gx) => {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 8), matGlasses);
-      eye.position.set(gx, 0.08, 0.092);
-      headGroup.add(eye);
+    ([-1, 1] as const).forEach((s) => {
+      const gx = s * 0.031;
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.0115, 8, 8), matSclera);
+      sclera.scale.set(1.1, 0.78, 0.55);
+      sclera.position.set(gx, 0.088, 0.079);
+      headGroup.add(sclera);
 
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.008, 0.01), matHair);
-      brow.position.set(gx, 0.102, 0.095);
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.0065, 8, 8), matIris);
+      iris.position.set(gx, 0.088, 0.084);
+      headGroup.add(iris);
+
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.007, 0.010), matHair);
+      brow.position.set(gx, 0.109, 0.082);
+      brow.rotation.z = s * -0.10;
       headGroup.add(brow);
 
-      const frameRing = new THREE.Mesh(new THREE.TorusGeometry(0.019, 0.003, 6, 14), matGlasses);
-      frameRing.position.set(gx, 0.082, 0.103);
-      headGroup.add(frameRing);
+      // Sleek rectangular half-rim charcoal frames + thin temple arms
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.005, 0.006), matGlasses);
+      topBar.position.set(gx, 0.099, 0.095);
+      headGroup.add(topBar);
+      const botBar = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.003, 0.005), matGlasses);
+      botBar.position.set(gx, 0.079, 0.095);
+      headGroup.add(botBar);
+      const outerRim = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.022, 0.005), matGlasses);
+      outerRim.position.set(gx + s * 0.016, 0.089, 0.095);
+      headGroup.add(outerRim);
+      const templeArm = new THREE.Mesh(new THREE.BoxGeometry(0.0035, 0.004, 0.095), matGlasses);
+      templeArm.position.set(gx + s * 0.032, 0.092, 0.048);
+      templeArm.rotation.y = s * -0.28;
+      headGroup.add(templeArm);
 
-      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.017, 12), lensMat);
-      lens.position.set(gx, 0.082, 0.104);
+      const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.031, 0.018), lensMat);
+      lens.position.set(gx, 0.089, 0.094);
       headGroup.add(lens);
     });
 
-    // Proportional Pinched-Crown Fedora Hat
-    const hatGroup = new THREE.Group();
-    hatGroup.position.set(0, 0.145, 0);
-    hatGroup.rotation.x = -0.07;
+    // Layered modern swept-back dark espresso hair fully covering crown & temples
+    const hairCrown = new THREE.Mesh(
+      new THREE.SphereGeometry(0.097, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      matHair
+    );
+    hairCrown.scale.set(0.95, 1.04, 1.04);
+    hairCrown.position.set(0, 0.114, -0.008);
+    hairCrown.rotation.x = -0.30;
+    hairCrown.castShadow = true;
+    headGroup.add(hairCrown);
 
-    // Curved fedora brim (Lathe profile with gentle upturned back & dipped front)
-    const brimPts = [
-      new THREE.Vector2(0.088, 0.0),
-      new THREE.Vector2(0.145, -0.006),
-      new THREE.Vector2(0.182, 0.004)
-    ];
-    const brimGeo = new THREE.LatheGeometry(brimPts, 22);
-    const brim = new THREE.Mesh(brimGeo, matHat);
-    brim.scale.set(0.92, 1.0, 1.08);
-    brim.castShadow = true;
-    hatGroup.add(brim);
+    const hairQuiff = new THREE.Mesh(new THREE.SphereGeometry(0.072, 14, 10), matHair);
+    hairQuiff.scale.set(1.12, 0.50, 1.08);
+    hairQuiff.position.set(0.004, 0.178, 0.020);
+    hairQuiff.rotation.set(0.16, 0.10, -0.06);
+    hairQuiff.castShadow = true;
+    headGroup.add(hairQuiff);
 
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.096, 0.095, 16), matHat);
-    crown.scale.set(0.92, 1.0, 1.08);
-    crown.position.y = 0.048;
-    crown.castShadow = true;
-    hatGroup.add(crown);
+    const hairSweep = new THREE.Mesh(new THREE.SphereGeometry(0.060, 12, 8), matHair);
+    hairSweep.scale.set(0.94, 0.46, 1.12);
+    hairSweep.position.set(-0.026, 0.170, -0.006);
+    hairSweep.rotation.set(-0.12, -0.14, 0.20);
+    hairSweep.castShadow = true;
+    headGroup.add(hairSweep);
 
-    const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.097, 0.098, 0.022, 16), matHatRibbon);
-    ribbon.scale.set(0.92, 1.0, 1.08);
-    ribbon.position.y = 0.016;
-    hatGroup.add(ribbon);
+    ([-0.077, 0.077] as const).forEach((sx) => {
+      const sideburn = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.055, 0.032), matHair);
+      sideburn.position.set(sx, 0.082, 0.012);
+      headGroup.add(sideburn);
+    });
 
-    headGroup.add(hatGroup);
     this.torsoPivot.add(headGroup);
 
-    // --- 3. Jointed Arms (Shoulder -> Upper Arm -> Elbow -> Forearm -> Hand + Gear) ---
-    // Left Arm + Slim Forensic Clipboard
-    this.leftArmPivot = new THREE.Group();
-    this.leftArmPivot.position.set(-0.19, 0.30, 0);
+    // Helper: sculpted human hand (palm + thumb + curled finger wedge)
+    const buildHand = (sideSign: -1 | 1): THREE.Mesh => {
+      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.062, 0.026), matSkin);
+      palm.castShadow = true;
+      const fingers = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.038, 0.020), matSkin);
+      fingers.position.set(0, -0.040, 0.008);
+      fingers.rotation.x = 0.28;
+      palm.add(fingers);
+      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.024, 4, 6), matSkin);
+      thumb.position.set(-sideSign * 0.024, -0.006, 0.014);
+      thumb.rotation.set(0.35, 0, sideSign * 0.45);
+      palm.add(thumb);
+      return palm;
+    };
 
-    const lUpperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.17, 6, 10), matCoat);
-    lUpperArm.position.y = -0.10;
-    lUpperArm.castShadow = true;
-    this.leftArmPivot.add(lUpperArm);
+    // --- 3. Seamless Jointed Arms (Deltoid cap -> tapered sleeve -> rounded elbow -> cuff -> sculpted hand) ---
+    const buildArm = (sideSign: -1 | 1): { arm: THREE.Group; forearm: THREE.Group; hand: THREE.Mesh } => {
+      const arm = new THREE.Group();
+      arm.rotation.order = 'YXZ';
+      arm.position.set(sideSign * 0.172, 0.295, -0.004);
 
-    this.leftForearmPivot = new THREE.Group();
-    this.leftForearmPivot.position.set(0, -0.21, 0);
-    const lForearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.16, 6, 10), matCoat);
-    lForearm.position.y = -0.09;
-    lForearm.castShadow = true;
-    this.leftForearmPivot.add(lForearm);
+      const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.053, 12, 10), matJacket);
+      deltoid.scale.set(1.02, 1.08, 0.96);
+      deltoid.castShadow = true;
+      arm.add(deltoid);
 
-    const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), matSkin);
-    lHand.position.set(0, -0.20, 0);
-    this.leftHandMesh = lHand;
-    this.leftForearmPivot.add(lHand);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.041, 0.205, 12), matJacket);
+      upper.position.y = -0.105;
+      upper.castShadow = true;
+      arm.add(upper);
 
-    // Slim Forensic Case Clipboard
+      const forearm = new THREE.Group();
+      forearm.position.set(0, -0.205, 0);
+
+      // Seamless elbow sphere prevents pinched marionette dent when bending
+      const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(0.041, 10, 8), matJacket);
+      elbowCap.castShadow = true;
+      forearm.add(elbowCap);
+
+      const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.039, 0.031, 0.175, 12), matJacket);
+      lower.position.y = -0.088;
+      lower.castShadow = true;
+      forearm.add(lower);
+
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.029, 0.028, 12), matJacketDark);
+      cuff.position.y = -0.175;
+      forearm.add(cuff);
+
+      // Brushed silver wristwatch on left wrist
+      if (sideSign === -1) {
+        const watchBand = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.005, 6, 12), matLeather);
+        watchBand.rotation.x = Math.PI / 2;
+        watchBand.position.y = -0.194;
+        forearm.add(watchBand);
+        const watchFace = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.008, 10), matMetal);
+        watchFace.rotation.z = Math.PI / 2;
+        watchFace.position.set(-0.026, -0.194, 0.004);
+        forearm.add(watchFace);
+      }
+
+      const hand = buildHand(sideSign);
+      hand.position.set(0, -0.215, 0);
+      forearm.add(hand);
+
+      arm.add(forearm);
+      return { arm, forearm, hand };
+    };
+
+    const leftArm = buildArm(-1);
+    this.leftArmPivot = leftArm.arm;
+    this.leftForearmPivot = leftArm.forearm;
+    this.leftHandMesh = leftArm.hand;
+
+    // Slim Forensic Case Clipboard (shown only inside the mission building)
     const clipGroup = new THREE.Group();
+    clipGroup.name = 'clipboardGroup';
+    clipGroup.visible = false;
     this.clipboardGroup = clipGroup;
     const clipBoard = new THREE.Mesh(
-      new THREE.BoxGeometry(0.15, 0.21, 0.016),
-      new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.45 })
+      new THREE.BoxGeometry(0.145, 0.20, 0.014),
+      new THREE.MeshStandardMaterial({ color: 0xB45309, roughness: 0.45 })
     );
     clipBoard.castShadow = true;
     clipGroup.add(clipBoard);
     const clipPaper = new THREE.Mesh(
-      new THREE.BoxGeometry(0.125, 0.175, 0.02),
+      new THREE.BoxGeometry(0.122, 0.168, 0.018),
       new THREE.MeshBasicMaterial({ color: 0xF8FAFC })
     );
     clipGroup.add(clipPaper);
-    const clipClamp = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.024, 0.028), matGlasses);
-    clipClamp.position.set(0, 0.095, 0.008);
+    const clipClamp = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.022, 0.024), matMetal);
+    clipClamp.position.set(0, 0.090, 0.008);
     clipGroup.add(clipClamp);
-    clipGroup.position.set(-0.015, -0.20, 0.10);
+    clipGroup.position.set(-0.015, -0.205, 0.095);
     clipGroup.rotation.set(-0.45, 0.28, 0);
     this.leftForearmPivot.add(clipGroup);
-
-    this.leftArmPivot.add(this.leftForearmPivot);
     this.torsoPivot.add(this.leftArmPivot);
 
-    // Right Arm + Brass Magnifying Glass
-    this.rightArmPivot = new THREE.Group();
-    this.rightArmPivot.position.set(0.19, 0.30, 0);
+    const rightArm = buildArm(1);
+    this.rightArmPivot = rightArm.arm;
+    this.rightForearmPivot = rightArm.forearm;
+    this.rightHandMesh = rightArm.hand;
 
-    const rUpperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.17, 6, 10), matCoat);
-    rUpperArm.position.y = -0.10;
-    rUpperArm.castShadow = true;
-    this.rightArmPivot.add(rUpperArm);
-
-    this.rightForearmPivot = new THREE.Group();
-    this.rightForearmPivot.position.set(0, -0.21, 0);
-    const rForearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.16, 6, 10), matCoat);
-    rForearm.position.y = -0.09;
-    rForearm.castShadow = true;
-    this.rightForearmPivot.add(rForearm);
-
-    const rHand = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), matSkin);
-    rHand.position.set(0, -0.20, 0);
-    this.rightHandMesh = rHand;
-    this.rightForearmPivot.add(rHand);
-
+    // Brass Magnifying Glass (shown only inside the mission building)
     const magGroup = new THREE.Group();
+    magGroup.name = 'magnifierGroup';
+    magGroup.visible = false;
     this.magnifierGroup = magGroup;
-    const magHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.10, 8), matHat);
+    const magHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.010, 0.10, 8), matLeather);
     magHandle.rotation.x = Math.PI / 2;
-    magHandle.position.set(0, -0.21, 0.05);
+    magHandle.position.set(0, -0.215, 0.05);
     magGroup.add(magHandle);
-    const magRim = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.008, 8, 16), matBrass);
-    magRim.position.set(0, -0.21, 0.13);
+    const magRim = new THREE.Mesh(new THREE.TorusGeometry(0.040, 0.007, 8, 16), matBrass);
+    magRim.position.set(0, -0.215, 0.125);
     magGroup.add(magRim);
-    const magLens = new THREE.Mesh(new THREE.CircleGeometry(0.038, 14), lensMat);
-    magLens.position.set(0, -0.21, 0.13);
+    const magLens = new THREE.Mesh(new THREE.CircleGeometry(0.036, 14), lensMat);
+    magLens.position.set(0, -0.215, 0.125);
     magGroup.add(magLens);
     this.rightForearmPivot.add(magGroup);
 
     // Detailed Detective Semi-Auto 9mm Pistol (toggled via [G])
     this.pistolGroup = this.buildPistolMesh();
-    this.pistolGroup.position.set(0, -0.21, 0.02);
+    this.pistolGroup.position.set(0, -0.215, 0.02);
     this.pistolGroup.rotation.set(Math.PI * 0.5, 0, 0);
     this.pistolGroup.visible = false;
     this.rightForearmPivot.add(this.pistolGroup);
-
-    this.rightArmPivot.add(this.rightForearmPivot);
     this.torsoPivot.add(this.rightArmPivot);
 
     root.add(this.torsoPivot);
 
-    // --- 4. Jointed Legs (Hip -> Thigh -> Knee -> Shin -> Oxford Leather Shoes) ---
-    const buildLeg = (xOffset: number): { hip: THREE.Group; shin: THREE.Group } => {
+    // --- 4. Seamless Jointed Legs (Hip cap -> tapered jeans -> knee cap -> calf -> modern sneakers) ---
+    const buildLeg = (xOffset: number, toeOut: number): { hip: THREE.Group; shin: THREE.Group } => {
       const hip = new THREE.Group();
-      hip.position.set(xOffset, 0.66, 0);
+      hip.position.set(xOffset, 0.65, 0);
+      hip.rotation.y = toeOut;
 
-      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.22, 6, 10), matPants);
-      thigh.position.y = -0.14;
+      const hipCap = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 10), matJeans);
+      hipCap.castShadow = true;
+      hip.add(hipCap);
+
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.054, 0.30, 14), matJeans);
+      thigh.position.y = -0.155;
       thigh.castShadow = true;
       hip.add(thigh);
 
       const shin = new THREE.Group();
       shin.position.set(0, -0.31, 0);
 
-      const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.22, 6, 10), matPants);
+      // Rounded knee cap prevents pinched wooden-toy notch when bending knee
+      const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.054, 12, 10), matJeans);
+      kneeCap.castShadow = true;
+      shin.add(kneeCap);
+
+      const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.042, 0.275, 14), matJeans);
       calf.position.y = -0.14;
       calf.castShadow = true;
       shin.add(calf);
 
-      // Detailed Oxford Shoe with Sole & Toe Cap
-      const shoeBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.095, 6, 10), matShoes);
-      shoeBody.rotation.x = Math.PI / 2;
-      shoeBody.position.set(0, -0.305, 0.035);
-      shoeBody.castShadow = true;
-      shin.add(shoeBody);
+      // Turned-up jean hem cuff above shoe collar
+      const jeanCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.026, 12), matJacketDark);
+      jeanCuff.position.y = -0.270;
+      shin.add(jeanCuff);
 
-      const shoeHeel = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.025, 0.055), matCoatTrim);
-      shoeHeel.position.set(0, -0.338, -0.005);
-      shin.add(shoeHeel);
+      // Modern two-tone low-top sneaker/boot (charcoal upper + crisp white midsole + dark tread)
+      const shoeGroup = new THREE.Group();
+      shoeGroup.position.set(0, -0.305, 0.026);
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.048, 0.145), matSneakerUpper);
+      upper.position.set(0, 0.008, 0);
+      upper.castShadow = true;
+      shoeGroup.add(upper);
+      const toeCap = new THREE.Mesh(new THREE.SphereGeometry(0.039, 10, 8), matSneakerUpper);
+      toeCap.scale.set(1.0, 0.62, 1.05);
+      toeCap.position.set(0, 0.002, 0.070);
+      shoeGroup.add(toeCap);
+      const midsole = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.022, 0.180), matSoleWhite);
+      midsole.position.set(0, -0.022, 0.015);
+      midsole.castShadow = true;
+      shoeGroup.add(midsole);
+      const outsole = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.010, 0.182), matSoleDark);
+      outsole.position.set(0, -0.035, 0.015);
+      shoeGroup.add(outsole);
+      shin.add(shoeGroup);
 
       hip.add(shin);
       return { hip, shin };
     };
 
-    const leftLeg = buildLeg(-0.088);
+    const leftLeg = buildLeg(-0.088, -0.08);
     this.leftLegPivot = leftLeg.hip;
     this.leftShinPivot = leftLeg.shin;
     root.add(this.leftLegPivot);
 
-    const rightLeg = buildLeg(0.088);
+    const rightLeg = buildLeg(0.088, 0.08);
     this.rightLegPivot = rightLeg.hip;
     this.rightShinPivot = rightLeg.shin;
     root.add(this.rightLegPivot);
 
     // Contact Ground Shadow Disc
     this.shadowDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(0.26, 16),
-      new THREE.MeshBasicMaterial({ color: 0x0F172A, transparent: true, opacity: 0.26, depthWrite: false })
+      new THREE.CircleGeometry(0.24, 18),
+      new THREE.MeshBasicMaterial({ color: 0x0F172A, transparent: true, opacity: 0.28, depthWrite: false })
     );
     this.shadowDisc.rotation.x = -Math.PI / 2;
     this.shadowDisc.position.y = 0.012;
@@ -705,11 +855,21 @@ export class PlayerCharacter {
         this.position.x = Math.max(WORLD_BOUNDS.minX - 1, Math.min(WORLD_BOUNDS.maxX + 1, nextX));
         this.position.z = Math.max(WORLD_BOUNDS.minZ - 1, Math.min(WORLD_BOUNDS.maxZ + 1, nextZ));
 
-        if (hasInput) {
+        if (this.isPistolEquipped) {
+          // Turn body smoothly to face the camera's horizontal aim direction (strafe-aiming when moving OR standing still)
+          const aimBodyYaw = Math.atan2(this._camForward.x, this._camForward.z);
+          this.targetRotation.setFromAxisAngle(this.upVector, aimBodyYaw);
+          this.group.quaternion.slerp(this.targetRotation, Math.min(1.0, 22.0 * dt));
+        } else if (hasInput) {
           const targetAngle = Math.atan2(moveDirX, moveDirZ);
           this.targetRotation.setFromAxisAngle(this.upVector, targetAngle);
           this.group.quaternion.slerp(this.targetRotation, Math.min(1.0, 16.0 * dt));
         }
+      } else if (this.isActiveAiming()) {
+        // When standing still and actively aiming (RMB hold or hip-fire burst), rotate smoothly toward camera aim
+        const aimBodyYaw = Math.atan2(this._camForward.x, this._camForward.z);
+        this.targetRotation.setFromAxisAngle(this.upVector, aimBodyYaw);
+        this.group.quaternion.slerp(this.targetRotation, Math.min(1.0, 22.0 * dt));
       }
 
       // 3. Vertical Jump, Gravity & Landing Cushion Physics
@@ -733,90 +893,196 @@ export class PlayerCharacter {
       this.position.y = nextY;
       this.landingSquat = Math.max(0, this.landingSquat - dt * 0.75);
 
-      // 4. Articulated Procedural Animation (Knees, Elbows, Breathing, Sprint Lean & Jump Tuck)
+      // 4. Organic Human Animation & Secondary Physics (Contrapposto Idle, Turn Bank, Accel Lean, Fluid Stride)
       if (this.proceduralRoot.visible && !this.isRidingMoto) {
-        this.proceduralRoot.position.y = -this.landingSquat;
         const speedRatio = Math.min(1.0, horizSpeed / this.runSpeed);
+        const curBodyYaw = Math.atan2(
+          2 * (this.group.quaternion.w * this.group.quaternion.y + this.group.quaternion.x * this.group.quaternion.z),
+          1 - 2 * (this.group.quaternion.y * this.group.quaternion.y + this.group.quaternion.x * this.group.quaternion.x)
+        );
+        let dYaw = curBodyYaw - this.prevBodyYaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        this.prevBodyYaw = curBodyYaw;
+        const yawVel = dt > 0.001 ? Math.max(-8, Math.min(8, dYaw / dt)) : 0;
+        const horizAccel = dt > 0.001 ? (horizSpeed - this.prevHorizSpeed) / dt : 0;
+        this.prevHorizSpeed = horizSpeed;
+
+        // Bank into turns when jogging/sprinting & pitch subtly on acceleration/braking
+        const targetTurnRoll = isMoving && this.isGrounded
+          ? Math.max(-0.14, Math.min(0.14, yawVel * 0.024 * speedRatio))
+          : 0;
+        const targetAccelPitch = this.isGrounded
+          ? Math.max(-0.10, Math.min(0.12, horizAccel * 0.008))
+          : 0;
+        this.turnRoll += (targetTurnRoll - this.turnRoll) * Math.min(1.0, 10.0 * dt);
+        this.accelPitch += (targetAccelPitch - this.accelPitch) * Math.min(1.0, 9.0 * dt);
+
+        this.proceduralRoot.position.y = -this.landingSquat;
+        this.proceduralRoot.rotation.z = this.turnRoll * 0.45;
 
         if (!this.isGrounded) {
-          if (this.torsoPivot) this.torsoPivot.rotation.set(0.12, 0, 0);
-          if (this.leftLegPivot) this.leftLegPivot.rotation.set(-0.45, 0, 0);
-          if (this.rightLegPivot) this.rightLegPivot.rotation.set(-0.25, 0, 0);
-          if (this.leftShinPivot) this.leftShinPivot.rotation.x = 0.65;
-          if (this.rightShinPivot) this.rightShinPivot.rotation.x = 0.45;
-          if (this.rightArmPivot) this.rightArmPivot.rotation.x = 0.45;
-          if (this.leftArmPivot) this.leftArmPivot.rotation.x = -0.35;
-          if (this.rightForearmPivot) this.rightForearmPivot.rotation.x = -0.5;
-          if (this.leftForearmPivot) this.leftForearmPivot.rotation.x = -0.5;
-        } else if (isMoving) {
-          const freq = this.keys.shift ? 13.5 : 9.2;
-          this.walkCycle += freq * dt;
-          const amp = 0.35 + speedRatio * 0.35;
-          const swing = Math.sin(this.walkCycle) * amp;
-
-          // Hip stride + natural knee bend on trailing/recovery phase
-          if (this.leftLegPivot) this.leftLegPivot.rotation.set(swing, 0, 0);
-          if (this.rightLegPivot) this.rightLegPivot.rotation.set(-swing, 0, 0);
-          if (this.leftShinPivot) this.leftShinPivot.rotation.x = Math.max(0.06, Math.sin(this.walkCycle - 0.85) * 0.58 + 0.25);
-          if (this.rightShinPivot) this.rightShinPivot.rotation.x = Math.max(0.06, Math.sin(-this.walkCycle - 0.85) * 0.58 + 0.25);
-
-          // Arm counter-swing + forearm bend + clipboard carry steadiness
-          if (this.rightArmPivot) this.rightArmPivot.rotation.set(-swing * 0.9, 0, 0);
-          if (this.rightForearmPivot) this.rightForearmPivot.rotation.x = -0.25 - Math.max(0, swing) * 0.35;
-          if (this.leftArmPivot) this.leftArmPivot.rotation.set(swing * 0.35 - 0.15, 0, 0);
-          if (this.leftForearmPivot) this.leftForearmPivot.rotation.x = -0.48;
-
-          // Subtle torso forward lean + stride bob
+          // Athletic airborne jump tuck with dynamic arm balance
+          const airBlend = Math.min(1.0, 10.0 * dt);
+          const rising = this.verticalVelocity > 0;
           if (this.torsoPivot) {
-            this.torsoPivot.rotation.set(0.05 + speedRatio * 0.12, Math.cos(this.walkCycle) * 0.04, 0);
-            this.torsoPivot.position.y = 0.74 + Math.abs(Math.sin(this.walkCycle)) * 0.025 - this.landingSquat;
+            this.torsoPivot.rotation.set((rising ? 0.14 : 0.22), 0, 0);
+            this.torsoPivot.position.y = 0.72;
           }
+          if (this.leftLegPivot) this.leftLegPivot.rotation.x += ((rising ? -0.52 : -0.36) - this.leftLegPivot.rotation.x) * airBlend;
+          if (this.rightLegPivot) this.rightLegPivot.rotation.x += ((rising ? -0.18 : -0.44) - this.rightLegPivot.rotation.x) * airBlend;
+          if (this.leftShinPivot) this.leftShinPivot.rotation.x += ((rising ? 0.78 : 0.52) - this.leftShinPivot.rotation.x) * airBlend;
+          if (this.rightShinPivot) this.rightShinPivot.rotation.x += ((rising ? 0.42 : 0.72) - this.rightShinPivot.rotation.x) * airBlend;
+          if (this.rightArmPivot) {
+            this.rightArmPivot.rotation.x += (0.38 - this.rightArmPivot.rotation.x) * airBlend;
+            this.rightArmPivot.rotation.z += (0.28 - this.rightArmPivot.rotation.z) * airBlend;
+          }
+          if (this.leftArmPivot) {
+            this.leftArmPivot.rotation.x += (-0.42 - this.leftArmPivot.rotation.x) * airBlend;
+            this.leftArmPivot.rotation.z += (-0.28 - this.leftArmPivot.rotation.z) * airBlend;
+          }
+          if (this.rightForearmPivot) this.rightForearmPivot.rotation.x += (-0.55 - this.rightForearmPivot.rotation.x) * airBlend;
+          if (this.leftForearmPivot) this.leftForearmPivot.rotation.x += (-0.55 - this.leftForearmPivot.rotation.x) * airBlend;
+          if (this.headGroup) this.headGroup.rotation.set(rising ? -0.10 : 0.08, 0, 0);
+          this.proceduralRoot.position.x *= (1 - airBlend);
+        } else if (isMoving) {
+          const isSprinting = this.keys.shift || speedRatio > 0.72;
+          const freq = isSprinting ? 13.8 : 9.4;
+          this.walkCycle += freq * dt;
+          const amp = 0.34 + speedRatio * 0.40;
+          const swing = Math.sin(this.walkCycle) * amp;
+          const bob = Math.abs(Math.sin(this.walkCycle)) * (isSprinting ? 0.042 : 0.026);
+          const hipSway = Math.cos(this.walkCycle) * (isSprinting ? 0.016 : 0.012);
+          const torsoTwist = Math.cos(this.walkCycle) * (isSprinting ? 0.14 : 0.08);
+
+          this.proceduralRoot.position.x += (hipSway - this.proceduralRoot.position.x) * Math.min(1.0, 12.0 * dt);
+
+          // Hip stride + subtle lateral clearance + realistic heel-strike / recovery knee bend
+          if (this.leftLegPivot) this.leftLegPivot.rotation.set(swing, -0.06, -0.02);
+          if (this.rightLegPivot) this.rightLegPivot.rotation.set(-swing, 0.06, 0.02);
+          if (this.leftShinPivot) {
+            this.leftShinPivot.rotation.x = Math.max(0.05, Math.sin(this.walkCycle - 0.90) * (isSprinting ? 0.78 : 0.56) + (isSprinting ? 0.36 : 0.24));
+          }
+          if (this.rightShinPivot) {
+            this.rightShinPivot.rotation.x = Math.max(0.05, Math.sin(-this.walkCycle - 0.90) * (isSprinting ? 0.78 : 0.56) + (isSprinting ? 0.36 : 0.24));
+          }
+
+          // Natural relaxed arm swing with slight outward shoulder clearance (never scraping torso)
+          const armSwingAmp = isSprinting ? 1.05 : 0.85;
+          const baseElbow = isSprinting ? -0.78 : -0.26;
+          if (this.rightArmPivot) {
+            this.rightArmPivot.rotation.set(-swing * armSwingAmp, 0, 0.09 + speedRatio * 0.05);
+          }
+          if (this.rightForearmPivot) {
+            this.rightForearmPivot.rotation.x = baseElbow - Math.max(0, swing) * 0.36;
+          }
+          if (this.isInMissionBuilding) {
+            if (this.leftArmPivot) this.leftArmPivot.rotation.set(swing * 0.32 - 0.18, 0, -0.09);
+            if (this.leftForearmPivot) this.leftForearmPivot.rotation.x = -0.52;
+          } else {
+            if (this.leftArmPivot) {
+              this.leftArmPivot.rotation.set(swing * armSwingAmp, 0, -0.09 - speedRatio * 0.05);
+            }
+            if (this.leftForearmPivot) {
+              this.leftForearmPivot.rotation.x = baseElbow - Math.max(0, -swing) * 0.36;
+            }
+          }
+
+          // Counter-rotating torso + dynamic forward lean + landing squat + stride bob
+          if (this.torsoPivot) {
+            this.torsoPivot.rotation.set(
+              0.04 + speedRatio * 0.16 + this.accelPitch,
+              torsoTwist,
+              this.turnRoll * 0.75 + Math.cos(this.walkCycle) * 0.025
+            );
+            this.torsoPivot.position.y = 0.72 + bob - this.landingSquat;
+          }
+          // Counter-stabilized head gaze looking cleanly ahead
           if (this.headGroup) {
-            this.headGroup.rotation.set(-0.04, -Math.cos(this.walkCycle) * 0.03, 0);
+            this.headGroup.rotation.set(
+              -0.05 - speedRatio * 0.08,
+              -torsoTwist * 0.72,
+              -this.turnRoll * 0.45
+            );
           }
         } else {
-          // Smooth return to alert idle breathing pose
-          const rest = Math.min(1.0, 11.0 * dt);
-          const breath = Math.sin(this.idleCycle * 2.1) * 0.015;
+          // Relaxed natural contrapposto idle (shifts weight between legs, soft elbows, breathing, glances)
+          const rest = Math.min(1.0, 8.5 * dt);
+          const breath = Math.sin(this.idleCycle * 1.85);
+          const shift = Math.sin(this.idleCycle * 0.42); // Slow organic weight transfer
+          const glance = Math.sin(this.idleCycle * 0.55) * Math.max(0, Math.sin(this.idleCycle * 0.21));
+          const leftSoft = Math.max(0, shift);
+          const rightSoft = Math.max(0, -shift);
+
+          this.proceduralRoot.position.x += (shift * 0.018 - this.proceduralRoot.position.x) * rest;
+
+          // Asymmetric relaxed stance: slight outward angle + soft resting bend on unloaded knee
           if (this.leftLegPivot) {
-            this.leftLegPivot.rotation.x *= (1 - rest);
-            this.leftLegPivot.rotation.z *= (1 - rest);
+            this.leftLegPivot.rotation.x += ((-0.07 * leftSoft) - this.leftLegPivot.rotation.x) * rest;
+            this.leftLegPivot.rotation.y += (-0.11 - this.leftLegPivot.rotation.y) * rest;
+            this.leftLegPivot.rotation.z += ((-0.045 - 0.015 * shift) - this.leftLegPivot.rotation.z) * rest;
           }
           if (this.rightLegPivot) {
-            this.rightLegPivot.rotation.x *= (1 - rest);
-            this.rightLegPivot.rotation.z *= (1 - rest);
+            this.rightLegPivot.rotation.x += ((-0.07 * rightSoft) - this.rightLegPivot.rotation.x) * rest;
+            this.rightLegPivot.rotation.y += (0.11 - this.rightLegPivot.rotation.y) * rest;
+            this.rightLegPivot.rotation.z += ((0.045 - 0.015 * shift) - this.rightLegPivot.rotation.z) * rest;
           }
-          if (this.leftShinPivot) this.leftShinPivot.rotation.x *= (1 - rest);
-          if (this.rightShinPivot) this.rightShinPivot.rotation.x *= (1 - rest);
-          if (this.rightArmPivot) this.rightArmPivot.rotation.x *= (1 - rest);
-          if (this.leftArmPivot) this.leftArmPivot.rotation.x *= (1 - rest);
-          if (this.rightForearmPivot) this.rightForearmPivot.rotation.x += (-0.12 - this.rightForearmPivot.rotation.x) * rest;
-          if (this.leftForearmPivot) this.leftForearmPivot.rotation.x += (-0.28 - this.leftForearmPivot.rotation.x) * rest;
+          if (this.leftShinPivot) {
+            this.leftShinPivot.rotation.x += ((0.04 + 0.14 * leftSoft) - this.leftShinPivot.rotation.x) * rest;
+          }
+          if (this.rightShinPivot) {
+            this.rightShinPivot.rotation.x += ((0.04 + 0.14 * rightSoft) - this.rightShinPivot.rotation.x) * rest;
+          }
+
+          // Relaxed natural arms hanging slightly away from hips with gentle elbow bend (NOT soldier-stiff!)
+          const armBreath = breath * 0.025;
+          if (this.rightArmPivot) {
+            this.rightArmPivot.rotation.x += ((-0.05 + armBreath) - this.rightArmPivot.rotation.x) * rest;
+            this.rightArmPivot.rotation.z += ((0.11 + 0.015 * breath) - this.rightArmPivot.rotation.z) * rest;
+          }
+          if (this.rightForearmPivot) {
+            this.rightForearmPivot.rotation.x += ((-0.22 - armBreath * 0.8) - this.rightForearmPivot.rotation.x) * rest;
+          }
+          if (this.leftArmPivot) {
+            const targetLArmX = this.isInMissionBuilding ? -0.14 + armBreath : -0.05 - armBreath * 0.6;
+            this.leftArmPivot.rotation.x += (targetLArmX - this.leftArmPivot.rotation.x) * rest;
+            this.leftArmPivot.rotation.z += ((-0.11 - 0.015 * breath) - this.leftArmPivot.rotation.z) * rest;
+          }
+          const leftIdleBend = this.isInMissionBuilding ? -0.44 : -0.22 + armBreath * 0.5;
+          if (this.leftForearmPivot) {
+            this.leftForearmPivot.rotation.x += (leftIdleBend - this.leftForearmPivot.rotation.x) * rest;
+          }
+
+          // Natural torso breathing, slight shoulder counter-tilt & relaxed posture
           if (this.torsoPivot) {
-            this.torsoPivot.rotation.x *= (1 - rest);
-            this.torsoPivot.rotation.y *= (1 - rest);
-            this.torsoPivot.position.y = 0.74 + breath - this.landingSquat;
+            this.torsoPivot.rotation.x += ((0.02 + breath * 0.014 + this.accelPitch) - this.torsoPivot.rotation.x) * rest;
+            this.torsoPivot.rotation.y += ((shift * 0.045) - this.torsoPivot.rotation.y) * rest;
+            this.torsoPivot.rotation.z += ((-shift * 0.028) - this.torsoPivot.rotation.z) * rest;
+            this.torsoPivot.position.y = 0.72 + breath * 0.011 - this.landingSquat;
           }
+          // Subtle attentive street scan head glance
           if (this.headGroup) {
-            this.headGroup.rotation.set(breath * 0.6, Math.sin(this.idleCycle * 0.7) * 0.06, 0);
+            this.headGroup.rotation.x += ((breath * 0.018 - 0.01) - this.headGroup.rotation.x) * rest;
+            this.headGroup.rotation.y += ((glance * 0.28 - shift * 0.03) - this.headGroup.rotation.y) * rest;
+            this.headGroup.rotation.z += ((shift * 0.02) - this.headGroup.rotation.z) * rest;
           }
         }
 
         if (this.isPistolEquipped) {
-          this.pistolRecoil = Math.max(0, this.pistolRecoil - dt * 7.5);
-          if (this.pistolSlideMesh) {
-            this.pistolSlideMesh.position.z = 0.068 - this.pistolRecoil * 0.032;
-          }
-          if (this.rightArmPivot) {
-            this.rightArmPivot.rotation.set(-1.38 - this.pistolRecoil * 0.28, -0.06, 0);
-          }
-          if (this.rightForearmPivot) {
-            this.rightForearmPivot.rotation.x = -0.14 - this.pistolRecoil * 0.22;
-          }
+          this.aimSwayTime += dt;
+          this.pistolRecoil = Math.max(0, this.pistolRecoil - dt * 8.5);
+          this.hipFireHoldTimer = Math.max(0, this.hipFireHoldTimer - dt);
+          this.applyPistolAimPose(camera, dt, undefined, isMoving);
         }
 
         if (this.shadowDisc) {
-          this.shadowDisc.visible = this.isGrounded;
+          this.shadowDisc.visible = true;
+          const groundGap = Math.max(0, this.position.y - groundY);
+          const sScale = Math.max(0.55, 1.0 - groundGap * 0.22);
+          this.shadowDisc.scale.set(sScale, sScale, 1);
+          this.shadowDisc.position.y = 0.012 - groundGap;
+          const sm = this.shadowDisc.material as THREE.MeshBasicMaterial;
+          sm.opacity = Math.max(0.08, 0.28 - groundGap * 0.09);
         }
       }
     } else {
@@ -841,6 +1107,10 @@ export class PlayerCharacter {
     this.velX = 0;
     this.velZ = 0;
     this.group.position.copy(this.position);
+    if (this.shadowDisc) {
+      this.shadowDisc.position.y = 0.012;
+      this.shadowDisc.scale.set(1, 1, 1);
+    }
   }
 
   /**
@@ -852,8 +1122,8 @@ export class PlayerCharacter {
     targetGripLocal: THREE.Vector3,
     elbowOutSign: number
   ) {
-    const upperLen = 0.21;
-    const lowerLen = 0.20;
+    const upperLen = 0.205;
+    const lowerLen = 0.215;
     const shoulder = armPivot.position;
     const toTarget = new THREE.Vector3().subVectors(targetGripLocal, shoulder);
     const rawDist = toTarget.length();
@@ -927,8 +1197,7 @@ export class PlayerCharacter {
       if (this.rightArmPivot) this.rightArmPivot.rotation.set(0, 0, 0);
       if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(0, 0, 0);
       if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(0, 0, 0);
-      if (this.clipboardGroup) this.clipboardGroup.visible = true;
-      if (this.magnifierGroup) this.magnifierGroup.visible = true;
+      this.syncInvestigationPropsVisibility();
       return;
     }
 
@@ -999,8 +1268,7 @@ export class PlayerCharacter {
       if (this.rightArmPivot) this.rightArmPivot.rotation.set(0, 0, 0);
       if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(0, 0, 0);
       if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(0, 0, 0);
-      if (this.clipboardGroup) this.clipboardGroup.visible = true;
-      if (this.magnifierGroup) this.magnifierGroup.visible = true;
+      this.syncInvestigationPropsVisibility();
       if (this.shadowDisc) this.shadowDisc.visible = true;
       return;
     }
@@ -1089,8 +1357,7 @@ export class PlayerCharacter {
       if (this.rightArmPivot) this.rightArmPivot.rotation.set(0, 0, 0);
       if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(0, 0, 0);
       if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(0, 0, 0);
-      if (this.clipboardGroup) this.clipboardGroup.visible = true;
-      if (this.magnifierGroup) this.magnifierGroup.visible = true;
+      this.syncInvestigationPropsVisibility();
       if (this.shadowDisc) this.shadowDisc.visible = true;
       return;
     }
@@ -1210,8 +1477,7 @@ export class PlayerCharacter {
       if (this.rightArmPivot) this.rightArmPivot.rotation.set(0, 0, 0);
       if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(0, 0, 0);
       if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(0, 0, 0);
-      if (this.clipboardGroup) this.clipboardGroup.visible = true;
-      if (this.magnifierGroup) this.magnifierGroup.visible = true;
+      this.syncInvestigationPropsVisibility();
       if (this.shadowDisc) this.shadowDisc.visible = true;
       this.group.updateMatrixWorld(true);
       return;
@@ -1225,7 +1491,7 @@ export class PlayerCharacter {
     this.group.rotation.set(pitch, heading, roll, 'YXZ');
 
     // Seat rider cleanly on the front pocket of the saddle (sportbike tucks slightly closer to tank)
-    this.proceduralRoot.position.set(0, 0.14, isSport ? -0.11 : -0.14);
+    this.proceduralRoot.position.set(0, 0.16, isSport ? -0.095 : -0.125);
     this.proceduralRoot.rotation.set(0, 0, 0);
     if (this.shadowDisc) this.shadowDisc.visible = false;
     if (this.clipboardGroup) this.clipboardGroup.visible = false;
@@ -1390,13 +1656,217 @@ export class PlayerCharacter {
     return gun;
   }
 
+  public isActiveAiming(): boolean {
+    return this.isPistolEquipped && (this.isAiming || this.hipFireHoldTimer > 0);
+  }
+
+  public getAimBlend(): number {
+    return this.aimBlend;
+  }
+
+  public setAiming(aiming: boolean) {
+    this.isAiming = this.isPistolEquipped && aiming;
+  }
+
+  public triggerHipFireStance(duration: number = 0.45) {
+    if (!this.isPistolEquipped) return;
+    this.hipFireHoldTimer = Math.max(this.hipFireHoldTimer, duration);
+  }
+
+  /**
+   * Aligns the character's torso, head, and pistol arm smoothly between a relaxed
+   * low-ready carry (default when pistol equipped) and a crisp two-handed ADS stance
+   * (while holding Right-Click or during a brief hip-fire burst).
+   * Supports full overhead aiming up to ~81° above horizontal.
+   */
+  public applyPistolAimPose(
+    camera: THREE.Camera,
+    dt: number = 0,
+    explicitTarget?: THREE.Vector3,
+    isMoving: boolean = false
+  ) {
+    if (!this.isPistolEquipped) return;
+    if (this.pistolSlideMesh) {
+      this.pistolSlideMesh.position.z = 0.068 - this.pistolRecoil * 0.036;
+    }
+
+    const wantAim = dt === 0 ? true : this.isActiveAiming();
+    if (dt > 0) {
+      const rate = wantAim ? 14.0 : 9.0;
+      this.aimBlend += ((wantAim ? 1 : 0) - this.aimBlend) * Math.min(1.0, rate * dt);
+      if (!wantAim && this.aimBlend < 0.005) this.aimBlend = 0;
+    } else {
+      this.aimBlend = 1.0;
+    }
+
+    const b = this.aimBlend;
+
+    // Relaxed low-ready carry: pistol held comfortably down-forward at the hip
+    if (b <= 0.005) {
+      const carrySwing = isMoving ? Math.sin(this.walkCycle) * 0.22 : 0;
+      if (this.rightArmPivot) {
+        this.rightArmPivot.rotation.order = 'YXZ';
+        const curX = this.rightArmPivot.rotation.x;
+        const targetX = -0.26 - carrySwing;
+        this.rightArmPivot.rotation.set(
+          curX + (targetX - curX) * Math.min(1.0, 14.0 * dt),
+          this.rightArmPivot.rotation.y * (1 - Math.min(1.0, 14.0 * dt)),
+          0
+        );
+      }
+      if (this.rightForearmPivot) {
+        const curFX = this.rightForearmPivot.rotation.x;
+        const targetFX = -0.34 - this.pistolRecoil * 0.14;
+        this.rightForearmPivot.rotation.set(curFX + (targetFX - curFX) * Math.min(1.0, 14.0 * dt), 0, 0);
+      }
+      return;
+    }
+
+    camera.getWorldDirection(this._aimWorldDir);
+    if (explicitTarget) {
+      this._aimTargetWorld.copy(explicitTarget);
+    } else if (this._aimWorldDir.y < -0.04) {
+      // Intersect crosshair ray near ground/chest plane so TPP camera parallax aims accurately down
+      const planeY = this.position.y + 0.15;
+      const tPlane = (planeY - camera.position.y) / this._aimWorldDir.y;
+      const t = Math.max(2.0, Math.min(32.0, tPlane));
+      this._aimTargetWorld.copy(camera.position).addScaledVector(this._aimWorldDir, t);
+    } else {
+      // Aiming level or overhead into the sky/rooftops: project far along camera ray
+      this._aimTargetWorld.copy(camera.position).addScaledVector(this._aimWorldDir, 32.0);
+    }
+
+    // Approximate right shoulder world position for parallax-free pitch/yaw
+    this.group.updateMatrixWorld(true);
+    if (this.rightArmPivot) {
+      this.rightArmPivot.getWorldPosition(this._aimShoulderPos);
+    } else {
+      this._aimShoulderPos.set(this.position.x, this.position.y + 1.04, this.position.z);
+    }
+
+    // Transform desired aim vector into character-local space (+Z forward, +Y up, +X right)
+    this._aimLocalDir.copy(this._aimTargetWorld).sub(this._aimShoulderPos);
+    if (this._aimLocalDir.lengthSq() < 1e-4) {
+      this._aimLocalDir.copy(this._aimWorldDir);
+    } else {
+      this._aimLocalDir.normalize();
+    }
+    this._aimInvQuat.copy(this.group.quaternion).invert();
+    this._aimLocalDir.applyQuaternion(this._aimInvQuat);
+
+    // Compute local horizontal yaw & vertical elevation pitch (allows high overhead aim up to +81°)
+    const horizLen = Math.hypot(this._aimLocalDir.x, this._aimLocalDir.z);
+    const rawPitch = Math.atan2(this._aimLocalDir.y, Math.max(0.001, horizLen));
+    const targetPitch = Math.max(-1.22, Math.min(1.42, rawPitch));
+    const rawYaw = Math.atan2(this._aimLocalDir.x, this._aimLocalDir.z);
+    const clampedYaw = Math.max(-1.20, Math.min(1.20, rawYaw));
+
+    // Smooth responsive tracking during continuous frames, instant snap when dt === 0 (e.g. shot fired)
+    const blend = dt > 0 ? Math.min(1.0, 26.0 * dt) : 1.0;
+    this.pistolAimPitch += (targetPitch - this.pistolAimPitch) * blend;
+    this.pistolAimYaw += (clampedYaw - this.pistolAimYaw) * blend;
+
+    // Subtle organic breathing micro-sway while actively aiming
+    const swayAmt = dt > 0 ? (isMoving ? 0.014 : 0.007) * b : 0;
+    const swayPitch = Math.sin(this.aimSwayTime * 1.9) * swayAmt;
+    const swayYaw = Math.cos(this.aimSwayTime * 1.35) * swayAmt;
+    const effPitch = this.pistolAimPitch + swayPitch;
+    const effYaw = this.pistolAimYaw + swayYaw;
+
+    const torsoYaw = effYaw * 0.34;
+    const armYaw = effYaw - torsoYaw;
+
+    // Lean torso back naturally when aiming overhead above head; lean slightly forward aiming low
+    const sinP = Math.sin(effPitch);
+    const torsoAimPitch = (sinP > 0 ? -0.32 * sinP : -0.14 * sinP) - this.pistolRecoil * 0.05;
+
+    if (this.torsoPivot) {
+      this.torsoPivot.rotation.order = 'YXZ';
+      const baseTorsoX = this.torsoPivot.rotation.x;
+      this.torsoPivot.rotation.y += (torsoYaw * b - this.torsoPivot.rotation.y) * blend;
+      this.torsoPivot.rotation.x = baseTorsoX * (1 - b) + torsoAimPitch * b;
+    }
+
+    // Because torsoPivot pitches backward for overhead shots, compensate arm local pitch slightly
+    // so the barrel still points precisely at effPitch in world space!
+    const torsoPitchComp = this.torsoPivot ? this.torsoPivot.rotation.x : 0;
+    const targetArmX = -Math.PI * 0.5 - (effPitch + torsoPitchComp) - this.pistolRecoil * 0.28;
+    const relaxedArmX = -0.26;
+
+    if (this.rightArmPivot) {
+      this.rightArmPivot.rotation.order = 'YXZ';
+      this.rightArmPivot.rotation.set(
+        relaxedArmX + (targetArmX - relaxedArmX) * b,
+        armYaw * b,
+        0
+      );
+    }
+    if (this.rightForearmPivot) {
+      const relaxedFX = -0.34;
+      const aimFX = -0.05 - this.pistolRecoil * 0.18;
+      this.rightForearmPivot.rotation.set(relaxedFX + (aimFX - relaxedFX) * b, 0, 0);
+    }
+
+    // Bring left support arm crisply across to brace under the pistol grip tracking exact 3D aim
+    if (this.leftArmPivot) {
+      this.leftArmPivot.rotation.order = 'YXZ';
+      const curLX = this.leftArmPivot.rotation.x;
+      const aimLX = -Math.PI * 0.45 - (effPitch * 0.92 + torsoPitchComp * 0.85) - this.pistolRecoil * 0.14;
+      this.leftArmPivot.rotation.set(
+        curLX + (aimLX - curLX) * b,
+        Math.min(0.48, Math.max(-0.48, armYaw + 0.36)) * b,
+        0
+      );
+    }
+    if (this.leftForearmPivot) {
+      const curLFX = this.leftForearmPivot.rotation.x;
+      const aimLFX = -0.36 - this.pistolRecoil * 0.08;
+      this.leftForearmPivot.rotation.set(curLFX + (aimLFX - curLFX) * b, 0, 0);
+    }
+
+    if (this.headGroup) {
+      this.headGroup.rotation.order = 'YXZ';
+      const targetHeadX = -effPitch * 0.72 - torsoPitchComp * 0.5;
+      const targetHeadY = effYaw - torsoYaw * 0.8;
+      this.headGroup.rotation.set(
+        this.headGroup.rotation.x * (1 - b) + targetHeadX * b,
+        this.headGroup.rotation.y * (1 - b) + targetHeadY * b,
+        0
+      );
+    }
+  }
+
+  private syncInvestigationPropsVisibility() {
+    const show = this.isInMissionBuilding && !this.isPistolEquipped;
+    if (this.magnifierGroup) this.magnifierGroup.visible = show;
+    if (this.clipboardGroup) this.clipboardGroup.visible = show;
+  }
+
+  public setInvestigationToolsActive(active: boolean) {
+    if (this.isInMissionBuilding === active) return;
+    this.isInMissionBuilding = active;
+    this.syncInvestigationPropsVisibility();
+  }
+
   public setPistolEquipped(equipped: boolean) {
     this.isPistolEquipped = equipped;
+    if (!equipped) {
+      this.isAiming = false;
+      this.aimBlend = 0;
+      this.hipFireHoldTimer = 0;
+    }
     if (this.pistolGroup) this.pistolGroup.visible = equipped;
-    if (this.magnifierGroup) this.magnifierGroup.visible = !equipped;
+    this.syncInvestigationPropsVisibility();
     if (!equipped) {
       this.pistolRecoil = 0;
+      this.pistolAimPitch = 0;
+      this.pistolAimYaw = 0;
       if (this.pistolSlideMesh) this.pistolSlideMesh.position.z = 0.068;
+      if (this.leftArmPivot) this.leftArmPivot.rotation.set(0, 0, 0);
+      if (this.rightArmPivot) this.rightArmPivot.rotation.set(0, 0, 0);
+      if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(0, 0, 0);
+      if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(0, 0, 0);
+      if (this.torsoPivot) this.torsoPivot.rotation.set(0, 0, 0);
     }
   }
 

@@ -200,6 +200,13 @@ export class MainMenuView {
               <div><span class="kbd">Drag</span> Look 360°</div>
               <div><span class="kbd">F</span> Enter / Exit Car</div>
               <div><span class="kbd">Space</span> Jump / Handbrake</div>
+              <div><span class="kbd">O</span> Doors / Hood / Trunk</div>
+              <div><span class="kbd">T</span> Convertible Roof</div>
+              <div><span class="kbd">L</span> Vehicle Lights</div>
+              <div><span class="kbd">X</span> Repair Vehicle</div>
+              <div><span class="kbd">H</span> Vehicle Horn</div>
+              <div><span class="kbd">G</span> Draw / Holster Pistol</div>
+              <div><span class="kbd">RMB Hold</span> Aim Pistol</div>
               <div><span class="kbd">V</span> Toggle TPP / FPP</div>
               <div><span class="kbd">I</span> Field Inventory</div>
             </div>

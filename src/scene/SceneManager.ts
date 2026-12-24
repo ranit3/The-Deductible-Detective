@@ -11,6 +11,7 @@ import { DrivableCar, GlassZone, GlassState, HeadlightSide } from './DrivableCar
 import { SkyAndClouds } from './SkyAndClouds';
 import { WalkingNPCManager } from './WalkingNPCs';
 import { PistolSystem, ShotResult } from './PistolSystem';
+import { DriftEffects } from './vehicles/DriftEffects';
 
 export type CameraViewMode = 'tpp' | 'fpp';
 
@@ -32,6 +33,7 @@ export class SceneManager {
   public claimantNPC: NPCClaimant;
   public walkingNPCs: WalkingNPCManager;
   public pistolSystem: PistolSystem;
+  public driftEffects: DriftEffects;
   public clueMarkers: ClueMarkers;
   public raycaster: InteractionRaycaster;
   public physics: DecorativePhysics;
@@ -102,6 +104,16 @@ export class SceneManager {
   public onBuildingTransition: ((buildingName: string, entering: boolean) => void) | null = null;
   public onShotFired: ((result: ShotResult) => void) | null = null;
   public onPistolReloaded: (() => void) | null = null;
+  public onAimStateChange: ((aiming: boolean, spreadPx: number) => void) | null = null;
+  public isAimingPistol: boolean = false;
+  private aimCamBlend: number = 0;
+  private aimSkyPitchOffset: number = 0;
+  private preAimOrbitDist: number | null = null;
+  private crosshairSpread: number = 0;
+  private lastReportedAimState: boolean = false;
+  private lastReportedSpread: number = -1;
+  private readonly baseFov: number = 50;
+  private readonly _camRight = new THREE.Vector3();
   private readonly _muzzlePos = new THREE.Vector3();
   private shotClickStart = { x: 0, y: 0, active: false };
 
@@ -116,9 +128,9 @@ export class SceneManager {
     this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 700);
     this.camera.position.set(0, 5.2, -9.2);
 
-    // 3. Renderer (capped pixelRatio 1.25 + PCFShadowMap + HDR sky reflections; fast swapchain flip)
+    // 3. Renderer (capped pixelRatio 1.0 for smooth 60 FPS + PCFShadowMap + HDR sky reflections)
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
@@ -128,7 +140,8 @@ export class SceneManager {
 
     // 4. OrbitControls: Full 360° GTA-style free look (drag stays at user's chosen angle)
     this.orbitControls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.orbitControls.target.set(0, 1.35, -2.5);
+    // Aim slightly above the detective's 1.40m head so the character sits cleanly in the lower-center third (GTA framing)
+    this.orbitControls.target.set(0, 2.08, -2.5);
     this.orbitControls.enablePan = false;
     this.orbitControls.enableRotate = true;
     this.orbitControls.enableZoom = true;
@@ -136,7 +149,8 @@ export class SceneManager {
     this.orbitControls.dampingFactor = 0.08;
     this.orbitControls.rotateSpeed = 0.8;
     this.orbitControls.minPolarAngle = 0.14;
-    this.orbitControls.maxPolarAngle = Math.PI / 2 - 0.04;
+    // Allow tilting below horizontal to look & aim high above the character's head
+    this.orbitControls.maxPolarAngle = Math.PI * 0.78;
     this.orbitControls.minDistance = 2.6;
     this.orbitControls.maxDistance = 32;
     this.orbitControls.mouseButtons = {
@@ -166,6 +180,7 @@ export class SceneManager {
     this.claimantNPC = new NPCClaimant(this.scene);
     this.walkingNPCs = new WalkingNPCManager(this.scene);
     this.pistolSystem = new PistolSystem(this.scene);
+    this.driftEffects = new DriftEffects(this.scene);
     this.clueMarkers = new ClueMarkers(this.scene);
     this.player = new PlayerCharacter(this.scene, onReady);
     this.player.group.userData.ignoreBullet = true;
@@ -392,12 +407,37 @@ export class SceneManager {
    */
   public togglePistol(): boolean {
     if (this.activeCar) {
+      this.setAimingPistol(false);
       this.player.setPistolEquipped(false);
       return false;
     }
     const next = !this.player.isPistolEquipped;
+    if (!next) this.setAimingPistol(false);
     this.player.setPistolEquipped(next);
     return next;
+  }
+
+  public setAimingPistol(aiming: boolean) {
+    const allowed = aiming && this.player.isPistolEquipped && !this.activeCar && !this.isMenuCameraActive;
+    if (this.isAimingPistol === allowed) return;
+    this.isAimingPistol = allowed;
+    this.player.setAiming(allowed);
+    if (allowed) {
+      this.preAimOrbitDist = this.camera.position.distanceTo(this.orbitControls.target);
+    } else {
+      this.aimSkyPitchOffset = 0;
+    }
+    this.emitAimState();
+  }
+
+  private emitAimState() {
+    if (!this.onAimStateChange) return;
+    const roundedSpread = Math.round(this.crosshairSpread * 2) / 2;
+    if (this.lastReportedAimState !== this.isAimingPistol || this.lastReportedSpread !== roundedSpread) {
+      this.lastReportedAimState = this.isAimingPistol;
+      this.lastReportedSpread = roundedSpread;
+      this.onAimStateChange(this.isAimingPistol, roundedSpread);
+    }
   }
 
   /**
@@ -406,6 +446,12 @@ export class SceneManager {
   public firePistol(): ShotResult {
     if (!this.player.isPistolEquipped || this.activeCar || this.isMenuCameraActive) {
       return { fired: false, hitKind: 'none' };
+    }
+
+    this.player.triggerHipFireStance(0.45);
+    if (!this.isFPP) {
+      // Snap arm/gun orientation to the exact current camera aim before reading muzzle tip
+      this.player.applyPistolAimPose(this.camera, 0);
     }
 
     if (this.isFPP || !this.player.getPistolMuzzleWorldPosition(this._muzzlePos)) {
@@ -429,7 +475,12 @@ export class SceneManager {
     );
 
     if (result.fired) {
+      if (!this.isFPP && result.hitPoint) {
+        this.player.applyPistolAimPose(this.camera, 0, result.hitPoint);
+      }
       this.player.triggerPistolRecoil();
+      this.crosshairSpread = Math.min(12, this.crosshairSpread + 5.5);
+      this.emitAimState();
       if (this.onShotFired) this.onShotFired(result);
     }
     return result;
@@ -437,6 +488,12 @@ export class SceneManager {
 
   private bindPistolClickEvents() {
     this.renderer.domElement.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (e.button === 2 && !this.isMenuCameraActive) {
+        if (this.player.isPistolEquipped && !this.activeCar && this.canLockPointer()) {
+          this.setAimingPistol(true);
+        }
+        return;
+      }
       if (e.button === 0 && !this.isMenuCameraActive) {
         if (this.isPointerLocked) {
           if (this.player.isPistolEquipped && !this.activeCar) {
@@ -456,7 +513,10 @@ export class SceneManager {
         }
       }
     });
-    this.renderer.domElement.addEventListener('pointerup', (e: PointerEvent) => {
+    window.addEventListener('pointerup', (e: PointerEvent) => {
+      if (e.button === 2 && this.isAimingPistol) {
+        this.setAimingPistol(false);
+      }
       if (e.button === 0 && this.shotClickStart.active) {
         this.shotClickStart.active = false;
         const dist = Math.hypot(e.clientX - this.shotClickStart.x, e.clientY - this.shotClickStart.y);
@@ -464,6 +524,12 @@ export class SceneManager {
           this.firePistol();
         }
       }
+    });
+    window.addEventListener('pointercancel', () => {
+      if (this.isAimingPistol) this.setAimingPistol(false);
+    });
+    window.addEventListener('blur', () => {
+      if (this.isAimingPistol) this.setAimingPistol(false);
     });
   }
 
@@ -480,6 +546,7 @@ export class SceneManager {
   public setMenuCameraActive(active: boolean) {
     this.isMenuCameraActive = active;
     if (active) {
+      this.setAimingPistol(false);
       this.releasePointerLock();
       this.orbitControls.enabled = false;
       this.isDraggingFPP = false;
@@ -752,6 +819,7 @@ export class SceneManager {
         cars[i].update(delta, this.environment.colliders, this.groundHeightFn, cars, this.offroadFn);
         cars[i].setShadowsEnabled(true);
       }
+      this.driftEffects.update(delta, cars);
 
       this._camTargetGoal.set(0, 0, -6);
       this.walkingNPCs.update(delta, this.groundHeightFn, undefined, cars, this.environment.colliders);
@@ -770,6 +838,7 @@ export class SceneManager {
     for (let i = 0; i < cars.length; i++) {
       cars[i].update(delta, this.environment.colliders, this.groundHeightFn, cars, this.offroadFn);
     }
+    this.driftEffects.update(delta, cars);
 
     // 2. Update Player Locomotion, Bike Pickup Sequence, OR Sync Position to Driven Car/Motorcycle
     if (this.pickingUpBike) {
@@ -972,12 +1041,12 @@ export class SceneManager {
     this.environment.update(now * 0.001, delta, focusPos);
     this.sky.update(now * 0.001, this.camera.position);
 
-    // Distance-cull vehicle shadow casting outside the active shadow frustum
+    // Distance-cull vehicle shadow casting outside the active 26m directional shadow frustum
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
       const dx = c.position.x - focusPos.x;
       const dz = c.position.z - focusPos.z;
-      c.setShadowsEnabled(c === this.activeCar || (dx * dx + dz * dz) <= 36 * 36);
+      c.setShadowsEnabled(c === this.activeCar || (dx * dx + dz * dz) <= 26 * 26);
     }
 
     const bakeryActive = this.environment.interiorGroup.visible;
@@ -995,6 +1064,7 @@ export class SceneManager {
       focusPos.y < 2.5
     );
     const nextZone: 'bakery' | 'garage' | null = inBakeryDoor ? 'bakery' : (inGarageDoor ? 'garage' : null);
+    this.player.setInvestigationToolsActive(!this.activeCar && nextZone === 'bakery');
     if (nextZone !== this.currentBuildingZone) {
       if (nextZone !== null && this.onBuildingTransition) {
         this.onBuildingTransition(nextZone === 'bakery' ? 'Le Croissant Doré Bakery' : 'Apex Auto Garage', true);
@@ -1085,12 +1155,26 @@ export class SceneManager {
         const sens = 0.0024;
         if (this.isFPP) {
           this.fppYaw -= dx * sens;
-          this.fppPitch = Math.max(-1.25, Math.min(1.25, this.fppPitch - dy * sens));
+          this.fppPitch = Math.max(-1.25, Math.min(1.42, this.fppPitch - dy * sens));
         } else {
           this._camOffset.copy(this.camera.position).sub(this.orbitControls.target);
           this._spherical.setFromVector3(this._camOffset);
           this._spherical.theta -= dx * sens;
-          this._spherical.phi = Math.max(0.16, Math.min(Math.PI / 2 - 0.04, this._spherical.phi - dy * 0.0020));
+          const phiDelta = -dy * 0.0022;
+          const nextPhi = this._spherical.phi + phiDelta;
+          const phiMin = 0.16;
+          const phiMax = Math.PI * 0.78;
+          if (this.isAimingPistol && phiDelta > 0 && (nextPhi > phiMax || this.aimSkyPitchOffset > 0.001)) {
+            this._spherical.phi = Math.min(phiMax, nextPhi);
+            this.aimSkyPitchOffset = Math.min(0.95, Math.max(0, this.aimSkyPitchOffset + phiDelta * 1.15));
+          } else if (phiDelta < 0 && this.aimSkyPitchOffset > 0.001) {
+            const drain = Math.min(this.aimSkyPitchOffset, -phiDelta * 1.15);
+            this.aimSkyPitchOffset -= drain;
+            const rem = phiDelta + drain / 1.15;
+            this._spherical.phi = Math.max(phiMin, Math.min(phiMax, this._spherical.phi + rem));
+          } else {
+            this._spherical.phi = Math.max(phiMin, Math.min(phiMax, nextPhi));
+          }
           this._camOffset.setFromSpherical(this._spherical);
           this.camera.position.copy(this.orbitControls.target).add(this._camOffset);
           this.camera.lookAt(this.orbitControls.target);
@@ -1105,7 +1189,7 @@ export class SceneManager {
 
         const sensitivity = 0.0035;
         this.fppYaw -= dx * sensitivity;
-        this.fppPitch = Math.max(-1.25, Math.min(1.25, this.fppPitch - dy * sensitivity));
+        this.fppPitch = Math.max(-1.25, Math.min(1.42, this.fppPitch - dy * sensitivity));
       }
     });
 
@@ -1136,7 +1220,7 @@ export class SceneManager {
       if (this.isFPP) {
         if (e.code === 'ArrowLeft') this.fppYaw += 0.08;
         if (e.code === 'ArrowRight') this.fppYaw -= 0.08;
-        if (e.code === 'ArrowUp') this.fppPitch = Math.min(1.25, this.fppPitch + 0.06);
+        if (e.code === 'ArrowUp') this.fppPitch = Math.min(1.42, this.fppPitch + 0.06);
         if (e.code === 'ArrowDown') this.fppPitch = Math.max(-1.25, this.fppPitch - 0.06);
       }
     });
@@ -1166,6 +1250,28 @@ export class SceneManager {
       this.player.position.y < 2.5;
     this.environment.town?.garage?.setCutaway(isInsideGarage && this.cameraModePreference === 'tpp');
 
+    // Smoothly blend GTA ADS camera zoom & recoil crosshair spread
+    if (this.isAimingPistol && (!this.player.isPistolEquipped || this.activeCar || this.isMenuCameraActive || !this.canLockPointer())) {
+      this.setAimingPistol(false);
+    }
+    const aimBlendRate = this.isAimingPistol ? 12.0 : 8.5;
+    this.aimCamBlend += ((this.isAimingPistol ? 1 : 0) - this.aimCamBlend) * Math.min(1.0, aimBlendRate * delta);
+    if (!this.isAimingPistol && this.aimCamBlend < 0.005) {
+      this.aimCamBlend = 0;
+      this.preAimOrbitDist = null;
+    }
+    this.crosshairSpread = Math.max(0, this.crosshairSpread - delta * 22.0);
+    if (this.isAimingPistol) this.emitAimState();
+
+    const driveFovBoost = this.activeCar
+      ? Math.min(7.5, (Math.abs(this.activeCar.speed) / Math.max(1, this.activeCar.maxForwardSpeed)) * 4.5 + this.activeCar.driftIntensity * 3.0)
+      : 0;
+    const targetFov = this.baseFov + driveFovBoost - (this.isFPP ? 10 : 12) * this.aimCamBlend;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
+
     if (this.isFPP) {
       // --- FIRST-PERSON PERSPECTIVE (FPP) ANYWHERE IN THE WORLD ---
       if (this.activeCar) {
@@ -1179,7 +1285,7 @@ export class SceneManager {
         // Driver-seat / Rider-helmet eye position in local vehicle coordinates
         const isMoto = car.isTwoWheeler();
         const headX = isMoto ? 0 : (car.bodyType === 'hatchback' ? 0.27 : 0.32);
-        const headY = car.bodyType === 'sportbike' ? 1.28 : (isMoto ? 1.38 : (car.bodyType === 'endeavour' ? 1.56 : (car.bodyType === 'suv' ? 1.46 : 1.18)));
+        const headY = car.bodyType === 'sportbike' ? 1.28 : (isMoto ? 1.38 : (car.bodyType === 'nsx' ? 0.96 : (car.bodyType === 'endeavour' ? 1.56 : (car.bodyType === 'suv' ? 1.46 : 1.18))));
         const headZ = car.bodyType === 'sportbike' ? -0.06 : (isMoto ? -0.14 : 0.08);
         const c = Math.cos(car.heading);
         const s = Math.sin(car.heading);
@@ -1205,7 +1311,9 @@ export class SceneManager {
     // --- GTA-STYLE THIRD-PERSON FREE-ORBIT CAMERA (TPP) ---
     if (this.activeCar) {
       const car = this.activeCar;
-      this._camTargetGoal.set(car.position.x, car.position.y + 1.1, car.position.z);
+      const carDist = this.camera.position.distanceTo(this.orbitControls.target);
+      const carTargetYOffset = Math.min(2.4, Math.max(1.38, 1.15 + carDist * 0.045));
+      this._camTargetGoal.set(car.position.x, car.position.y + carTargetYOffset, car.position.z);
       this._camPrevTarget.copy(this.orbitControls.target);
       this.orbitControls.target.lerp(this._camTargetGoal, Math.min(1.0, 14.0 * delta));
       this._camDeltaTarget.copy(this.orbitControls.target).sub(this._camPrevTarget);
@@ -1229,16 +1337,56 @@ export class SceneManager {
       return;
     }
 
-    // On foot: translate orbit target & camera together so user's free-look angle persists 360°
+    // On foot: keep the orbit target slightly above the detective's head scaled by zoom distance
+    // so the character consistently sits in the lower-center third of the screen (GTA-style framing),
+    // and smoothly shift into an over-the-right-shoulder ADS view when holding Right-Click.
+    const camDist = this.camera.position.distanceTo(this.orbitControls.target);
+    const footTargetYOffset = Math.min(2.55, Math.max(1.62, 1.42 + camDist * 0.085));
+    const skyLift = this.aimCamBlend * Math.tan(Math.min(0.85, this.aimSkyPitchOffset)) * Math.max(2.6, camDist);
+
+    // Compute camera-right axis for over-the-right-shoulder ADS framing
+    this.camera.getWorldDirection(this._lookDir);
+    this._lookDir.y = 0;
+    if (this._lookDir.lengthSq() < 1e-4) this._lookDir.set(0, 0, 1);
+    else this._lookDir.normalize();
+    this._camRight.crossVectors(this._lookDir, this.upAxis).normalize();
+
+    const shoulderShift = 0.56 * this.aimCamBlend;
     this._camTargetGoal.set(
-      this.player.position.x,
-      this.player.position.y + 1.35,
-      this.player.position.z
+      this.player.position.x + this._camRight.x * shoulderShift,
+      this.player.position.y + footTargetYOffset + skyLift,
+      this.player.position.z + this._camRight.z * shoulderShift
     );
     this._camPrevTarget.copy(this.orbitControls.target);
-    this.orbitControls.target.lerp(this._camTargetGoal, Math.min(1.0, 12.0 * delta));
+    this.orbitControls.target.lerp(this._camTargetGoal, Math.min(1.0, 14.0 * delta));
     this._camDeltaTarget.copy(this.orbitControls.target).sub(this._camPrevTarget);
     this.camera.position.add(this._camDeltaTarget);
+
+    // Smoothly tighten follow distance while aiming over-the-shoulder, restore on release
+    if (this.aimCamBlend > 0.005) {
+      this._camOffset.copy(this.camera.position).sub(this.orbitControls.target);
+      const curR = this._camOffset.length();
+      const desiredR = this.isAimingPistol
+        ? Math.min(3.5, this.preAimOrbitDist ?? curR)
+        : (this.preAimOrbitDist ?? curR);
+      if (Math.abs(desiredR - curR) > 0.02 && curR > 0.01) {
+        const nextR = curR + (desiredR - curR) * Math.min(1.0, 10.0 * delta);
+        this._camOffset.multiplyScalar(nextR / curR);
+        this.camera.position.copy(this.orbitControls.target).add(this._camOffset);
+      }
+    }
+
+    // Prevent camera from dipping below the ground when aiming high upward above the head
+    const camGroundY = this.groundHeightFn(this.camera.position.x, this.camera.position.z, this.player.position.y);
+    const minCamY = camGroundY + 0.30;
+    if (this.camera.position.y < minCamY) {
+      const overflow = minCamY - this.camera.position.y;
+      this.camera.position.y = minCamY;
+      if (this.isAimingPistol && overflow > 0.02) {
+        this.aimSkyPitchOffset = Math.min(0.95, this.aimSkyPitchOffset + overflow * 0.12);
+      }
+    }
+
     if (this.isPointerLocked) {
       this.camera.lookAt(this.orbitControls.target);
     } else {

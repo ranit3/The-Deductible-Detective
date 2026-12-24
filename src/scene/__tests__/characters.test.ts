@@ -4,14 +4,16 @@ import { NPCClaimant } from '../NPCClaimant';
 import { WalkingNPCManager, CITY_FOOTPATH_NODES } from '../WalkingNPCs';
 import { PistolSystem } from '../PistolSystem';
 import { SoundEffects } from '../../audio/SoundEffects';
+import { DrivableCar } from '../DrivableCar';
+import { DriftEffects } from '../vehicles/DriftEffects';
 
 console.log('--- RUNNING CHARACTER LOCOMOTION & VISUALS TEST SUITE ---');
 
 // Mock window event listeners for headless node environment
 if (typeof window === 'undefined') {
   (globalThis as any).window = {
-    addEventListener: () => {},
-    removeEventListener: () => {}
+    addEventListener: () => { },
+    removeEventListener: () => { }
   };
 }
 
@@ -624,6 +626,50 @@ if (!suvFrontBumper || suvFrontBumper.rotation.z === 0) {
 console.log(
   `✓ IRL crash verified: Hatch dragged ${dragDist.toFixed(2)}m & spun ${spinDelta.toFixed(2)} rad ` +
   `(Hatch DMG ${targetHatch.damage.toFixed(1)}% vs SUV DMG ${ramSuv.damage.toFixed(1)}%, smoke=${suvSmoke.visible}).`
+);
+
+// 13b. Verify Speed-Gated Impact Lift & Rollover (low-speed stays upright; high-speed side impact rolls over)
+ramSuv.repair();
+targetHatch.repair();
+ramSuv.position.set(-10.0, 0.03, -6.5);
+ramSuv.heading = Math.PI / 2;
+ramSuv.speed = 3.5; // Low-speed bump (< 6 m/s)
+targetHatch.position.set(-6.5, 0.03, -6.5);
+targetHatch.heading = 0; // Broadside
+targetHatch.speed = 0;
+for (let i = 0; i < 20; i++) {
+  ramSuv.update(0.04, [], envGroundSampler, [targetHatch]);
+  targetHatch.update(0.04, [], envGroundSampler, []);
+}
+if (Math.abs(targetHatch.crashRoll) > 0.001 || targetHatch.isRolledOver) {
+  throw new Error(`Low-speed bump should keep vehicle upright! crashRoll=${targetHatch.crashRoll.toFixed(3)}`);
+}
+
+ramSuv.position.set(-12.0, 0.03, -6.5);
+ramSuv.heading = Math.PI / 2;
+ramSuv.speed = 18.0; // High-speed T-bone impact
+targetHatch.position.set(-6.5, 0.03, -6.5);
+targetHatch.heading = 0;
+targetHatch.speed = 0;
+let peakRoll = 0;
+let peakY = 0;
+for (let i = 0; i < 45; i++) {
+  ramSuv.update(0.04, [], envGroundSampler, [targetHatch]);
+  targetHatch.update(0.04, [], envGroundSampler, []);
+  peakRoll = Math.max(peakRoll, Math.abs(targetHatch.crashRoll));
+  peakY = Math.max(peakY, targetHatch.position.y);
+}
+if (!targetHatch.isRolledOver || peakRoll < 0.75 || peakY < 0.15) {
+  throw new Error(
+    `Expected high-speed side impact to lift and roll Hatchback! peakRoll=${peakRoll.toFixed(2)}, peakY=${peakY.toFixed(2)}, isRolledOver=${targetHatch.isRolledOver}`
+  );
+}
+targetHatch.repair();
+if (targetHatch.isRolledOver || Math.abs(targetHatch.crashRoll) > 0.001) {
+  throw new Error('Expected repair() to restore rolled-over vehicle upright!');
+}
+console.log(
+  `✓ Speed-gated impact physics verified: low-speed upright (0.00 rad), high-speed rollover (peakRoll=${peakRoll.toFixed(2)} rad, peakY=${peakY.toFixed(2)}m).`
 );
 
 // 14. Test GTA-Style Arbitrary Orbit Camera Locomotion & World FPP Look Direction
@@ -1501,6 +1547,83 @@ const carShot = pistolSys.fire(aimCam, muzzleOut, npcManager, env.town.cars, (x,
 if (!carShot.fired || carShot.hitKind !== 'vehicle' || testTargetCar.damage <= 0) {
   throw new Error(`Expected pistol shot to hit vehicle and add damage, got hitKind=${carShot.hitKind}, dmg=${testTargetCar.damage}`);
 }
+// Verify 3D pistol arm pitch & yaw aim tracking (UP, DOWN, and LEFT/RIGHT while stationary)
+player.setPosition(0, 0.1, 0);
+player.group.quaternion.identity();
+const levelCam = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+const muzzleLevel = new THREE.Vector3();
+const muzzleUp = new THREE.Vector3();
+const muzzleDown = new THREE.Vector3();
+const muzzleRight = new THREE.Vector3();
+
+levelCam.position.set(0, 1.2, -3.5);
+levelCam.lookAt(0, 1.2, 10.0);
+player.applyPistolAimPose(levelCam, 0);
+player.getPistolMuzzleWorldPosition(muzzleLevel);
+
+levelCam.position.set(0, 1.2, -3.5);
+levelCam.lookAt(0, 14.0, 8.0);
+player.applyPistolAimPose(levelCam, 0);
+player.getPistolMuzzleWorldPosition(muzzleUp);
+
+levelCam.position.set(0, 2.2, -3.5);
+levelCam.lookAt(0, -1.5, 2.0);
+player.applyPistolAimPose(levelCam, 0);
+player.getPistolMuzzleWorldPosition(muzzleDown);
+
+levelCam.position.set(0, 1.2, -3.5);
+levelCam.lookAt(-6.0, 1.2, 4.0);
+player.applyPistolAimPose(levelCam, 0);
+player.getPistolMuzzleWorldPosition(muzzleRight);
+
+if (muzzleUp.y <= muzzleLevel.y + 0.15) {
+  throw new Error(`Expected pistol muzzle to lift UP when aiming up! levelY=${muzzleLevel.y.toFixed(3)}, upY=${muzzleUp.y.toFixed(3)}`);
+}
+if (muzzleDown.y >= muzzleLevel.y - 0.15) {
+  throw new Error(`Expected pistol muzzle to angle DOWN when aiming down! levelY=${muzzleLevel.y.toFixed(3)}, downY=${muzzleDown.y.toFixed(3)}`);
+}
+if (muzzleRight.x >= muzzleLevel.x - 0.10) {
+  throw new Error(`Expected pistol muzzle to swing toward aimed horizontal direction! levelX=${muzzleLevel.x.toFixed(3)}, aimedX=${muzzleRight.x.toFixed(3)}`);
+}
+// Verify stationary character stays relaxed when pistol drawn WITHOUT aiming, and rotates ONLY while holding aim (RMB)
+player.group.quaternion.identity();
+player.setAiming(false);
+const turnCam = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+turnCam.position.set(0, 1.4, 3.0);
+turnCam.lookAt(-5.0, 1.2, -2.0);
+for (let f = 0; f < 10; f++) {
+  player.update(0.03, turnCam, [], true, envGroundSampler);
+}
+const relaxedForward = player.getForwardDirection();
+if (Math.abs(relaxedForward.z - 1.0) > 0.05) {
+  throw new Error(`Expected detective NOT to spin toward camera while pistol drawn without RMB aim! forward=(${relaxedForward.x.toFixed(2)}, ${relaxedForward.z.toFixed(2)})`);
+}
+player.setAiming(true);
+for (let f = 0; f < 18; f++) {
+  player.update(0.03, turnCam, [], true, envGroundSampler);
+}
+const facedDir = player.getForwardDirection();
+const camFlatDir = new THREE.Vector3();
+turnCam.getWorldDirection(camFlatDir);
+camFlatDir.y = 0;
+camFlatDir.normalize();
+if (facedDir.dot(camFlatDir) < 0.90) {
+  throw new Error(`Expected detective holding RMB aim to rotate toward crosshair! dot=${facedDir.dot(camFlatDir).toFixed(3)}`);
+}
+// Verify high overhead aim above the character's head (muzzle rises cleanly above head top!)
+player.setPosition(0, 0.1, 0);
+player.group.quaternion.identity();
+const overheadCam = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+const muzzleOverhead = new THREE.Vector3();
+overheadCam.position.set(0, 0.5, -2.5);
+overheadCam.lookAt(0, 22.0, 2.5);
+player.applyPistolAimPose(overheadCam, 0);
+player.getPistolMuzzleWorldPosition(muzzleOverhead);
+if (muzzleOverhead.y <= muzzleUp.y - 0.02 || muzzleOverhead.y < 1.38) {
+  throw new Error(`Expected pistol muzzle to aim high above head! headTop~1.40, overheadY=${muzzleOverhead.y.toFixed(3)}, upY=${muzzleUp.y.toFixed(3)}`);
+}
+player.setAiming(false);
+
 testTargetCar.repair();
 player.setPistolEquipped(false);
 const sfxPistol = new SoundEffects();
@@ -1508,5 +1631,302 @@ if (typeof sfxPistol.playGunshot !== 'function' || typeof sfxPistol.playBulletIm
   throw new Error('SoundEffects missing pistol audio methods');
 }
 console.log('✓ 9mm Pistol, shooting ballistics, vehicle impact & NPC health/blood/knockdown verified.');
+
+// 27. Verify Mini Cooper S Variants, Geometry Clearance & Openable Convertible Roof
+const miniCars = env.town.cars.filter(c => c.bodyType === 'mini');
+if (miniCars.length < 2) {
+  throw new Error(`Expected 2 Mini Cooper S variants in TownEnvironment, found ${miniCars.length}`);
+}
+const sunnyMini = miniCars[0];
+if (!sunnyMini.hasOpenableRoof()) {
+  throw new Error('Expected Mini Cooper S to have an openable roof (roofPivot)');
+}
+const roofPivot = sunnyMini.group.getObjectByName('roofPivot');
+const roofCanopy = sunnyMini.group.getObjectByName('roofCanopy');
+const roofRearGreenhouse = sunnyMini.group.getObjectByName('roofRearGreenhouse');
+const roofFoldedStack = sunnyMini.group.getObjectByName('roofFoldedStack');
+if (!roofPivot || !roofCanopy || !roofRearGreenhouse || !roofFoldedStack) {
+  throw new Error('Missing Mini Cooper roof/convertible sub-groups');
+}
+if (!roofCanopy.visible || !roofRearGreenhouse.visible || roofFoldedStack.visible) {
+  throw new Error('Expected Mini Cooper closed roof state to show canopy & rear greenhouse and hide folded stack');
+}
+const closedRoofZ = roofPivot.position.z;
+const roofOpened = sunnyMini.toggleRoof();
+if (!roofOpened) throw new Error('Expected toggleRoof() to open Mini Cooper roof');
+for (let i = 0; i < 20; i++) {
+  sunnyMini.update(0.05, env.colliders, envGroundSampler);
+}
+if (roofPivot.position.z >= closedRoofZ - 0.45 || roofPivot.rotation.x >= -0.05) {
+  throw new Error(
+    `Mini Cooper panoramic roof did not slide/tilt open! z=${roofPivot.position.z.toFixed(2)} (was ${closedRoofZ.toFixed(2)}), rotX=${roofPivot.rotation.x.toFixed(3)}`
+  );
+}
+if (roofCanopy.visible || roofRearGreenhouse.visible || !roofFoldedStack.visible) {
+  throw new Error('Expected Mini Cooper open roof state to retract canopy/greenhouse and reveal folded soft-top stack');
+}
+sunnyMini.toggleRoof();
+for (let i = 0; i < 25; i++) {
+  sunnyMini.update(0.05, env.colliders, envGroundSampler);
+}
+if (Math.abs(roofPivot.position.z - closedRoofZ) > 0.03) {
+  throw new Error(`Mini Cooper panoramic roof did not close cleanly! z=${roofPivot.position.z.toFixed(2)}`);
+}
+if (!roofCanopy.visible || !roofRearGreenhouse.visible || roofFoldedStack.visible) {
+  throw new Error('Expected Mini Cooper closed roof state to restore canopy & greenhouse');
+}
+
+// Verify engine-bay hood clearance, pillar alignment, and directional headlight/taillight damage on Mini Cooper
+sunnyMini.setHoodOpen(false);
+const miniHoodPivot = sunnyMini.group.getObjectByName('hoodPivot');
+if (miniHoodPivot) miniHoodPivot.rotation.x = 0;
+sunnyMini.group.position.set(0, 0, 0);
+sunnyMini.group.rotation.set(0, 0, 0);
+sunnyMini.group.updateMatrixWorld(true);
+const miniHoodPanel = sunnyMini.group.getObjectByName('hoodPanel') as THREE.Mesh | undefined;
+const miniRoofCap = sunnyMini.group.getObjectByName('roofCap') as THREE.Mesh | undefined;
+if (!miniHoodPanel || !miniRoofCap) {
+  throw new Error('Missing hoodPanel or roofCap on Mini Cooper');
+}
+const miniRay = new THREE.Raycaster();
+for (const partName of ['engineBlock', 'engineValveCover', 'engineOilCap', 'engineRadiator', 'engineBattery']) {
+  const part = sunnyMini.group.getObjectByName(partName);
+  if (!part) throw new Error(`Missing ${partName} on Mini Cooper`);
+  const partBox = new THREE.Box3().setFromObject(part);
+  const center = partBox.getCenter(new THREE.Vector3());
+  miniRay.set(new THREE.Vector3(center.x, 5, center.z), new THREE.Vector3(0, -1, 0));
+  const hits = miniRay.intersectObject(miniHoodPanel, false);
+  if (hits.length === 0) {
+    throw new Error(`Closed hoodPanel failed to cover ${partName} on Mini Cooper`);
+  }
+  if (partBox.max.y >= hits[0].point.y - 0.04) {
+    throw new Error(`${partName} protrudes near closed clamshell hood on Mini Cooper: partMaxY=${partBox.max.y.toFixed(3)}, hoodY=${hits[0].point.y.toFixed(3)}`);
+  }
+}
+sunnyMini.repair();
+sunnyMini.position.set(0, 0.03, 0);
+sunnyMini.heading = 0;
+sunnyMini.applyImpactDamage(12.5, sunnyMini.halfWidth * 0.78, sunnyMini.halfLength, 1.0);
+if (sunnyMini.headlightState.left === 0 || sunnyMini.headlightState.right !== 0) {
+  throw new Error(`Expected front-left crash to damage ONLY left headlight on Mini Cooper: left=${sunnyMini.headlightState.left}, right=${sunnyMini.headlightState.right}`);
+}
+sunnyMini.applyImpactDamage(12.5, sunnyMini.halfWidth * 0.78, -sunnyMini.halfLength, 1.0);
+if (sunnyMini.taillightDamage.left <= 0 || sunnyMini.taillightDamage.right !== 0) {
+  throw new Error(`Expected rear-left crash to damage ONLY left taillight on Mini Cooper: left=${sunnyMini.taillightDamage.left}, right=${sunnyMini.taillightDamage.right}`);
+}
+sunnyMini.repair();
+console.log(`✓ Mini Cooper S (${miniCars.length} variants), sculpted clamshell hood, convertible roof & lights verified.`);
+
+// Verify clipboard & magnifying glass appear ONLY inside the mission building (empty hands otherwise)
+const propPlayer = new PlayerCharacter(new THREE.Scene());
+const propClip = propPlayer.group.getObjectByName('clipboardGroup');
+const propMag = propPlayer.group.getObjectByName('magnifierGroup');
+if (!propClip || !propMag) {
+  throw new Error('Missing clipboardGroup or magnifierGroup on PlayerCharacter');
+}
+if (propClip.visible || propMag.visible) {
+  throw new Error('Expected detective hands to start empty outdoors');
+}
+propPlayer.setCarEnterPose(false);
+propPlayer.setBikeMountPose(false);
+propPlayer.setBikePickupPose(false);
+propPlayer.setPistolEquipped(true);
+propPlayer.setPistolEquipped(false);
+if (propClip.visible || propMag.visible) {
+  throw new Error('Expected detective hands to remain empty outdoors after exiting vehicles or holstering pistol');
+}
+propPlayer.setInvestigationToolsActive(true);
+if (!propClip.visible || !propMag.visible) {
+  throw new Error('Expected clipboard & magnifier to appear inside mission building');
+}
+propPlayer.setPistolEquipped(true);
+if (propClip.visible || propMag.visible) {
+  throw new Error('Expected clipboard & magnifier to hide while pistol is drawn inside mission building');
+}
+propPlayer.setPistolEquipped(false);
+if (!propClip.visible || !propMag.visible) {
+  throw new Error('Expected clipboard & magnifier to return after holstering pistol inside mission building');
+}
+propPlayer.setInvestigationToolsActive(false);
+if (propClip.visible || propMag.visible) {
+  throw new Error('Expected clipboard & magnifier to hide after exiting mission building');
+}
+console.log('✓ Investigation tools (clipboard & magnifying glass) gated to mission building only.');
+
+// Verify realistic slip-angle drift physics, high-speed braking lock & recovery
+const driftTestCar = new DrivableCar({
+  id: 'drift_test',
+  name: 'Drift Test Sedan',
+  bodyType: 'sedan',
+  model: new THREE.Group(),
+  position: [0, 0.03, 0],
+  heading: 0
+});
+driftTestCar.setOccupied(true, true);
+// Normal everyday turn at ~32 km/h without braking must NOT drift or emit skid/smoke
+driftTestCar.speed = 9.0;
+driftTestCar.setInputs(true, false, true, false, false);
+for (let i = 0; i < 20; i++) {
+  driftTestCar.update(0.03, [], () => 0.03);
+}
+if (driftTestCar.isDrifting || driftTestCar.driftIntensity > 0.05) {
+  throw new Error(`Expected normal ~32 km/h cornering NOT to drift! isDrifting=${driftTestCar.isDrifting}, intensity=${driftTestCar.driftIntensity.toFixed(2)}`);
+}
+driftTestCar.lateralSpeed = 0;
+driftTestCar.driftIntensity = 0;
+driftTestCar.isDrifting = false;
+driftTestCar.speed = 18.0; // ~65 km/h
+driftTestCar.setInputs(true, false, true, false, true); // Hard left + handbrake at speed
+let peakDriftIntensity = 0;
+let peakLateralSpeed = 0;
+const driftEffectsTest = new DriftEffects(new THREE.Scene());
+for (let i = 0; i < 20; i++) {
+  driftTestCar.update(0.03, [], () => 0.03);
+  driftEffectsTest.update(0.03, [driftTestCar]);
+  peakDriftIntensity = Math.max(peakDriftIntensity, driftTestCar.driftIntensity);
+  peakLateralSpeed = Math.max(peakLateralSpeed, Math.abs(driftTestCar.lateralSpeed));
+}
+if (peakDriftIntensity < 0.25 || peakLateralSpeed < 1.0) {
+  throw new Error(`Expected handbrake turn at speed to induce drift! peakIntensity=${peakDriftIntensity.toFixed(2)}, peakLat=${peakLateralSpeed.toFixed(2)}`);
+}
+// Release steering & handbrake -> car should smoothly regain grip & straighten out
+driftTestCar.setInputs(true, false, false, false, false);
+for (let i = 0; i < 45; i++) {
+  driftTestCar.update(0.03, [], () => 0.03);
+}
+if (Math.abs(driftTestCar.lateralSpeed) > 0.35) {
+  throw new Error(`Expected car to recover lateral grip cleanly after releasing drift! lateralSpeed=${driftTestCar.lateralSpeed.toFixed(2)}`);
+}
+// Verify hard straight-line braking at high speed triggers brakingHard & tire lock effect
+driftTestCar.speed = 16.0;
+driftTestCar.setInputs(false, true, false, false, false);
+driftTestCar.update(0.03, [], () => 0.03);
+if (!driftTestCar.brakingHard || driftTestCar.driftIntensity <= 0) {
+  throw new Error(`Expected hard braking at high speed to trigger brakingHard & driftIntensity! brakingHard=${driftTestCar.brakingHard}, intensity=${driftTestCar.driftIntensity.toFixed(2)}`);
+}
+const sfxDrift = new SoundEffects();
+if (typeof sfxDrift.updateDriftAudio !== 'function' || typeof sfxDrift.stopDriftAudio !== 'function') {
+  throw new Error('SoundEffects missing drift tire screech audio methods');
+}
+console.log(`✓ Slip-angle drift physics verified: peakIntensity=${peakDriftIntensity.toFixed(2)}, peakLat=${peakLateralSpeed.toFixed(2)} m/s, clean grip recovery.`);
+
+// Verify 1991 Honda NSX (NA1) spawns with iconic proportions & interactive doors/hood/hatch/lights
+const nsxCars = env.town.cars.filter(c => c.bodyType === 'nsx');
+if (nsxCars.length < 1) {
+  throw new Error('Expected 1991 Honda NSX (NA1) in TownEnvironment fleet');
+}
+const nsxCar = nsxCars[0];
+const nsxDims = getModelDims(loader.instantiate('car_nsx_red'));
+if (nsxDims.length < 4.5 || nsxDims.length > 5.55 || nsxDims.height > 1.38) {
+  throw new Error(`Unexpected Honda NSX dims: ${nsxDims.length.toFixed(2)}L x ${nsxDims.width.toFixed(2)}W x ${nsxDims.height.toFixed(2)}H`);
+}
+if (!nsxCar.group.getObjectByName('headlight_0') || !nsxCar.group.getObjectByName('taillight_0') || !nsxCar.group.getObjectByName('hoodPivot') || !nsxCar.group.getObjectByName('trunkPivot')) {
+  throw new Error('Honda NSX missing required headlight/taillight/hood/trunk pivots');
+}
+// Verify pop-up headlight mechanism on NSX & universal [L] toggle on standard cars
+if (!nsxCar.hasPopupHeadlights() || nsxCar.headlightsOn || nsxCar.headlightPopProgress !== 0) {
+  throw new Error('Expected NSX pop-up headlights closed & off by default');
+}
+const pod0 = nsxCar.group.getObjectByName('popupHeadlight_0')!;
+const closedRotX = pod0.rotation.x;
+nsxCar.toggleHeadlights();
+if (!nsxCar.headlightsOn) {
+  throw new Error('Expected toggleHeadlights() to turn NSX lights ON');
+}
+for (let i = 0; i < 40; i++) nsxCar.update(0.03, [], () => 0.03);
+if (nsxCar.headlightPopProgress < 0.98 || pod0.rotation.x >= closedRotX - 0.5) {
+  throw new Error(`Expected NSX pop-up headlights to lift open! progress=${nsxCar.headlightPopProgress.toFixed(2)}, rotX=${pod0.rotation.x.toFixed(3)}, closed=${closedRotX.toFixed(3)}`);
+}
+nsxCar.toggleHeadlights();
+for (let i = 0; i < 45; i++) nsxCar.update(0.03, [], () => 0.03);
+if (nsxCar.headlightPopProgress > 0.02 || Math.abs(pod0.rotation.x - closedRotX) > 0.02) {
+  throw new Error(`Expected NSX pop-up headlights to close flush! progress=${nsxCar.headlightPopProgress.toFixed(2)}`);
+}
+if (sedans[0].hasPopupHeadlights()) {
+  throw new Error('Expected standard sedan to NOT have pop-up headlights');
+}
+// Verify openable rear glass engine hatch & telescoping gas struts on mid-engine NSX
+if (!nsxCar.hasEngineHatch() || nsxCar.engineHatchOpen || nsxCar.engineHatchAngle !== 0) {
+  throw new Error('Expected NSX rear glass engine hatch closed by default');
+}
+nsxCar.toggleEngineHatch();
+for (let i = 0; i < 45; i++) nsxCar.update(0.03, [], () => 0.03);
+const strut0 = nsxCar.group.getObjectByName('engineHatchStrut_0');
+if (nsxCar.engineHatchAngle < 0.80 || !strut0 || !strut0.visible) {
+  throw new Error(`Expected NSX engine glass hatch open with visible gas struts! angle=${nsxCar.engineHatchAngle.toFixed(2)}`);
+}
+nsxCar.toggleEngineHatch();
+for (let i = 0; i < 55; i++) nsxCar.update(0.03, [], () => 0.03);
+if (nsxCar.engineHatchAngle > 0.04 || strut0.visible) {
+  throw new Error(`Expected NSX engine glass hatch closed flush with hidden struts! angle=${nsxCar.engineHatchAngle.toFixed(2)}`);
+}
+if (sedans[0].hasEngineHatch()) {
+  throw new Error('Expected standard sedan to NOT have rear engine glass hatch');
+}
+const sedanLightsOn = sedans[0].toggleHeadlights();
+if (!sedanLightsOn || !sedans[0].headlightsOn) {
+  throw new Error('Expected universal toggleHeadlights() to work on Sedan');
+}
+sedans[0].setHeadlightsOn(false);
+console.log(`✓ 1991 Honda NSX (NA1) verified (${nsxDims.length.toFixed(2)}m L × ${nsxDims.width.toFixed(2)}m W × ${nsxDims.height.toFixed(2)}m H, max=${nsxCar.getMaxForwardSpeedKmh()} km/h, pop-up lights verified).`);
+
+// Verify car hitting parked motorcycle knocks it over onto its side (instead of sliding upright)
+const testCarHitBike = new DrivableCar({
+  id: 'qa_car_hit_bike',
+  name: 'Hit Test Car',
+  bodyType: 'sedan',
+  model: loader.instantiate('car_sedan_blue'),
+  position: [0, 0.03, 0],
+  heading: 0
+});
+const testTargetBike = new DrivableCar({
+  id: 'qa_target_bike',
+  name: 'Hit Test Bike',
+  bodyType: 'motorcycle',
+  model: loader.instantiate('motorcycle_classic'),
+  position: [0, 0.03, 3.0],
+  heading: Math.PI / 2
+});
+testCarHitBike.speed = 11.0;
+for (let i = 0; i < 45; i++) {
+  testCarHitBike.update(0.03, [], () => 0.03, [testTargetBike]);
+  testTargetBike.update(0.03, [], () => 0.03, [testCarHitBike]);
+}
+if (!testTargetBike.isFallen || Math.abs(testTargetBike.suspRoll) < 0.85) {
+  throw new Error(`Expected car hitting bike to knock bike down! isFallen=${testTargetBike.isFallen}, suspRoll=${testTargetBike.suspRoll.toFixed(2)}`);
+}
+
+// Verify speed-graded NPC injury physics: low bump stagger, medium knockdown + get-up limp, high-speed KO launch
+const npcTestManager = new WalkingNPCManager(new THREE.Scene());
+const testNpcLow = npcTestManager.npcs[2];
+testNpcLow.applyVehicleHit(0, 1, 3.0);
+if (testNpcLow.isDowned || testNpcLow.health >= 100 || (testNpcLow.injuryState !== 'bruised' && testNpcLow.injuryState !== 'limping')) {
+  throw new Error(`Expected low-speed bump to stagger/bruise NPC without KO! downed=${testNpcLow.isDowned}, state=${testNpcLow.injuryState}, hp=${testNpcLow.health}`);
+}
+const testNpcMed = npcTestManager.npcs[1];
+testNpcMed.position.set(5, 0.03, 0);
+testNpcMed.applyVehicleHit(0, 1, 6.0);
+if (!testNpcMed.isDowned || testNpcMed.injuryState !== 'limping') {
+  throw new Error(`Expected medium-speed hit to knock down NPC for recovery limp! downed=${testNpcMed.isDowned}, state=${testNpcMed.injuryState}`);
+}
+for (let i = 0; i < 160; i++) testNpcMed.update(0.03, () => 0.03);
+if (testNpcMed.isDowned || !testNpcMed.isLimping) {
+  throw new Error(`Expected NPC to stand back up limping after medium hit! downed=${testNpcMed.isDowned}, limping=${testNpcMed.isLimping}`);
+}
+
+const testNpcHit = npcTestManager.npcs[0];
+testNpcHit.position.set(0, 0.03, 1.8);
+testCarHitBike.position.set(0, 0.03, 0);
+testCarHitBike.heading = 0;
+testCarHitBike.speed = 10.5;
+let peakNpcY = 0.03;
+for (let i = 0; i < 40; i++) {
+  npcTestManager.update(0.03, () => 0.03, undefined, [testCarHitBike]);
+  peakNpcY = Math.max(peakNpcY, testNpcHit.position.y);
+}
+if (!testNpcHit.isDowned || testNpcHit.injuryState !== 'knocked_out' || testNpcHit.radius !== 0 || peakNpcY <= 0.12) {
+  throw new Error(`Expected high-speed car hit to launch & KO NPC! isDowned=${testNpcHit.isDowned}, state=${testNpcHit.injuryState}, radius=${testNpcHit.radius}, peakY=${peakNpcY.toFixed(2)}`);
+}
+console.log(`✓ Vehicle knockdown & NPC injury physics verified: bike suspRoll=${testTargetBike.suspRoll.toFixed(2)} rad, high-hit style=${testNpcHit.hitStyle}, peakY=${peakNpcY.toFixed(2)}m, medium-hit recovered limping.`);
 
 console.log('--- ALL CHARACTER LOCOMOTION & VISUALS TESTS PASSED SUCCESSFULLY! ---');

@@ -657,4 +657,56 @@ export class Textures {
       ctx.fillText('KM/H   PWR:FULL', 146, 98);
     }, 1, 1);
   }
+
+  /**
+   * Soft feathered elliptical ambient-occlusion contact shadow beneath vehicles.
+   */
+  public static createVehicleShadowTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('vehicle_ao_shadow', 256, 256, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      // Draw soft rounded-rectangle core using layered radial ellipses
+      ctx.save();
+      ctx.translate(w * 0.5, h * 0.5);
+      ctx.scale(0.86, 0.94);
+      const grad = ctx.createRadialGradient(0, 0, w * 0.14, 0, 0, w * 0.50);
+      grad.addColorStop(0.0, 'rgba(6, 9, 15, 0.72)');
+      grad.addColorStop(0.45, 'rgba(8, 12, 20, 0.50)');
+      grad.addColorStop(0.75, 'rgba(10, 14, 24, 0.20)');
+      grad.addColorStop(1.0, 'rgba(10, 14, 24, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(-w * 0.6, -h * 0.6, w * 1.2, h * 1.2);
+      ctx.restore();
+    }, 1, 1);
+  }
+
+  /**
+   * Crisp dark hexagonal honeycomb automotive grille mesh texture.
+   */
+  public static createGrilleMeshTexture(rx: number = 4, ry: number = 2): THREE.CanvasTexture | null {
+    return this.makeCanvas('grille_honeycomb', 128, 128, (ctx, w, h) => {
+      ctx.fillStyle = '#07090D';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#252C38';
+      ctx.lineWidth = 3;
+      const r = 10;
+      const dx = r * 1.5;
+      const dy = r * Math.sqrt(3);
+      for (let row = -1; row < h / dy + 2; row++) {
+        for (let col = -1; col < w / dx + 2; col++) {
+          const cx = col * dx;
+          const cy = row * dy + (col % 2 === 0 ? 0 : dy * 0.5);
+          ctx.beginPath();
+          for (let k = 0; k < 6; k++) {
+            const a = (k * Math.PI) / 3;
+            const px = cx + Math.cos(a) * (r - 1);
+            const py = cy + Math.sin(a) * (r - 1);
+            if (k === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.stroke();
+        }
+      }
+    }, rx, ry);
+  }
 }

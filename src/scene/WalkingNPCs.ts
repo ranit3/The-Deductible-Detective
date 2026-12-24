@@ -11,36 +11,36 @@ export interface FootpathNode {
 /**
  * Connected 16-node city footpath & crosswalk graph mapped to the exact
  * raised sidewalk centerlines of the 4 internal blocks in TownEnvironment:
- *  - NW Block: x in [-26.2, 10.2], z in [-2.7, 20.2]
- *  - NE Block: x in [ 17.8, 30.2], z in [-2.7, 20.2]
- *  - SW Block: x in [-26.2, 10.2], z in [-24.2, -10.3]
- *  - SE Block: x in [ 17.8, 30.2], z in [-24.2, -10.3]
+ *  - NW Block: x in [-26.2,  9.4], z in [-2.7, 20.2]
+ *  - NE Block: x in [ 22.0, 30.2], z in [-2.7, 20.2]
+ *  - SW Block: x in [-26.2,  9.4], z in [-24.2, -10.3]
+ *  - SE Block: x in [ 22.0, 30.2], z in [-24.2, -10.3]
  * Edges connect block corners along sidewalks and across streets via crosswalks.
  */
 export const CITY_FOOTPATH_NODES: Record<string, FootpathNode> = {
   // NW Block
   NW_SW: { id: 'NW_SW', x: -26.2, z: -2.7, neighbors: ['NW_SE', 'NW_NW', 'SW_NW'] },
-  NW_SE: { id: 'NW_SE', x: 10.2, z: -2.7, neighbors: ['NW_SW', 'NW_NE', 'NE_SW', 'SW_SE'] },
-  NW_NE: { id: 'NW_NE', x: 10.2, z: 20.2, neighbors: ['NW_SE', 'NW_NW', 'NE_NW'] },
+  NW_SE: { id: 'NW_SE', x: 9.4, z: -2.7, neighbors: ['NW_SW', 'NW_NE', 'NE_SW', 'SW_NE'] },
+  NW_NE: { id: 'NW_NE', x: 9.4, z: 20.2, neighbors: ['NW_SE', 'NW_NW', 'NE_NW'] },
   NW_NW: { id: 'NW_NW', x: -26.2, z: 20.2, neighbors: ['NW_NE', 'NW_SW'] },
 
   // NE Block
-  NE_SW: { id: 'NE_SW', x: 17.8, z: -2.7, neighbors: ['NE_SE', 'NE_NW', 'NW_SE', 'SE_NW'] },
+  NE_SW: { id: 'NE_SW', x: 22.0, z: -2.7, neighbors: ['NE_SE', 'NE_NW', 'NW_SE', 'SE_NW'] },
   NE_SE: { id: 'NE_SE', x: 30.2, z: -2.7, neighbors: ['NE_SW', 'NE_NE', 'SE_NE'] },
   NE_NE: { id: 'NE_NE', x: 30.2, z: 20.2, neighbors: ['NE_SE', 'NE_NW'] },
-  NE_NW: { id: 'NE_NW', x: 17.8, z: 20.2, neighbors: ['NE_NE', 'NE_SW', 'NW_NE'] },
+  NE_NW: { id: 'NE_NW', x: 22.0, z: 20.2, neighbors: ['NE_NE', 'NE_SW', 'NW_NE'] },
 
   // SW Block
   SW_NW: { id: 'SW_NW', x: -26.2, z: -10.3, neighbors: ['SW_NE', 'SW_SW', 'NW_SW'] },
-  SW_NE: { id: 'SW_NE', x: 10.2, z: -10.3, neighbors: ['SW_NW', 'SW_SE', 'NW_SE', 'SE_NW'] },
-  SW_SE: { id: 'SW_SE', x: 10.2, z: -24.2, neighbors: ['SW_NE', 'SW_SW', 'SE_SW'] },
+  SW_NE: { id: 'SW_NE', x: 9.4, z: -10.3, neighbors: ['SW_NW', 'SW_SE', 'NW_SE', 'SE_NW'] },
+  SW_SE: { id: 'SW_SE', x: 9.4, z: -24.2, neighbors: ['SW_NE', 'SW_SW', 'SE_SW'] },
   SW_SW: { id: 'SW_SW', x: -26.2, z: -24.2, neighbors: ['SW_SE', 'SW_NW'] },
 
   // SE Block
-  SE_NW: { id: 'SE_NW', x: 17.8, z: -10.3, neighbors: ['SE_NE', 'SE_SW', 'NE_SW', 'SW_NE'] },
+  SE_NW: { id: 'SE_NW', x: 22.0, z: -10.3, neighbors: ['SE_NE', 'SE_SW', 'NE_SW', 'SW_NE'] },
   SE_NE: { id: 'SE_NE', x: 30.2, z: -10.3, neighbors: ['SE_NW', 'SE_SE', 'NE_SE'] },
   SE_SE: { id: 'SE_SE', x: 30.2, z: -24.2, neighbors: ['SE_NE', 'SE_SW'] },
-  SE_SW: { id: 'SE_SW', x: 17.8, z: -24.2, neighbors: ['SE_SE', 'SE_NW', 'SW_SE'] }
+  SE_SW: { id: 'SE_SW', x: 22.0, z: -24.2, neighbors: ['SE_SE', 'SE_NW', 'SW_SE'] }
 };
 
 // Fix NW_SE / SW_NE crosswalk link (NW_SE connects to SW_NE, not SW_SE)
@@ -88,7 +88,16 @@ export interface ObstacleInfo {
   z: number;
   radius: number;
   kind: 'player' | 'car' | 'npc';
+  speed?: number;
+  vx?: number;
+  vz?: number;
+  heading?: number;
+  halfWidth?: number;
+  halfLength?: number;
 }
+
+export type NPCInjuryState = 'none' | 'bruised' | 'limping' | 'knocked_out';
+type NPCHitStyle = 'forward_tumble' | 'side_spin' | 'hood_flip' | 'stumble_back';
 
 export class WalkingNPC {
   public readonly config: WalkingNPCConfig;
@@ -99,6 +108,9 @@ export class WalkingNPC {
   public readonly maxHealth: number = 100;
   public health: number = 100;
   public isDowned: boolean = false;
+  public injuryState: NPCInjuryState = 'none';
+  public hitStyle: NPCHitStyle = 'forward_tumble';
+  public isLimping: boolean = false;
 
   private rig: NPCRig;
   private healthBarGroup: THREE.Group;
@@ -111,7 +123,26 @@ export class WalkingNPC {
   private blockedTimer: number = 0;
   private hitFlinchTimer: number = 0;
   private panicTimer: number = 0;
+  private stunnedTimer: number = 0;
+  private getUpProgress: number = 1;
   private fallProgress: number = 0;
+  private fallDir: number = -1;
+  private knockVelX: number = 0;
+  private knockVelY: number = 0;
+  private knockVelZ: number = 0;
+  private tumblePitch: number = 0;
+  private tumbleRoll: number = 0;
+  private tumblePitchVel: number = 0;
+  private tumbleRollVel: number = 0;
+  private tumbleYawVel: number = 0;
+  private airborneBounced: boolean = false;
+  private injuredLegSide: -1 | 1 = 1;
+  private dodgeTimer: number = 0;
+  private dodgeDirX: number = 0;
+  private dodgeDirZ: number = 0;
+  private lookGlanceTarget: number = 0;
+  private lookGlanceTimer: number = 1.5;
+  private ragdollPoseSeed: number = Math.random();
   private avoidSide: number = 1;
 
   private walkCycle: number = Math.random() * Math.PI * 2;
@@ -194,6 +225,15 @@ export class WalkingNPC {
     return { current: this.currentNodeId, target: this.targetNodeId };
   }
 
+  private updateHealthBarVisual() {
+    const ratio = this.health / this.maxHealth;
+    this.healthFillMesh.scale.x = Math.max(0.01, ratio);
+    this.healthFillMesh.position.x = -0.26 * (1 - ratio);
+    if (ratio > 0.5) this.healthFillMat.color.setHex(0x22C55E);
+    else if (ratio > 0.25) this.healthFillMat.color.setHex(0xF59E0B);
+    else this.healthFillMat.color.setHex(0xEF4444);
+  }
+
   public applyShotDamage(amount: number): { hit: boolean; killed: boolean; remainingHealth: number } {
     if (this.isDowned) {
       return { hit: false, killed: false, remainingHealth: 0 };
@@ -201,27 +241,138 @@ export class WalkingNPC {
     this.health = Math.max(0, this.health - amount);
     this.hitFlinchTimer = 0.28;
     this.pauseTimer = 0;
-
-    const ratio = this.health / this.maxHealth;
-    this.healthFillMesh.scale.x = Math.max(0.01, ratio);
-    this.healthFillMesh.position.x = -0.26 * (1 - ratio);
-    if (ratio > 0.5) this.healthFillMat.color.setHex(0x22C55E);
-    else if (ratio > 0.25) this.healthFillMat.color.setHex(0xF59E0B);
-    else this.healthFillMat.color.setHex(0xEF4444);
+    this.updateHealthBarVisual();
 
     if (this.health <= 0) {
       this.isDowned = true;
+      this.injuryState = 'knocked_out';
+      this.hitStyle = Math.random() < 0.5 ? 'stumble_back' : 'side_spin';
       this.fallProgress = 0;
+      this.fallDir = -1;
+      this.tumblePitch = 0;
+      this.tumbleRoll = 0;
+      this.tumblePitchVel = -3.8;
+      this.tumbleRollVel = (Math.random() - 0.5) * 2.2;
+      this.tumbleYawVel = 0;
       this.radius = 0;
       this.height = 0.22;
       this.healthBarGroup.visible = false;
       return { hit: true, killed: true, remainingHealth: 0 };
     }
 
+    if (this.health <= 55) {
+      this.isLimping = true;
+      this.injuryState = 'limping';
+    } else if (this.injuryState === 'none') {
+      this.injuryState = 'bruised';
+    }
     this.healthBarGroup.visible = true;
     this.panicTimer = 6.0;
     this.redirectFromObstruction();
     return { hit: true, killed: false, remainingHealth: this.health };
+  }
+
+  /**
+   * Realistic speed- & impact-graded vehicle-to-pedestrian physics:
+   *  - Glancing / low speed (< 4.4 m/s): stumble/bruise + fearful limping flee
+   *  - Medium speed (4.4..8.5 m/s): randomized spin/tumble knockdown + ground bounce + stun + get-up limp
+   *  - High speed (>= 8.5 m/s): dramatic hood-flip / corkscrew launch + bounce + sprawled KO
+   */
+  public applyVehicleHit(dirX: number, dirZ: number, carSpeed: number) {
+    if (this.isDowned && this.injuryState === 'knocked_out') return;
+    const len = Math.hypot(dirX, dirZ) || 1;
+    const nx = dirX / len;
+    const nz = dirZ / len;
+    const r = Math.random();
+    this.ragdollPoseSeed = r;
+    this.injuredLegSide = r < 0.5 ? -1 : 1;
+    this.airborneBounced = false;
+    this.pauseTimer = 0;
+
+    // Low-speed glancing bump: dramatic stagger + bruises/limp without full ragdoll KO
+    if (carSpeed < 4.4 && this.health > 28) {
+      const dmg = Math.round(14 + carSpeed * 3.5);
+      this.health = Math.max(1, this.health - dmg);
+      this.updateHealthBarVisual();
+      this.healthBarGroup.visible = true;
+      this.hitStyle = 'stumble_back';
+      this.injuryState = this.health <= 60 ? 'limping' : 'bruised';
+      this.isLimping = this.injuryState === 'limping';
+      this.hitFlinchTimer = 0.42;
+      this.panicTimer = 7.0;
+      this.knockVelX = nx * (2.6 + carSpeed * 0.45);
+      this.knockVelZ = nz * (2.6 + carSpeed * 0.45);
+      this.knockVelY = 0.9;
+      this.redirectFromObstruction();
+      return;
+    }
+
+    // Medium or high-speed impact: full physics knockdown with randomized tumble style!
+    const isHeavy = carSpeed >= 8.5;
+    const dmg = isHeavy
+      ? Math.min(100, 78 + (carSpeed - 8.5) * 4.5)
+      : Math.min(92, 34 + (carSpeed - 4.4) * 11.5);
+    this.health = Math.max(0, this.health - dmg);
+    this.updateHealthBarVisual();
+
+    const styleRoll = Math.random();
+    if (isHeavy) {
+      this.hitStyle = styleRoll < 0.42 ? 'hood_flip' : styleRoll < 0.74 ? 'side_spin' : 'forward_tumble';
+    } else {
+      this.hitStyle = styleRoll < 0.52 ? 'side_spin' : 'forward_tumble';
+    }
+
+    this.isDowned = true;
+    this.fallProgress = 0;
+    this.getUpProgress = 0;
+    this.radius = 0;
+    this.height = 0.22;
+
+    if (this.health <= 0 || isHeavy) {
+      this.health = isHeavy && this.health <= 15 ? 0 : this.health;
+      this.injuryState = 'knocked_out';
+      this.stunnedTimer = Infinity;
+      this.healthBarGroup.visible = false;
+    } else {
+      this.injuryState = 'limping';
+      this.isLimping = true;
+      this.stunnedTimer = 1.8 + Math.random() * 1.4;
+      this.healthBarGroup.visible = true;
+    }
+
+    const launchSpeed = Math.min(15.0, Math.max(3.4, carSpeed * (0.78 + Math.random() * 0.24)));
+    const sideJitter = (Math.random() - 0.5) * 0.35;
+    const lx = nx - nz * sideJitter;
+    const lz = nz + nx * sideJitter;
+    const lLen = Math.hypot(lx, lz) || 1;
+    this.knockVelX = (lx / lLen) * launchSpeed;
+    this.knockVelZ = (lz / lLen) * launchSpeed;
+    this.knockVelY = isHeavy
+      ? Math.min(6.0, 2.8 + carSpeed * 0.24 + Math.random() * 0.8)
+      : Math.min(3.6, 1.4 + carSpeed * 0.20 + Math.random() * 0.4);
+
+    // Orient torso with randomized tumble velocities
+    const yaw = Math.atan2(nx, nz);
+    this.group.rotation.y = yaw;
+    this.targetQuat.copy(this.group.quaternion);
+    this.fallDir = this.hitStyle === 'side_spin' && Math.random() < 0.4 ? -1 : 1;
+    this.tumblePitch = 0;
+    this.tumbleRoll = 0;
+
+    if (this.hitStyle === 'hood_flip') {
+      this.tumblePitchVel = 7.5 + Math.random() * 3.5; // Dramatic head-over-heels flip!
+      this.tumbleRollVel = (Math.random() - 0.5) * 4.5;
+      this.tumbleYawVel = (Math.random() - 0.5) * 2.8;
+    } else if (this.hitStyle === 'side_spin') {
+      const spinSign = Math.random() < 0.5 ? -1 : 1;
+      this.tumblePitchVel = 2.6 + Math.random() * 1.8;
+      this.tumbleRollVel = spinSign * (5.2 + Math.random() * 3.0);
+      this.tumbleYawVel = spinSign * (3.2 + Math.random() * 2.2);
+    } else {
+      this.tumblePitchVel = 4.4 + Math.random() * 2.2;
+      this.tumbleRollVel = (Math.random() - 0.5) * 2.0;
+      this.tumbleYawVel = (Math.random() - 0.5) * 1.6;
+    }
   }
 
   private pickNextNode(fromId: string, prevId: string | null): string {
@@ -508,16 +659,96 @@ export class WalkingNPC {
     cameraPos?: THREE.Vector3
   ) {
     if (this.isDowned) {
-      this.fallProgress = Math.min(1, this.fallProgress + dt * 3.8);
+      this.fallProgress = Math.min(1, this.fallProgress + dt * 4.2);
       const t = 1 - Math.pow(1 - this.fallProgress, 2);
-      this.rig.root.rotation.x = -Math.PI * 0.48 * t;
+      const groundY = groundHeightFn ? groundHeightFn(this.position.x, this.position.z, this.position.y) : this.position.y;
+      const inMotion =
+        Math.abs(this.knockVelX) > 0.08 ||
+        Math.abs(this.knockVelZ) > 0.08 ||
+        Math.abs(this.knockVelY) > 0.08 ||
+        this.position.y > groundY + 0.015;
+
+      if (inMotion) {
+        this.position.x += this.knockVelX * dt;
+        this.position.z += this.knockVelZ * dt;
+        this.knockVelY -= 15.0 * dt;
+        this.position.y += this.knockVelY * dt;
+
+        // Airborne ragdoll tumble rotation
+        if (this.position.y > groundY + 0.04) {
+          this.tumblePitch += this.tumblePitchVel * dt;
+          this.tumbleRoll += this.tumbleRollVel * dt;
+          this.group.rotation.y += this.tumbleYawVel * dt;
+        }
+
+        if (this.position.y <= groundY) {
+          this.position.y = groundY;
+          if (!this.airborneBounced && this.knockVelY < -2.4) {
+            // Crisp single bounce off asphalt
+            this.airborneBounced = true;
+            this.knockVelY = -this.knockVelY * 0.26;
+            this.knockVelX *= 0.68;
+            this.knockVelZ *= 0.68;
+            this.tumblePitchVel *= 0.35;
+            this.tumbleRollVel *= 0.35;
+            this.tumbleYawVel *= 0.30;
+          } else {
+            this.knockVelY = 0;
+            const friction = Math.exp(-6.8 * dt);
+            this.knockVelX *= friction;
+            this.knockVelZ *= friction;
+            const rotDamp = Math.exp(-8.5 * dt);
+            this.tumblePitchVel *= rotDamp;
+            this.tumbleRollVel *= rotDamp;
+            this.tumbleYawVel *= rotDamp;
+          }
+        }
+        this.resolveStaticColliders(staticColliders);
+
+        // Randomized limb flail while tumbling through air/skidding
+        const flail = Math.sin(this.fallProgress * 18.0 + this.ragdollPoseSeed * 6.0) * 0.45;
+        this.rig.leftArmPivot.rotation.set(0.7 + flail, 0, -0.85 - Math.abs(flail) * 0.4);
+        this.rig.rightArmPivot.rotation.set(-0.5 - flail, 0, 0.85 + Math.abs(flail) * 0.4);
+        this.rig.leftLegPivot.rotation.set(0.35 - flail * 0.6, 0, -0.2);
+        this.rig.rightLegPivot.rotation.set(-0.25 + flail * 0.6, 0, 0.2);
+        this.rig.leftShinPivot.rotation.x = Math.max(0, 0.45 + flail * 0.5);
+        this.rig.rightShinPivot.rotation.x = Math.max(0, 0.35 - flail * 0.5);
+      } else {
+        this.position.y = groundY;
+        this.knockVelX = 0;
+        this.knockVelZ = 0;
+        this.knockVelY = 0;
+
+        // If stunned (still alive after medium hit), count down and stand back up limping!
+        if (this.injuryState !== 'knocked_out' && Number.isFinite(this.stunnedTimer)) {
+          this.stunnedTimer -= dt;
+          if (this.stunnedTimer <= 0) {
+            this.isDowned = false;
+            this.getUpProgress = 0;
+            this.radius = 0.28;
+            this.height = 1.65;
+            this.panicTimer = 9.0;
+            this.redirectFromObstruction();
+            this.group.position.copy(this.position);
+            return;
+          }
+        }
+      }
+
+      // Smoothly settle body flat onto randomized ground pose (face-down, face-up, or side sprawl)
+      const restPitch = this.fallDir * Math.PI * 0.48;
+      const restRoll = (this.ragdollPoseSeed - 0.5) * 0.55;
+      const settleRate = inMotion ? Math.min(1, 3.0 * dt) : Math.min(1, 9.0 * dt);
+      if (inMotion && this.position.y > groundY + 0.08) {
+        this.rig.root.rotation.set(this.tumblePitch, 0, this.tumbleRoll);
+      } else {
+        this.tumblePitch += (restPitch - this.tumblePitch) * settleRate;
+        this.tumbleRoll += (restRoll - this.tumbleRoll) * settleRate;
+        this.rig.root.rotation.set(this.tumblePitch, 0, this.tumbleRoll);
+      }
       this.rig.root.position.y = 0.14 * t;
-      this.rig.leftArmPivot.rotation.set(0.4 * t, 0, -0.55 * t);
-      this.rig.rightArmPivot.rotation.set(-0.3 * t, 0, 0.55 * t);
-      this.rig.leftLegPivot.rotation.set(0.15 * t, 0, -0.1 * t);
-      this.rig.rightLegPivot.rotation.set(-0.15 * t, 0, 0.1 * t);
-      if (groundHeightFn) {
-        this.position.y = groundHeightFn(this.position.x, this.position.z, this.position.y);
+      if (this.healthBarGroup.visible && cameraPos) {
+        this.healthBarGroup.lookAt(cameraPos);
       }
       this.group.position.copy(this.position);
       return;
@@ -527,13 +758,58 @@ export class WalkingNPC {
       this.healthBarGroup.lookAt(cameraPos);
     }
 
+    // Smooth recovery push-up animation after surviving a medium car knockdown
+    if (this.getUpProgress < 1) {
+      this.getUpProgress = Math.min(1, this.getUpProgress + dt * 1.45);
+      const u = 1 - this.getUpProgress;
+      this.rig.root.rotation.x = this.fallDir * Math.PI * 0.46 * u * u;
+      this.rig.root.rotation.z *= (1 - dt * 6);
+      this.rig.root.position.y = 0.14 * u;
+      this.rig.torsoPivot.rotation.x = 0.55 * Math.sin(this.getUpProgress * Math.PI);
+      this.rig.leftArmPivot.rotation.set(-0.7 * u, 0, -0.35 * u);
+      this.rig.rightArmPivot.rotation.set(-0.7 * u, 0, 0.35 * u);
+      if (groundHeightFn) {
+        this.position.y = groundHeightFn(this.position.x, this.position.z, this.position.y);
+      }
+      this.group.position.copy(this.position);
+      return;
+    }
+
     if (this.hitFlinchTimer > 0) {
       this.hitFlinchTimer = Math.max(0, this.hitFlinchTimer - dt);
-      const flinch = Math.sin((this.hitFlinchTimer / 0.28) * Math.PI);
-      this.rig.torsoPivot.rotation.set(-0.38 * flinch, 0.15 * flinch, 0);
-      this.rig.headGroup.rotation.set(-0.32 * flinch, 0, 0);
-      this.rig.leftArmPivot.rotation.set(-0.55 * flinch, 0, -0.3 * flinch);
-      this.rig.rightArmPivot.rotation.set(-0.55 * flinch, 0, 0.3 * flinch);
+      // Apply low-speed stagger slide during glancing car bump
+      if (Math.abs(this.knockVelX) > 0.02 || Math.abs(this.knockVelZ) > 0.02) {
+        this.position.x += this.knockVelX * dt;
+        this.position.z += this.knockVelZ * dt;
+        const fric = Math.exp(-5.8 * dt);
+        this.knockVelX *= fric;
+        this.knockVelZ *= fric;
+        this.resolveStaticColliders(staticColliders);
+      }
+      const flinch = Math.sin((this.hitFlinchTimer / 0.42) * Math.PI);
+      const sideSign = this.injuredLegSide;
+      this.rig.torsoPivot.rotation.set(-0.42 * flinch, 0.22 * flinch * sideSign, 0.18 * flinch * sideSign);
+      this.rig.headGroup.rotation.set(-0.34 * flinch, -0.20 * flinch * sideSign, 0);
+      this.rig.leftArmPivot.rotation.set(-0.75 * flinch, 0, -0.45 * flinch);
+      this.rig.rightArmPivot.rotation.set(-0.75 * flinch, 0, 0.45 * flinch);
+      if (groundHeightFn) {
+        this.position.y = groundHeightFn(this.position.x, this.position.z, this.position.y);
+      }
+      this.group.position.copy(this.position);
+      return;
+    }
+
+    // Active oncoming-vehicle dodge/dive reflex!
+    if (this.dodgeTimer > 0) {
+      this.dodgeTimer = Math.max(0, this.dodgeTimer - dt);
+      const dodgeSpeed = 3.6;
+      this.position.x += this.dodgeDirX * dodgeSpeed * dt;
+      this.position.z += this.dodgeDirZ * dodgeSpeed * dt;
+      this.resolveStaticColliders(staticColliders);
+      const dArc = Math.sin((this.dodgeTimer / 0.52) * Math.PI);
+      this.rig.torsoPivot.rotation.set(0.28 * dArc, 0, 0.35 * dArc * this.avoidSide);
+      this.rig.leftArmPivot.rotation.set(-1.1 * dArc, 0, -0.4 * dArc);
+      this.rig.rightArmPivot.rotation.set(-0.9 * dArc, 0, 0.4 * dArc);
       if (groundHeightFn) {
         this.position.y = groundHeightFn(this.position.x, this.position.z, this.position.y);
       }
@@ -618,12 +894,80 @@ export class WalkingNPC {
         const distSq = ox * ox + oz * oz;
         const minSep = ob.radius + this.radius;
 
-        // Only vehicles physically displace an NPC on overlap; player never slides the NPC
-        if (ob.kind === 'car' && distSq < minSep * minSep && distSq > 0.00001) {
-          const d = Math.sqrt(distSq);
-          const push = minSep - d;
-          this.position.x -= (ox / d) * push;
-          this.position.z -= (oz / d) * push;
+        // Check accurate vehicle OBB overlap when heading/dims provided; knock down NPC on moving vehicle hit!
+        if (ob.kind === 'car') {
+          let hitVehicle = false;
+          let pushNx = 0;
+          let pushNz = 0;
+          let pen = 0;
+
+          if (ob.heading !== undefined && ob.halfWidth !== undefined && ob.halfLength !== undefined) {
+            const cH = Math.cos(ob.heading);
+            const sH = Math.sin(ob.heading);
+            const rx = this.position.x - ob.x;
+            const rz = this.position.z - ob.z;
+            const localX = rx * cH - rz * sH;
+            const localZ = rx * sH + rz * cH;
+            const padW = ob.halfWidth + this.radius;
+            const padL = ob.halfLength + this.radius;
+            if (Math.abs(localX) < padW && Math.abs(localZ) < padL) {
+              hitVehicle = true;
+              const overlapX = padW - Math.abs(localX);
+              const overlapZ = padL - Math.abs(localZ);
+              if (overlapX < overlapZ) {
+                const sgn = localX >= 0 ? 1 : -1;
+                pushNx = cH * sgn;
+                pushNz = -sH * sgn;
+                pen = overlapX;
+              } else {
+                const sgn = localZ >= 0 ? 1 : -1;
+                pushNx = sH * sgn;
+                pushNz = cH * sgn;
+                pen = overlapZ;
+              }
+            }
+          } else if (distSq < minSep * minSep && distSq > 0.00001) {
+            const d = Math.sqrt(distSq);
+            hitVehicle = true;
+            pushNx = -ox / d;
+            pushNz = -oz / d;
+            pen = minSep - d;
+          }
+
+          if (hitVehicle) {
+            const vMag = ob.speed ?? 0;
+            this.position.x += pushNx * (pen + 0.04);
+            this.position.z += pushNz * (pen + 0.04);
+            if (vMag >= 1.8) {
+              const vx = ob.vx ?? pushNx * vMag;
+              const vz = ob.vz ?? pushNz * vMag;
+              const hitDirX = vx * 0.72 + pushNx * Math.max(1.0, vMag * 0.35);
+              const hitDirZ = vz * 0.72 + pushNz * Math.max(1.0, vMag * 0.35);
+              this.applyVehicleHit(hitDirX, hitDirZ, vMag);
+              return;
+            }
+          }
+
+          // Panic sidestep dodge reflex if a fast vehicle is bearing down close ahead!
+          const approachSpeed = ob.speed ?? 0;
+          if (!hitVehicle && approachSpeed >= 4.5 && this.dodgeTimer <= 0 && distSq < 6.0 * 6.0) {
+            const vx = ob.vx ?? 0;
+            const vz = ob.vz ?? 0;
+            const toNpcX = this.position.x - ob.x;
+            const toNpcZ = this.position.z - ob.z;
+            const vNorm = approachSpeed || 1;
+            const forwardDot = (toNpcX * vx + toNpcZ * vz) / vNorm;
+            const lateralDist = Math.abs(toNpcX * (-vz / vNorm) + toNpcZ * (vx / vNorm));
+            if (forwardDot > 0 && forwardDot < 5.5 && lateralDist < 1.85) {
+              const sideSign = (toNpcX * (-vz) + toNpcZ * vx) >= 0 ? 1 : -1;
+              this.avoidSide = sideSign;
+              this.dodgeDirX = (-vz / vNorm) * sideSign;
+              this.dodgeDirZ = (vx / vNorm) * sideSign;
+              this.dodgeTimer = 0.52;
+              this.panicTimer = Math.max(this.panicTimer, 5.0);
+              return;
+            }
+          }
         }
 
         // Yield/sidestep if obstacle is directly in our forward path
@@ -706,7 +1050,11 @@ export class WalkingNPC {
 
       const prevX = this.position.x;
       const prevZ = this.position.z;
-      const activeSpeed = this.panicTimer > 0 ? this.config.walkSpeed * 1.65 : this.config.walkSpeed;
+      const activeSpeed = this.isLimping
+        ? this.config.walkSpeed * (this.panicTimer > 0 ? 0.92 : 0.65)
+        : this.panicTimer > 0
+          ? this.config.walkSpeed * 1.65
+          : this.config.walkSpeed;
       const step = activeSpeed * dt;
       this.position.x += moveX * step;
       this.position.z += moveZ * step;
@@ -727,29 +1075,53 @@ export class WalkingNPC {
       this.targetQuat.setFromRotationMatrix(this._mat);
       this.group.quaternion.slerp(this.targetQuat, Math.min(1, 8.0 * dt));
 
-      const speedRatio = Math.min(1, this.config.walkSpeed / 3.6);
-      const freq = 6.5 + speedRatio * 2.7;
+      const speedRatio = Math.min(1, activeSpeed / 3.6);
+      const freq = this.isLimping ? 4.8 + speedRatio * 1.4 : 6.5 + speedRatio * 2.7;
       this.walkCycle += freq * dt;
       const amp = 0.32 + speedRatio * 0.24;
       const swing = Math.sin(this.walkCycle) * amp;
 
-      this.rig.leftLegPivot.rotation.set(swing, 0, 0);
-      this.rig.rightLegPivot.rotation.set(-swing, 0, 0);
-      this.rig.leftShinPivot.rotation.x = Math.max(0.05, Math.sin(this.walkCycle - 0.85) * 0.50 + 0.22);
-      this.rig.rightShinPivot.rotation.x = Math.max(0.05, Math.sin(-this.walkCycle - 0.85) * 0.50 + 0.22);
+      if (this.isLimping) {
+        // Asymmetric injured limping gait: shortened injured leg + leaning torso + protective arm
+        const lFactor = this.injuredLegSide < 0 ? 0.42 : 1.08;
+        const rFactor = this.injuredLegSide > 0 ? 0.42 : 1.08;
+        this.rig.leftLegPivot.rotation.set(swing * lFactor, 0, 0);
+        this.rig.rightLegPivot.rotation.set(-swing * rFactor, 0, 0);
+        this.rig.leftShinPivot.rotation.x = Math.max(0.08, Math.sin(this.walkCycle - 0.85) * 0.38 * lFactor + 0.22);
+        this.rig.rightShinPivot.rotation.x = Math.max(0.08, Math.sin(-this.walkCycle - 0.85) * 0.38 * rFactor + 0.22);
+        this.rig.leftArmPivot.rotation.set(swing * 0.35, 0, -0.18);
+        this.rig.rightArmPivot.rotation.set(-0.52, 0, 0.22); // clutching ribs/hip
+        this.rig.rightForearmPivot.rotation.x = -1.05;
+        this.rig.leftForearmPivot.rotation.x = -0.32;
+        const limpDip = Math.max(0, Math.sin(this.walkCycle * (this.injuredLegSide > 0 ? -1 : 1))) * 0.06;
+        this.rig.torsoPivot.rotation.set(0.14, Math.cos(this.walkCycle) * 0.05, 0.12 * this.injuredLegSide);
+        this.rig.torsoPivot.position.y = 0.72 - limpDip;
+        this.rig.headGroup.rotation.set(0.08, -Math.cos(this.walkCycle) * 0.04, -0.06 * this.injuredLegSide);
+      } else {
+        this.rig.leftLegPivot.rotation.set(swing, 0, 0);
+        this.rig.rightLegPivot.rotation.set(-swing, 0, 0);
+        this.rig.leftShinPivot.rotation.x = Math.max(0.05, Math.sin(this.walkCycle - 0.85) * 0.50 + 0.22);
+        this.rig.rightShinPivot.rotation.x = Math.max(0.05, Math.sin(-this.walkCycle - 0.85) * 0.50 + 0.22);
 
-      this.rig.rightArmPivot.rotation.set(-swing * 0.8, 0, 0);
-      this.rig.leftArmPivot.rotation.set(swing * 0.8, 0, 0);
-      this.rig.rightForearmPivot.rotation.x = -0.22 - Math.max(0, swing) * 0.28;
-      this.rig.leftForearmPivot.rotation.x = -0.22 - Math.max(0, -swing) * 0.28;
+        this.rig.rightArmPivot.rotation.set(-swing * 0.8, 0, 0);
+        this.rig.leftArmPivot.rotation.set(swing * 0.8, 0, 0);
+        this.rig.rightForearmPivot.rotation.x = -0.22 - Math.max(0, swing) * 0.28;
+        this.rig.leftForearmPivot.rotation.x = -0.22 - Math.max(0, -swing) * 0.28;
 
-      this.rig.torsoPivot.rotation.set(0.04 + speedRatio * 0.06, Math.cos(this.walkCycle) * 0.035, 0);
-      this.rig.torsoPivot.position.y = 0.74 + Math.abs(Math.sin(this.walkCycle)) * 0.022;
-      this.rig.headGroup.rotation.set(-0.03, -Math.cos(this.walkCycle) * 0.025, 0);
+        this.rig.torsoPivot.rotation.set(0.04 + speedRatio * 0.06, Math.cos(this.walkCycle) * 0.035, 0);
+        this.rig.torsoPivot.position.y = 0.74 + Math.abs(Math.sin(this.walkCycle)) * 0.022;
+        this.rig.headGroup.rotation.set(-0.03, -Math.cos(this.walkCycle) * 0.025, 0);
+      }
     } else {
       this.idleCycle += dt;
+      this.lookGlanceTimer -= dt;
+      if (this.lookGlanceTimer <= 0) {
+        this.lookGlanceTimer = 1.6 + Math.random() * 2.2;
+        this.lookGlanceTarget = (Math.random() - 0.5) * 0.65;
+      }
       const rest = Math.min(1, 10 * dt);
       const breath = Math.sin(this.idleCycle * 2.2) * 0.012;
+      this.rig.headGroup.rotation.y += (this.lookGlanceTarget - this.rig.headGroup.rotation.y) * Math.min(1, 3.0 * dt);
       this.rig.leftLegPivot.rotation.x *= (1 - rest);
       this.rig.rightLegPivot.rotation.x *= (1 - rest);
       this.rig.leftShinPivot.rotation.x *= (1 - rest);
@@ -850,7 +1222,15 @@ export class WalkingNPCManager {
     dt: number,
     groundHeightFn?: (x: number, z: number, currentY?: number) => number,
     playerPos?: THREE.Vector3,
-    cars?: Array<{ position: THREE.Vector3 }>,
+    cars?: Array<{
+      position: THREE.Vector3;
+      speed?: number;
+      heading?: number;
+      halfWidth?: number;
+      halfLength?: number;
+      impactVelX?: number;
+      impactVelZ?: number;
+    }>,
     staticColliders?: BoundingBox2D[],
     cameraPos?: THREE.Vector3
   ) {
@@ -862,7 +1242,27 @@ export class WalkingNPCManager {
       }
       if (cars) {
         for (let c = 0; c < cars.length; c++) {
-          this._obstacles.push({ x: cars[c].position.x, z: cars[c].position.z, radius: 2.3, kind: 'car' });
+          const car = cars[c];
+          const heading = car.heading;
+          const fwdSpeed = car.speed ?? 0;
+          const vx = heading !== undefined ? Math.sin(heading) * fwdSpeed + (car.impactVelX ?? 0) : (car.impactVelX ?? 0);
+          const vz = heading !== undefined ? Math.cos(heading) * fwdSpeed + (car.impactVelZ ?? 0) : (car.impactVelZ ?? 0);
+          const totalSpeed = Math.hypot(vx, vz);
+          const obRadius = (car.halfWidth !== undefined && car.halfLength !== undefined)
+            ? Math.hypot(car.halfWidth, car.halfLength)
+            : 2.3;
+          this._obstacles.push({
+            x: car.position.x,
+            z: car.position.z,
+            radius: obRadius,
+            kind: 'car',
+            speed: totalSpeed,
+            vx,
+            vz,
+            heading: car.heading,
+            halfWidth: car.halfWidth,
+            halfLength: car.halfLength
+          });
         }
       }
       for (let j = 0; j < this.npcs.length; j++) {

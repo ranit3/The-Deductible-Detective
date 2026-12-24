@@ -35,9 +35,20 @@ export class TownEnvironment {
   public speedBumps: SpeedBumpZone[] = [
     { cx: -15.5, cz: -6.5, axis: 'x', halfWidth: 0.48, length: 5.4, height: 0.085 },
     { cx: 5.0, cz: -6.5, axis: 'x', halfWidth: 0.48, length: 5.4, height: 0.085 },
-    { cx: -8.0, cz: 24.0, axis: 'x', halfWidth: 0.48, length: 5.4, height: 0.085 },
-    { cx: 14.0, cz: 8.5, axis: 'z', halfWidth: 0.48, length: 5.4, height: 0.085 },
-    { cx: 14.0, cz: -17.5, axis: 'z', halfWidth: 0.48, length: 5.4, height: 0.085 }
+    { cx: -8.0, cz: 27.0, axis: 'x', halfWidth: 0.48, length: 11.2, height: 0.085 },
+    { cx: 15.7, cz: 8.5, axis: 'z', halfWidth: 0.48, length: 10.2, height: 0.085 },
+    { cx: 15.7, cz: -17.5, axis: 'z', halfWidth: 0.48, length: 10.2, height: 0.085 }
+  ];
+
+  // City block & road layout constants (shared between mesh generation & ground height queries)
+  private readonly blockCornerRadius = 2.4;
+  private readonly sidewalkWidth = 1.6;
+  private readonly outerCurveRadius = 9.0;
+  private readonly internalBlocks: Array<{ x1: number; x2: number; z1: number; z2: number }> = [
+    { x1: -27.0, x2: 10.2, z1: -3.5, z2: 21.0 },   // NW Block (Case 1 Bakery + North Lots)
+    { x1: 21.2, x2: 31.0, z1: -3.5, z2: 21.0 },    // NE Block
+    { x1: -27.0, x2: 10.2, z1: -25.0, z2: -9.5 },  // SW Block (Modern Car Garage + South Lots)
+    { x1: 21.2, x2: 31.0, z1: -25.0, z2: -9.5 }    // SE Block
   ];
 
   constructor(scene: THREE.Scene, modelLoader: ModelLoader) {
@@ -82,8 +93,89 @@ export class TownEnvironment {
   }
 
   /**
-   * STEP 1: COMPLETE CONNECTED CITY ROADWAY GRID
-   * Roadway widths: 6.0m (2 lanes), Sidewalks: 1.6m around every city block
+   * Returns exact road (0.03m) or raised sidewalk (0.10m) elevation at (x, z),
+   * or null if (x, z) lies on grass/plots outside the road & sidewalk network.
+   */
+  public getGroundHeight(x: number, z: number): number | null {
+    const r = this.blockCornerRadius;
+    const sw = this.sidewalkWidth;
+
+    // 1. Check 4 internal city blocks (with rounded R=2.4m corners & corner asphalt fillets)
+    for (const b of this.internalBlocks) {
+      if (x >= b.x1 && x <= b.x2 && z >= b.z1 && z <= b.z2) {
+        const dx = Math.max(b.x1 + r - x, 0, x - (b.x2 - r));
+        const dz = Math.max(b.z1 + r - z, 0, z - (b.z2 - r));
+        if (dx > 0 && dz > 0) {
+          const dist = Math.hypot(dx, dz);
+          if (dist > r) return 0.03; // Rounded corner asphalt fillet
+          if (dist >= r - sw) return 0.10; // Curved corner sidewalk
+          return null;
+        }
+        if (x <= b.x1 + sw || x >= b.x2 - sw || z <= b.z1 + sw || z >= b.z2 - sw) {
+          return 0.10;
+        }
+        return null;
+      }
+    }
+
+    // 2. Outer curved corner bends (NW, SW, SE) & NE Oakridge taper
+    const outerR = this.outerCurveRadius;
+    const outerSidewalkR = outerR + sw;
+
+    if (x >= -34.6 && x <= -24.0 && z >= 24.0 && z <= 34.6) {
+      const d = Math.hypot(x - (-24.0), z - 24.0);
+      if (d <= outerR) return 0.03;
+      if (d <= outerSidewalkR) return 0.10;
+      return null;
+    }
+    if (x >= -34.6 && x <= -24.0 && z >= -38.6 && z <= -28.0) {
+      const d = Math.hypot(x - (-24.0), z - (-28.0));
+      if (d <= outerR) return 0.03;
+      if (d <= outerSidewalkR) return 0.10;
+      return null;
+    }
+    if (x >= 28.0 && x <= 38.6 && z >= -38.6 && z <= -28.0) {
+      const d = Math.hypot(x - 28.0, z - (-28.0));
+      if (d <= outerR) return 0.03;
+      if (d <= outerSidewalkR) return 0.10;
+      return null;
+    }
+    if (x >= 31.0 && x <= 37.0 && z >= 21.0 && z <= 34.6) {
+      const t = (x - 31.0) / 6.0;
+      const northEdge = 33.0 - 6.0 * (0.5 - 0.5 * Math.cos(Math.PI * t));
+      if (z <= northEdge) return 0.03;
+      if (z <= northEdge + sw) return 0.10;
+      return null;
+    }
+
+    // 3. Straight 4-lane & 2-lane road corridors
+    const onOakridge = x >= -24.0 && x <= 31.0 && z >= 21.0 && z <= 33.0;
+    const onMainSt = x >= -33.0 && x <= 37.0 && z >= -9.5 && z <= -3.5;
+    const onHarbor = x >= -24.0 && x <= 28.0 && z >= -37.0 && z <= -25.0;
+    const onWestEnd = x >= -33.0 && x <= -27.0 && z >= -28.0 && z <= 24.0;
+    const onEtoile = x >= 10.2 && x <= 21.2 && z >= -37.0 && z <= 33.0;
+    const onDockside = x >= 31.0 && x <= 37.0 && z >= -28.0 && z <= 24.0;
+    if (onOakridge || onMainSt || onHarbor || onWestEnd || onEtoile || onDockside) {
+      return 0.03;
+    }
+
+    // 4. Straight outer perimeter sidewalks
+    const onOuterN = x >= -24.0 && x <= 31.0 && z >= 33.0 && z <= 34.6;
+    const onOuterS = x >= -24.0 && x <= 28.0 && z >= -38.6 && z <= -37.0;
+    const onOuterW = x >= -34.6 && x <= -33.0 && z >= -28.0 && z <= 24.0;
+    const onOuterE = x >= 37.0 && x <= 38.6 && z >= -28.0 && z <= 21.0;
+    if (onOuterN || onOuterS || onOuterW || onOuterE) {
+      return 0.10;
+    }
+
+    return null;
+  }
+
+  /**
+   * STEP 1: CONNECTED CITY ROADWAY NETWORK WITH 4-LANE BOULEVARDS & CURVED CORNERS
+   *  - 4-Lane Boulevards: Oakridge Blvd (12m), Harbor Pkwy (12m), Blvd de l'Étoile (11m)
+   *  - 2-Lane Streets: Main Street (6m), West End Ave (6m), Dockside Ave (6m)
+   *  - Rounded corners (R=2.4m) on all internal city blocks & sweeping R=9.0m outer bends
    */
   private buildRoadNetwork() {
     const roadMat = new THREE.MeshStandardMaterial({
@@ -96,62 +188,229 @@ export class TownEnvironment {
       map: Textures.createAsphaltTexture(3, 18),
       roughness: 0.88
     });
+    const roadExtrudeMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createAsphaltTexture(0.25, 0.25),
+      roughness: 0.88
+    });
     const sidewalkMat = new THREE.MeshStandardMaterial({
       color: 0xFFFFFF,
-      map: Textures.createSidewalkTexture(16, 1),
+      map: Textures.createSidewalkTexture(0.35, 0.35),
       roughness: 0.78
     });
     const curbMat = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.72 });
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.45 });
     const yellowMat = new THREE.MeshStandardMaterial({ color: 0xFBBF24, roughness: 0.45 });
 
-    const yellowDashGeos: THREE.BufferGeometry[] = [];
+    const extrudeFlat = (shape: THREE.Shape, height: number, curveSegments: number = 14): THREE.BufferGeometry => {
+      const geo = new THREE.ExtrudeGeometry(shape, {
+        depth: height,
+        bevelEnabled: false,
+        curveSegments
+      });
+      geo.rotateX(-Math.PI / 2);
+      return geo;
+    };
+
+    // Helper: create a rounded-rectangle Shape in (x, -z) space
+    const makeRoundedRectShape = (x1: number, x2: number, z1: number, z2: number, r: number): THREE.Shape => {
+      const s = new THREE.Shape();
+      // In shape coords: sx = worldX, sy = -worldZ
+      // Note: world z1 (south) -> sy = -z1 (top in 2D), world z2 (north) -> sy = -z2 (bottom in 2D)
+      const syBottom = -z2;
+      const syTop = -z1;
+      s.moveTo(x1 + r, syBottom);
+      s.lineTo(x2 - r, syBottom);
+      s.absarc(x2 - r, syBottom + r, r, -Math.PI / 2, 0, false);
+      s.lineTo(x2, syTop - r);
+      s.absarc(x2 - r, syTop - r, r, 0, Math.PI / 2, false);
+      s.lineTo(x1 + r, syTop);
+      s.absarc(x1 + r, syTop - r, r, Math.PI / 2, Math.PI, false);
+      s.lineTo(x1, syBottom + r);
+      s.absarc(x1 + r, syBottom + r, r, Math.PI, Math.PI * 1.5, false);
+      return s;
+    };
+
+    const yellowLineGeos: THREE.BufferGeometry[] = [];
     const whiteStripeGeos: THREE.BufferGeometry[] = [];
-    const pushBox = (list: THREE.BufferGeometry[], w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const pushBox = (
+      list: THREE.BufferGeometry[],
+      w: number, h: number, d: number,
+      x: number, y: number, z: number,
+      rotY: number = 0
+    ) => {
       const g = new THREE.BoxGeometry(w, h, d);
+      if (rotY !== 0) g.rotateY(rotY);
       g.translate(x, y, z);
       list.push(g);
     };
 
-    // --- 1. THREE EAST-WEST ROADS (x from -33.0 to +37.0, length 70m, width 6m) ---
-    const ewZList = [24.0, -6.5, -28.0];
-    ewZList.forEach(rz => {
-      const road = new THREE.Mesh(new THREE.BoxGeometry(70.0, 0.06, 6.0), roadMat);
-      road.position.set(2.0, 0.03, rz);
-      road.receiveShadow = true;
-      this.scene.add(road);
+    // --- 1. EAST-WEST ROADS (Oakridge 4-lane, Main St 2-lane, Harbor Pkwy 4-lane) ---
+    // Oakridge Blvd (4-lane, z in [21, 33], x in [-24, 31])
+    const oakridgeMesh = new THREE.Mesh(new THREE.BoxGeometry(55.0, 0.06, 12.0), roadMat);
+    oakridgeMesh.position.set(3.5, 0.03, 27.0);
+    oakridgeMesh.receiveShadow = true;
+    this.scene.add(oakridgeMesh);
 
-      // Dashed yellow centerlines skipping intersection boxes (-30, 14, 34)
-      for (let x = -25.0; x <= 29.0; x += 3.0) {
-        if (Math.abs(x - 14.0) < 4.5) continue;
-        pushBox(yellowDashGeos, 1.5, 0.008, 0.16, x, 0.062, rz);
-      }
+    // Harbor Pkwy (4-lane, z in [-37, -25], x in [-24, 28])
+    const harborMesh = new THREE.Mesh(new THREE.BoxGeometry(52.0, 0.06, 12.0), roadMat);
+    harborMesh.position.set(2.0, 0.03, -31.0);
+    harborMesh.receiveShadow = true;
+    this.scene.add(harborMesh);
+
+    // Main Street / Rue de la Boulangerie (2-lane, z in [-9.5, -3.5], x in [-33, 37])
+    const mainStMesh = new THREE.Mesh(new THREE.BoxGeometry(70.0, 0.06, 6.0), roadMat);
+    mainStMesh.position.set(2.0, 0.03, -6.5);
+    mainStMesh.receiveShadow = true;
+    this.scene.add(mainStMesh);
+
+    // --- 2. NORTH-SOUTH AVENUES (West End 2-lane, Blvd de l'Étoile 4-lane, Dockside 2-lane) ---
+    const westEndMesh = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.06, 52.0), roadVertMat);
+    westEndMesh.position.set(-30.0, 0.032, -2.0);
+    westEndMesh.receiveShadow = true;
+    this.scene.add(westEndMesh);
+
+    const etoileMesh = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.06, 70.0), roadVertMat);
+    etoileMesh.position.set(15.7, 0.032, -2.0);
+    etoileMesh.receiveShadow = true;
+    this.scene.add(etoileMesh);
+
+    const docksideMesh = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.06, 52.0), roadVertMat);
+    docksideMesh.position.set(34.0, 0.032, -2.0);
+    docksideMesh.receiveShadow = true;
+    this.scene.add(docksideMesh);
+
+    // --- 3. SWEPT CURVED OUTER CORNERS & NE TAPER + CORNER ASPHALT FILLETS ---
+    // Helper to build a sweeping 90-degree outer road bend
+    const buildOuterCornerAsphalt = (
+      cx: number, cz: number, rOuter: number,
+      startAngle: number, endAngle: number,
+      innerCornerX: number, innerCornerZ: number
+    ) => {
+      const s = new THREE.Shape();
+      // Convert world (cx, cz) -> shape (cx, -cz); note Y flip negates angles
+      const sy = -cz;
+      s.moveTo(innerCornerX, -innerCornerZ);
+      s.absarc(cx, sy, rOuter, startAngle, endAngle, false);
+      s.closePath();
+      const mesh = new THREE.Mesh(extrudeFlat(s, 0.06, 18), roadExtrudeMat);
+      mesh.position.y = 0.001;
+      mesh.receiveShadow = true;
+      this.scene.add(mesh);
+    };
+
+    // NW Outer Bend: center (-24, 24), arc from (-33, 24) to (-24, 33) -> in shape (x, -z): (-24, -24), angle PI to 1.5*PI
+    buildOuterCornerAsphalt(-24.0, 24.0, this.outerCurveRadius, Math.PI, Math.PI * 1.5, -24.0, 21.0);
+    // SW Outer Bend: center (-24, -28), arc from (-24, -37) to (-33, -28) -> in shape: (-24, 28), angle 0.5*PI to PI
+    buildOuterCornerAsphalt(-24.0, -28.0, this.outerCurveRadius, Math.PI * 0.5, Math.PI, -24.0, -25.0);
+    // SE Outer Bend: center (28, -28), arc from (37, -28) to (28, -37) -> in shape: (28, 28), angle 0 to 0.5*PI
+    buildOuterCornerAsphalt(28.0, -28.0, this.outerCurveRadius, 0, Math.PI * 0.5, 28.0, -25.0);
+
+    // NE Oakridge Curved Taper (x in [31, 37], z from [21..33] down to [21..27])
+    const neTaperShape = new THREE.Shape();
+    neTaperShape.moveTo(31.0, -21.0);
+    neTaperShape.lineTo(37.0, -21.0);
+    neTaperShape.lineTo(37.0, -27.0);
+    for (let i = 1; i <= 12; i++) {
+      const t = 1 - i / 12;
+      const x = 31.0 + t * 6.0;
+      const zNorth = 33.0 - 6.0 * (0.5 - 0.5 * Math.cos(Math.PI * t));
+      neTaperShape.lineTo(x, -zNorth);
+    }
+    neTaperShape.closePath();
+    const neTaperMesh = new THREE.Mesh(extrudeFlat(neTaperShape, 0.06, 12), roadExtrudeMat);
+    neTaperMesh.position.y = 0.001;
+    neTaperMesh.receiveShadow = true;
+    this.scene.add(neTaperMesh);
+
+    // Asphalt corner fillets under the 4 rounded corners of every internal city block
+    const r = this.blockCornerRadius;
+    this.internalBlocks.forEach(b => {
+      const corners: Array<[number, number]> = [
+        [b.x1 + r / 2, b.z1 + r / 2],
+        [b.x2 - r / 2, b.z1 + r / 2],
+        [b.x1 + r / 2, b.z2 - r / 2],
+        [b.x2 - r / 2, b.z2 - r / 2]
+      ];
+      corners.forEach(([fx, fz]) => {
+        const fillet = new THREE.Mesh(new THREE.BoxGeometry(r, 0.056, r), roadExtrudeMat);
+        fillet.position.set(fx, 0.028, fz);
+        fillet.receiveShadow = true;
+        this.scene.add(fillet);
+      });
     });
 
-    // --- 2. THREE NORTH-SOUTH AVENUES (z from -31.0 to +27.0, length 58m, width 6m) ---
-    const nsXList = [-30.0, 14.0, 34.0];
-    nsXList.forEach(rx => {
-      const road = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.06, 58.0), roadVertMat);
-      road.position.set(rx, 0.032, -2.0);
-      road.receiveShadow = true;
-      this.scene.add(road);
+    // --- 4. LANE MARKINGS (4-LANE DOUBLE YELLOW + DASHED WHITE, 2-LANE DASHED YELLOW) ---
+    // Oakridge Blvd (4-lane, z=27): double yellow centerline + dashed white lane dividers at z=24 & z=30
+    const addDoubleYellowEW = (xStart: number, xEnd: number, zCenter: number, skipXs: Array<[number, number]>) => {
+      for (let x = xStart; x < xEnd; x += 1.5) {
+        const segMid = x + 0.75;
+        if (skipXs.some(([a, b]) => segMid >= a && segMid <= b)) continue;
+        pushBox(yellowLineGeos, 1.52, 0.008, 0.12, segMid, 0.063, zCenter - 0.14);
+        pushBox(yellowLineGeos, 1.52, 0.008, 0.12, segMid, 0.063, zCenter + 0.14);
+      }
+    };
+    const addDashedWhiteEW = (xStart: number, xEnd: number, zLane: number, skipXs: Array<[number, number]>) => {
+      for (let x = xStart; x <= xEnd; x += 3.0) {
+        if (skipXs.some(([a, b]) => x >= a && x <= b)) continue;
+        pushBox(whiteStripeGeos, 1.4, 0.008, 0.12, x, 0.063, zLane);
+      }
+    };
 
-      // Dashed yellow centerlines skipping E-W intersection boxes (-28, -6.5, 24)
+    const etoileSkip: Array<[number, number]> = [[8.5, 22.9]];
+    addDoubleYellowEW(-23.5, 30.5, 27.0, etoileSkip);
+    addDashedWhiteEW(-22.5, 29.5, 24.0, etoileSkip);
+    addDashedWhiteEW(-22.5, 29.5, 30.0, etoileSkip);
+
+    addDoubleYellowEW(-23.5, 27.5, -31.0, etoileSkip);
+    addDashedWhiteEW(-22.5, 26.5, -28.0, etoileSkip);
+    addDashedWhiteEW(-22.5, 26.5, -34.0, etoileSkip);
+
+    // Main Street (2-lane, z=-6.5): dashed yellow centerline
+    for (let x = -25.0; x <= 29.0; x += 3.0) {
+      if (x >= 8.5 && x <= 22.9) continue;
+      pushBox(yellowLineGeos, 1.5, 0.008, 0.16, x, 0.063, -6.5);
+    }
+
+    // Blvd de l'Étoile (4-lane, x=15.7): double yellow centerline + dashed white lane dividers at x=12.95 & x=18.45
+    const ewSkips: Array<[number, number]> = [[-11.0, -2.0], [19.5, 33.5], [-37.5, -23.5]];
+    for (let z = -23.0; z <= 19.0; z += 1.5) {
+      const segMid = z + 0.75;
+      if (ewSkips.some(([a, b]) => segMid >= a && segMid <= b)) continue;
+      pushBox(yellowLineGeos, 0.12, 0.008, 1.52, 15.7 - 0.14, 0.064, segMid);
+      pushBox(yellowLineGeos, 0.12, 0.008, 1.52, 15.7 + 0.14, 0.064, segMid);
+    }
+    for (let z = -22.5; z <= 18.5; z += 3.0) {
+      if (ewSkips.some(([a, b]) => z >= a && z <= b)) continue;
+      pushBox(whiteStripeGeos, 0.12, 0.008, 1.4, 12.95, 0.064, z);
+      pushBox(whiteStripeGeos, 0.12, 0.008, 1.4, 18.45, 0.064, z);
+    }
+
+    // West End Ave (x=-30) & Dockside Ave (x=34) (2-lane): dashed yellow centerlines
+    [-30.0, 34.0].forEach(rx => {
       for (let z = -23.0; z <= 19.0; z += 3.0) {
         if (Math.abs(z - (-6.5)) < 4.5) continue;
-        pushBox(yellowDashGeos, 0.16, 0.008, 1.5, rx, 0.064, z);
+        pushBox(yellowLineGeos, 0.16, 0.008, 1.5, rx, 0.064, z);
       }
     });
 
-    // --- 3. CROSSWALKS & STOP BARS AT INTERSECTIONS ---
-    const intersections: Array<[number, number]> = [
-      [-30.0, 24.0], [14.0, 24.0], [34.0, 24.0],
-      [-30.0, -6.5], [14.0, -6.5], [34.0, -6.5],
-      [-30.0, -28.0], [14.0, -28.0], [34.0, -28.0]
-    ];
+    // Curved dashed yellow centerlines around NW, SW, SE outer bends
+    const addCurvedCenterDashes = (cx: number, cz: number, arcR: number, aStart: number, aEnd: number) => {
+      const steps = 4;
+      for (let i = 0; i < steps; i++) {
+        const a = aStart + ((i + 0.5) / steps) * (aEnd - aStart);
+        const px = cx + Math.cos(a) * arcR;
+        const pz = cz + Math.sin(a) * arcR;
+        pushBox(yellowLineGeos, 1.3, 0.008, 0.16, px, 0.064, pz, -a + Math.PI / 2);
+      }
+    };
+    addCurvedCenterDashes(-24.0, 24.0, 6.0, Math.PI / 2, Math.PI);        // NW bend
+    addCurvedCenterDashes(-24.0, -28.0, 6.0, Math.PI, Math.PI * 1.5);   // SW bend
+    addCurvedCenterDashes(28.0, -28.0, 6.0, Math.PI * 1.5, Math.PI * 2); // SE bend
 
-    const addCrosswalk = (cx: number, cz: number, horizontal: boolean) => {
-      for (let s = -2.0; s <= 2.0; s += 0.8) {
+    // --- 5. CROSSWALKS AT INTERSECTIONS (Scaled to 2-lane & 4-lane widths) ---
+    const addCrosswalk = (cx: number, cz: number, horizontal: boolean, spanHalf: number) => {
+      for (let s = -spanHalf; s <= spanHalf; s += 0.85) {
         pushBox(
           whiteStripeGeos,
           horizontal ? 0.42 : 1.5,
@@ -164,18 +423,32 @@ export class TownEnvironment {
       }
     };
 
-    intersections.forEach(([ix, iz]) => {
-      if (iz < 24.0) addCrosswalk(ix, iz + 4.0, true);
-      if (iz > -28.0) addCrosswalk(ix, iz - 4.0, true);
-      if (ix > -30.0) addCrosswalk(ix - 4.0, iz, false);
-      if (ix < 34.0) addCrosswalk(ix + 4.0, iz, false);
+    const intersections: Array<{ ix: number; iz: number; wX: number; wZ: number }> = [
+      { ix: -30.0, iz: 27.0, wX: 6.0, wZ: 12.0 },
+      { ix: 15.7, iz: 27.0, wX: 11.0, wZ: 12.0 },
+      { ix: 34.0, iz: 24.0, wX: 6.0, wZ: 6.0 },
+      { ix: -30.0, iz: -6.5, wX: 6.0, wZ: 6.0 },
+      { ix: 15.7, iz: -6.5, wX: 11.0, wZ: 6.0 },
+      { ix: 34.0, iz: -6.5, wX: 6.0, wZ: 6.0 },
+      { ix: -30.0, iz: -31.0, wX: 6.0, wZ: 12.0 },
+      { ix: 15.7, iz: -31.0, wX: 11.0, wZ: 12.0 },
+      { ix: 34.0, iz: -31.0, wX: 6.0, wZ: 12.0 }
+    ];
+
+    intersections.forEach(({ ix, iz, wX, wZ }) => {
+      const halfX = wX / 2 - 0.8;
+      const halfZ = wZ / 2 - 0.8;
+      if (iz < 24.0) addCrosswalk(ix, iz + wZ / 2 + 1.0, true, halfX);
+      if (iz > -28.0) addCrosswalk(ix, iz - wZ / 2 - 1.0, true, halfX);
+      if (ix > -28.0) addCrosswalk(ix - wX / 2 - 1.0, iz, false, halfZ);
+      if (ix < 32.0) addCrosswalk(ix + wX / 2 + 1.0, iz, false, halfZ);
     });
 
-    const mergedYellow = mergeGeometries(yellowDashGeos, false);
+    const mergedYellow = mergeGeometries(yellowLineGeos, false);
     if (mergedYellow) {
       this.scene.add(new THREE.Mesh(mergedYellow, yellowMat));
     }
-    yellowDashGeos.forEach(g => g.dispose());
+    yellowLineGeos.forEach(g => g.dispose());
 
     const mergedWhite = mergeGeometries(whiteStripeGeos, false);
     if (mergedWhite) {
@@ -183,80 +456,79 @@ export class TownEnvironment {
     }
     whiteStripeGeos.forEach(g => g.dispose());
 
-    // --- 4. RAISED BLOCK SIDEWALKS & STONE CURBS (y = 0.10m) ---
-    // Helper builds a clean rectangular sidewalk collar around a city block [x1..x2, z1..z2]
-    const buildBlockSidewalk = (x1: number, x2: number, z1: number, z2: number) => {
-      const w = x2 - x1;
-      const d = z2 - z1;
-      const cx = (x1 + x2) / 2;
-      const cz = (z1 + z2) / 2;
-      const sw = 1.6;
+    // --- 6. ROUNDED INTERNAL BLOCK SIDEWALKS & STONE CURBS (R=2.4m CORNERS) ---
+    const sw = this.sidewalkWidth;
+    this.internalBlocks.forEach(b => {
+      const outerShape = makeRoundedRectShape(b.x1, b.x2, b.z1, b.z2, r);
+      const innerHole = makeRoundedRectShape(b.x1 + sw, b.x2 - sw, b.z1 + sw, b.z2 - sw, Math.max(0.4, r - sw));
+      outerShape.holes.push(innerHole);
 
-      // South sidewalk edge
-      const swS = new THREE.Mesh(new THREE.BoxGeometry(w, 0.10, sw), sidewalkMat);
-      swS.position.set(cx, 0.05, z1 + sw / 2);
-      swS.receiveShadow = true;
-      this.scene.add(swS);
+      const walkMesh = new THREE.Mesh(extrudeFlat(outerShape, 0.10, 14), sidewalkMat);
+      walkMesh.receiveShadow = true;
+      this.scene.add(walkMesh);
 
-      // North sidewalk edge
-      const swN = new THREE.Mesh(new THREE.BoxGeometry(w, 0.10, sw), sidewalkMat);
-      swN.position.set(cx, 0.05, z2 - sw / 2);
-      swN.receiveShadow = true;
-      this.scene.add(swN);
+      // Matching rounded stone curb ring (0.14m wide, 0.11m tall)
+      const curbShape = makeRoundedRectShape(b.x1, b.x2, b.z1, b.z2, r);
+      const curbHole = makeRoundedRectShape(b.x1 + 0.14, b.x2 - 0.14, b.z1 + 0.14, b.z2 - 0.14, Math.max(0.4, r - 0.14));
+      curbShape.holes.push(curbHole);
+      const curbMesh = new THREE.Mesh(extrudeFlat(curbShape, 0.11, 14), curbMat);
+      curbMesh.receiveShadow = true;
+      this.scene.add(curbMesh);
+    });
 
-      // West sidewalk edge
-      const swW = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.10, d - sw * 2), sidewalkMat);
-      swW.position.set(x1 + sw / 2, 0.05, cz);
-      swW.receiveShadow = true;
-      this.scene.add(swW);
-
-      // East sidewalk edge
-      const swE = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.10, d - sw * 2), sidewalkMat);
-      swE.position.set(x2 - sw / 2, 0.05, cz);
-      swE.receiveShadow = true;
-      this.scene.add(swE);
-
-      // Subtle Curb trim lines
-      const cS = new THREE.Mesh(new THREE.BoxGeometry(w, 0.11, 0.14), curbMat);
-      cS.position.set(cx, 0.055, z1 + 0.07);
-      this.scene.add(cS);
-      const cN = new THREE.Mesh(new THREE.BoxGeometry(w, 0.11, 0.14), curbMat);
-      cN.position.set(cx, 0.055, z2 - 0.07);
-      this.scene.add(cN);
+    // --- 7. OUTER PERIMETER SIDEWALKS & SWEPT CURVED CORNERS ---
+    const addStraightOuterWalk = (w: number, d: number, cx: number, cz: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.10, d), sidewalkMat);
+      m.position.set(cx, 0.05, cz);
+      m.receiveShadow = true;
+      this.scene.add(m);
     };
+    addStraightOuterWalk(55.0, sw, 3.5, 33.8);   // North outer (along 4-lane Oakridge)
+    addStraightOuterWalk(52.0, sw, 2.0, -37.8);  // South outer (along 4-lane Harbor)
+    addStraightOuterWalk(sw, 52.0, -33.8, -2.0); // West outer (along West End Ave)
+    addStraightOuterWalk(sw, 49.0, 37.8, -3.5);  // East outer south of Oakridge exit
 
-    // Build sidewalks around all 4 internal city blocks:
-    buildBlockSidewalk(-27.0, 11.0, -3.5, 21.0);   // NW Block (Case 1 Bakery + North Lots)
-    buildBlockSidewalk(17.0, 31.0, -3.5, 21.0);    // NE Block
-    buildBlockSidewalk(-27.0, 11.0, -25.0, -9.5);  // SW Block (Across Main St)
-    buildBlockSidewalk(17.0, 31.0, -25.0, -9.5);   // SE Block
+    const addCurvedOuterWalk = (cx: number, cz: number, rIn: number, rOut: number, aStart: number, aEnd: number) => {
+      const s = new THREE.Shape();
+      const sy = -cz;
+      s.absarc(cx, sy, rOut, aStart, aEnd, false);
+      s.absarc(cx, sy, rIn, aEnd, aStart, true);
+      s.closePath();
+      const mesh = new THREE.Mesh(extrudeFlat(s, 0.10, 18), sidewalkMat);
+      mesh.receiveShadow = true;
+      this.scene.add(mesh);
 
-    // Outer Perimeter Road Sidewalks (outside loop)
-    const outerN = new THREE.Mesh(new THREE.BoxGeometry(73.0, 0.10, 1.6), sidewalkMat);
-    outerN.position.set(2.0, 0.05, 27.8);
-    outerN.receiveShadow = true;
-    this.scene.add(outerN);
+      // Curved outer curb
+      const cs = new THREE.Shape();
+      cs.absarc(cx, sy, rIn + 0.14, aStart, aEnd, false);
+      cs.absarc(cx, sy, rIn, aEnd, aStart, true);
+      cs.closePath();
+      this.scene.add(new THREE.Mesh(extrudeFlat(cs, 0.11, 18), curbMat));
+    };
+    const oR = this.outerCurveRadius;
+    addCurvedOuterWalk(-24.0, 24.0, oR, oR + sw, Math.PI, Math.PI * 1.5);        // NW outer curve
+    addCurvedOuterWalk(-24.0, -28.0, oR, oR + sw, Math.PI * 0.5, Math.PI);      // SW outer curve
+    addCurvedOuterWalk(28.0, -28.0, oR, oR + sw, 0, Math.PI * 0.5);             // SE outer curve
 
-    const outerS = new THREE.Mesh(new THREE.BoxGeometry(73.0, 0.10, 1.6), sidewalkMat);
-    outerS.position.set(2.0, 0.05, -31.8);
-    outerS.receiveShadow = true;
-    this.scene.add(outerS);
-
-    const outerW = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.10, 61.2), sidewalkMat);
-    outerW.position.set(-33.8, 0.05, -2.0);
-    outerW.receiveShadow = true;
-    this.scene.add(outerW);
-
-    // Split East outer sidewalk around Oakridge Blvd exit (z in [21.0, 27.0]) so road connects cleanly to Mountain Pass
-    const outerESouth = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.10, 53.6), sidewalkMat);
-    outerESouth.position.set(37.8, 0.05, -5.8);
-    outerESouth.receiveShadow = true;
-    this.scene.add(outerESouth);
-
-    const outerENorth = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.10, 1.6), sidewalkMat);
-    outerENorth.position.set(37.8, 0.05, 27.8);
-    outerENorth.receiveShadow = true;
-    this.scene.add(outerENorth);
+    // NE Taper Outer Sidewalk (from (31, 33..34.6) curving smoothly to (37, 27..28.6))
+    const neWalkShape = new THREE.Shape();
+    for (let i = 0; i <= 12; i++) {
+      const t = i / 12;
+      const x = 31.0 + t * 6.0;
+      const zNorth = 33.0 - 6.0 * (0.5 - 0.5 * Math.cos(Math.PI * t));
+      if (i === 0) neWalkShape.moveTo(x, -zNorth);
+      else neWalkShape.lineTo(x, -zNorth);
+    }
+    for (let i = 12; i >= 0; i--) {
+      const t = i / 12;
+      const x = 31.0 + t * 6.0;
+      const zNorth = 33.0 - 6.0 * (0.5 - 0.5 * Math.cos(Math.PI * t)) + sw;
+      neWalkShape.lineTo(x, -zNorth);
+    }
+    neWalkShape.closePath();
+    const neWalkMesh = new THREE.Mesh(extrudeFlat(neWalkShape, 0.10, 12), sidewalkMat);
+    neWalkMesh.receiveShadow = true;
+    this.scene.add(neWalkMesh);
 
     // Oakridge Blvd East Asphalt Apron extending smoothly to Mountain Trailhead (x = 37 -> 47)
     const eastExitMat = new THREE.MeshStandardMaterial({
@@ -295,7 +567,8 @@ export class TownEnvironment {
       grp.add(bump);
 
       // Yellow visibility warning bars running cleanly across the bump crest
-      for (let i = -2.0; i <= 2.0; i += 1.0) {
+      const halfSpan = sb.length * 0.42;
+      for (let i = -halfSpan; i <= halfSpan; i += 1.05) {
         const mark = new THREE.Mesh(
           new THREE.BoxGeometry(0.28, 0.015, sb.halfWidth * 0.9),
           stripeMat
@@ -325,9 +598,9 @@ export class TownEnvironment {
       // North Block facing Oakridge Blvd
       { label: 'PLOT 05', x1: -24.5, x2: -12.0, z1: 11.5, z2: 19.0 },
       { label: 'PLOT 06', x1: -9.0, x2: 8.5, z1: 11.5, z2: 19.0 },
-      // NE & SE City Blocks
-      { label: 'PLOT 07', x1: 19.0, x2: 29.0, z1: -1.5, z2: 18.5 },
-      { label: 'PLOT 08', x1: 19.0, x2: 29.0, z1: -22.5, z2: -12.0 }
+      // NE & SE City Blocks (east of 4-lane Blvd de l'Étoile)
+      { label: 'PLOT 07', x1: 23.0, x2: 29.2, z1: -1.5, z2: 18.5 },
+      { label: 'PLOT 08', x1: 23.0, x2: 29.2, z1: -22.5, z2: -12.0 }
     ];
 
     zonedLots.forEach(lot => {
@@ -397,17 +670,17 @@ export class TownEnvironment {
    * Traffic Signals, Streetlights, Street Signs, Road Loop Trees & Varied Drivable Vehicles (Sedans, SUVs, Hatchbacks)
    */
   private buildStreetFurniture() {
-    // 1. 4-Way Traffic Signal Gantries at Central Crossroad (14, -6.5)
+    // 1. 4-Way Traffic Signal Gantries at Central Crossroad (15.7, -6.5)
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.4, metalness: 0.8 });
     const housingMat = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.5 });
     const redGlow = new THREE.MeshStandardMaterial({ color: 0xEF4444, emissive: 0xDC2626, emissiveIntensity: 1.1 });
     const greenGlow = new THREE.MeshStandardMaterial({ color: 0x22C55E, emissive: 0x16A34A, emissiveIntensity: 1.2 });
 
     [
-      { x: 10.2, z: -2.7, rotY: 0, isGreen: true },
-      { x: 17.8, z: -10.3, rotY: Math.PI, isGreen: true },
-      { x: 17.8, z: -2.7, rotY: -Math.PI / 2, isGreen: false },
-      { x: 10.2, z: -10.3, rotY: Math.PI / 2, isGreen: false }
+      { x: 9.2, z: -2.5, rotY: 0, isGreen: true },
+      { x: 22.2, z: -10.5, rotY: Math.PI, isGreen: true },
+      { x: 22.2, z: -2.5, rotY: -Math.PI / 2, isGreen: false },
+      { x: 9.2, z: -10.5, rotY: Math.PI / 2, isGreen: false }
     ].forEach(sig => {
       const g = new THREE.Group();
       g.position.set(sig.x, 0.10, sig.z);
@@ -418,19 +691,19 @@ export class TownEnvironment {
       pole.castShadow = true;
       g.add(pole);
 
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 0.12), poleMat);
-      arm.position.set(1.3, 4.5, 0);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 0.12), poleMat);
+      arm.position.set(1.6, 4.5, 0);
       g.add(arm);
 
       const box = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.85, 0.30), housingMat);
-      box.position.set(2.3, 4.15, 0);
+      box.position.set(2.9, 4.15, 0);
       g.add(box);
 
       const lamp = new THREE.Mesh(
         new THREE.SphereGeometry(0.10, 8, 8),
         sig.isGreen ? greenGlow : redGlow
       );
-      lamp.position.set(2.3, sig.isGreen ? 3.92 : 4.38, 0.14);
+      lamp.position.set(2.9, sig.isGreen ? 3.92 : 4.38, 0.14);
       g.add(lamp);
 
       this.cityDetailGroup.add(g);
@@ -440,9 +713,9 @@ export class TownEnvironment {
     // 2. Streetlights Along All Main Avenues
     const lampPositions: Array<[number, number, number]> = [
       [-22.0, 0, -2.5], [-12.5, 0, -2.5], [-2.8, 0, -2.5], [6.8, 0, -2.5],
-      [-18.0, 0, -10.2], [9.2, 0, -10.2],
-      [-22.0, 0, 20.2], [2.0, 0, 20.2], [24.0, 0, 20.2],
-      [10.2, 0, 8.0], [10.2, 0, -18.0], [29.8, 0, 8.0]
+      [-18.0, 0, -10.2], [8.8, 0, -10.2],
+      [-22.0, 0, 20.2], [2.0, 0, 20.2], [25.0, 0, 20.2],
+      [9.4, 0, 8.0], [9.4, 0, -18.0], [29.8, 0, 8.0]
     ];
 
     lampPositions.forEach(lp => {
@@ -454,9 +727,9 @@ export class TownEnvironment {
     // 3. Boulevard Trees along Road Medians & Sidewalk Corners
     const treePositions: Array<{ type: 'oak' | 'pine'; pos: [number, number, number]; scale?: number }> = [
       { type: 'oak', pos: [-25.5, 0, -2.4], scale: 1.05 },
-      { type: 'oak', pos: [8.5, 0, -2.4], scale: 1.0 },
+      { type: 'oak', pos: [8.0, 0, -2.4], scale: 1.0 },
       { type: 'oak', pos: [-25.5, 0, -10.4], scale: 1.1 },
-      { type: 'oak', pos: [20.5, 0, 20.0], scale: 1.15 },
+      { type: 'oak', pos: [24.5, 0, 20.0], scale: 1.15 },
       { type: 'pine', pos: [-35.2, 0, 12.0], scale: 1.3 },
       { type: 'pine', pos: [-35.2, 0, -16.0], scale: 1.25 },
       { type: 'pine', pos: [39.2, 0, 10.0], scale: 1.35 },
@@ -473,7 +746,7 @@ export class TownEnvironment {
     });
 
     // 4. Fire Hydrant & Mailbox near Bakery
-    this.cityDetailGroup.add(this.modelLoader.instantiate('fire_hydrant', { position: [10.2, 0.10, -2.8], castShadow: false }));
+    this.cityDetailGroup.add(this.modelLoader.instantiate('fire_hydrant', { position: [9.4, 0.10, -2.8], castShadow: false }));
     this.cityDetailGroup.add(this.modelLoader.instantiate('mailbox', { position: [2.2, 0.10, -2.6], castShadow: false }));
 
     // 5. Drivable Vehicles Across the Road Network (Sedans, SUVs & Small Hatchbacks)
@@ -507,7 +780,7 @@ export class TownEnvironment {
         name: 'Amber Town Sedan',
         modelKey: 'car_sedan_cream',
         bodyType: 'sedan',
-        position: [15.4, 0.03, -13.2],
+        position: [19.6, 0.03, -13.2],
         heading: 0
       },
       {
@@ -515,7 +788,7 @@ export class TownEnvironment {
         name: 'Silver Executive Sedan',
         modelKey: 'car_sedan_silver',
         bodyType: 'sedan',
-        position: [2.0, 0.03, -26.4],
+        position: [2.0, 0.03, -32.5],
         heading: Math.PI / 2
       },
       // SUVs
@@ -524,7 +797,7 @@ export class TownEnvironment {
         name: 'Pearl Urban Crossover SUV',
         modelKey: 'car_suv_white',
         bodyType: 'suv',
-        position: [15.4, 0.03, 1.8],
+        position: [17.1, 0.03, 2.0],
         heading: 0
       },
       {
@@ -581,7 +854,7 @@ export class TownEnvironment {
         name: 'Sunburst Pocket Hatchback',
         modelKey: 'car_hatchback_yellow',
         bodyType: 'hatchback',
-        position: [12.6, 0.03, 15.2],
+        position: [11.6, 0.03, 15.2],
         heading: Math.PI
       },
       {
@@ -591,6 +864,32 @@ export class TownEnvironment {
         bodyType: 'hatchback',
         position: [-16.0, 0.03, 22.4],
         heading: Math.PI / 2
+      },
+      // Mini Cooper S (Openable Panoramic Sunroof)
+      {
+        id: 'car_mini_sunny',
+        name: 'Sunny Yellow Mini Cooper S',
+        modelKey: 'car_mini_sunny',
+        bodyType: 'mini',
+        position: [4.5, 0.03, -8.2],
+        heading: -Math.PI / 2
+      },
+      {
+        id: 'car_mini_sage',
+        name: 'British Sage Mini Cooper S',
+        modelKey: 'car_mini_sage',
+        bodyType: 'mini',
+        position: [11.8, 0.03, -15.5],
+        heading: Math.PI
+      },
+      // Classic 1st-Gen Mid-Engine Supercar (1991 Honda NSX NA1)
+      {
+        id: 'car_nsx_red',
+        name: '1991 Honda NSX (NA1)',
+        modelKey: 'car_nsx_red',
+        bodyType: 'nsx',
+        position: [-7.2, 0.03, -8.2],
+        heading: -Math.PI / 2
       },
       // Motorcycles (Proportioned 1:1 with Detective & Vehicles)
       {

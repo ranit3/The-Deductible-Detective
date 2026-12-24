@@ -130,16 +130,28 @@ class App {
     };
 
     this.sceneManager.onDrivingUpdate = (car, speedKmh) => {
-      this.ui.updateDrivingHUD(car ? car.name : null, speedKmh, car ? car.damage : 0);
       if (car) {
+        this.ui.updateDrivingHUD(car.name, speedKmh, car.damage, {
+          bodyType: car.bodyType,
+          maxSpeedKmh: car.getMaxForwardSpeedKmh(),
+          signedSpeedKmh: car.speed * 3.6,
+          doorsOpen: car.doorsOpen || car.doorFLOpen || car.doorFROpen,
+          roofOpen: car.roofOpen,
+          hasRoofToggle: car.bodyType === 'mini',
+          isDrifting: car.isDrifting || car.brakingHard,
+          lightsOn: car.headlightsOn
+        });
         this.sound.updateEngineAudio(
           speedKmh,
           car.getMaxForwardSpeedKmh(),
           car.isThrottlePressed(),
           car.damage
         );
+        this.sound.updateDriftAudio(car.driftIntensity, car.onGroundSurface === 'offroad');
       } else {
+        this.ui.updateDrivingHUD(null, 0, 0);
         this.sound.stopEngineAudio();
+        this.sound.stopDriftAudio();
       }
     };
 
@@ -231,18 +243,28 @@ class App {
       const equipped = this.sceneManager.togglePistol();
       this.sound.playPageFlip();
       const ps = this.sceneManager.pistolSystem;
-      this.ui.setPistolHUD(equipped, ps.ammo, ps.magSize, ps.isReloading);
+      this.ui.setPistolHUD(equipped, ps.ammo, ps.magSize, ps.isReloading, this.sceneManager.isAimingPistol);
       this.ui.showToast(
         equipped
-          ? '🔫 9mm Pistol Equipped • Left-Click or [Q] to Fire • [G] Holster'
+          ? '🔫 9mm Equipped • Hold Right-Click to Aim • Left-Click / [Q] Fire • [G] Holster'
           : '🔫 Pistol Holstered'
       );
+    };
+
+    this.sceneManager.onAimStateChange = (aiming, spreadPx) => {
+      this.ui.setCrosshairState(this.sceneManager.player.isPistolEquipped && aiming, spreadPx);
     };
 
     this.sceneManager.onShotFired = (result) => {
       this.sound.playGunshot();
       const ps = this.sceneManager.pistolSystem;
-      this.ui.setPistolHUD(this.sceneManager.player.isPistolEquipped, ps.ammo, ps.magSize, ps.isReloading);
+      this.ui.setPistolHUD(
+        this.sceneManager.player.isPistolEquipped,
+        ps.ammo,
+        ps.magSize,
+        ps.isReloading,
+        this.sceneManager.isAimingPistol
+      );
 
       if (result.hitKind === 'npc' && result.npcHit) {
         this.sound.playBulletImpact('flesh');
@@ -259,7 +281,13 @@ class App {
     this.sceneManager.onPistolReloaded = () => {
       this.sound.playReload();
       const ps = this.sceneManager.pistolSystem;
-      this.ui.setPistolHUD(this.sceneManager.player.isPistolEquipped, ps.ammo, ps.magSize, ps.isReloading);
+      this.ui.setPistolHUD(
+        this.sceneManager.player.isPistolEquipped,
+        ps.ammo,
+        ps.magSize,
+        ps.isReloading,
+        this.sceneManager.isAimingPistol
+      );
     };
 
     // Live camera viewfinder center reticle lock (only raycasts while viewfinder is open)
@@ -396,19 +424,28 @@ class App {
       );
       let actionLabel = '';
       if (zone === 'hood') {
-        actionLabel = `${car.hoodOpen ? 'Close' : 'Open'} Hood`;
+        actionLabel = car.hasEngineHatch()
+          ? `${car.hoodOpen ? 'Close' : 'Open'} Front Trunk`
+          : `${car.hoodOpen ? 'Close' : 'Open'} Hood`;
+      } else if (zone === 'engineHatch') {
+        actionLabel = `${car.engineHatchOpen ? 'Close' : 'Open'} Engine Glass`;
       } else if (zone === 'trunk') {
-        const rearName = car.bodyType === 'sedan' ? 'Trunk' : 'Tailgate';
+        const rearName = car.bodyType === 'sedan' || car.hasEngineHatch() ? 'Trunk' : 'Tailgate';
         actionLabel = `${car.trunkOpen ? 'Close' : 'Open'} ${rearName}`;
       } else {
         actionLabel = `${(car.doorFLOpen || car.doorFROpen) ? 'Close' : 'Open'} Doors`;
       }
+      const roofHint = car.hasOpenableRoof()
+        ? ` &nbsp;•&nbsp; <span class="kbd">T</span> ${car.roofOpen ? 'Close' : 'Open'} Roof`
+        : car.hasEngineHatch()
+          ? ` &nbsp;•&nbsp; <span class="kbd">T</span> ${car.engineHatchOpen ? 'Close' : 'Open'} Engine Glass`
+          : '';
       const repairHint = car.hasDamage()
         ? ` &nbsp;•&nbsp; <span class="kbd">X</span> Repair (${Math.round(car.damage)}%)`
         : '';
       this.ui.showPrompt(
         true,
-        `<span class="kbd">F</span> Drive Vehicle: <strong>${car.name}</strong> &nbsp;•&nbsp; <span class="kbd">O</span> ${actionLabel}${repairHint}`
+        `<span class="kbd">F</span> Drive Vehicle: <strong>${car.name}</strong> &nbsp;•&nbsp; <span class="kbd">O</span> ${actionLabel}${roofHint}${repairHint}`
       );
     } else {
       this.ui.showPrompt(false);
@@ -436,7 +473,15 @@ class App {
       this.sound.playCarRepair();
       this.ui.showToast(`🔧 Repaired ${targetCar.name} to 100% mint condition!`);
       if (this.sceneManager.activeCar === targetCar) {
-        this.ui.updateDrivingHUD(targetCar.name, targetCar.getSpeedKmh(), targetCar.damage);
+        this.ui.updateDrivingHUD(targetCar.name, targetCar.getSpeedKmh(), targetCar.damage, {
+          bodyType: targetCar.bodyType,
+          maxSpeedKmh: targetCar.getMaxForwardSpeedKmh(),
+          signedSpeedKmh: targetCar.speed * 3.6,
+          doorsOpen: targetCar.doorsOpen || targetCar.doorFLOpen || targetCar.doorFROpen,
+          roofOpen: targetCar.roofOpen,
+          hasRoofToggle: targetCar.bodyType === 'mini',
+          lightsOn: targetCar.headlightsOn
+        });
       }
       this.updateInteractionPrompt();
       this.syncInventoryContext();
@@ -564,17 +609,65 @@ class App {
           this.sound.playCarDoor(res.opened);
           const zoneLabel =
             res.zone === 'hood'
-              ? 'Hood'
-              : res.zone === 'trunk'
-                ? (car.bodyType === 'sedan' ? 'Trunk' : 'Tailgate')
-                : 'Doors';
-          const icon = res.opened ? (res.zone === 'hood' ? '🔧' : res.zone === 'trunk' ? '🧳' : '🚪') : '🔒';
+              ? (car.hasEngineHatch() ? 'Front Trunk' : 'Hood')
+              : res.zone === 'engineHatch'
+                ? 'Engine Glass Hatch'
+                : res.zone === 'trunk'
+                  ? (car.bodyType === 'sedan' || car.hasEngineHatch() ? 'Trunk' : 'Tailgate')
+                  : 'Doors';
+          const icon = res.opened
+            ? (res.zone === 'hood' ? (car.hasEngineHatch() ? '🧳' : '🔧') : res.zone === 'engineHatch' ? '⚙️' : res.zone === 'trunk' ? '🧳' : '🚪')
+            : '🔒';
           this.ui.showToast(`${icon} ${zoneLabel} ${res.opened ? 'opened' : 'closed'} on ${car.name}`);
           this.updateInteractionPrompt();
         }
       }
 
-      // 3e. Repair Damaged Vehicle while inside or near vehicle (X)
+      // 3e. Toggle Openable Panoramic Roof (Mini Cooper) OR Rear Engine Glass Hatch (Honda NSX) with (T)
+      else if (e.code === 'KeyT') {
+        const targetCar = this.sceneManager.activeCar || this.currentNearCar;
+        if (targetCar && targetCar.hasOpenableRoof()) {
+          const opened = targetCar.toggleRoof();
+          this.sound.playCarDoor(opened);
+          this.ui.showToast(`${opened ? '☀️ Panoramic Roof opened' : '🔒 Panoramic Roof closed'} on ${targetCar.name}`);
+          this.updateInteractionPrompt();
+        } else if (targetCar && targetCar.hasEngineHatch()) {
+          const opened = targetCar.toggleEngineHatch();
+          this.sound.playCarDoor(opened);
+          this.ui.showToast(`${opened ? '⚙️ Engine Glass Hatch opened (C30A V6)' : '🔒 Engine Glass Hatch closed'} on ${targetCar.name}`);
+          this.updateInteractionPrompt();
+        }
+      }
+
+      // 3e. Toggle Vehicle Headlights on any vehicle (L) — pops NSX headlights up/down!
+      else if (e.code === 'KeyL') {
+        const targetCar = this.sceneManager.activeCar || this.currentNearCar;
+        if (targetCar) {
+          const on = targetCar.toggleHeadlights();
+          const isPopup = targetCar.hasPopupHeadlights();
+          this.sound.playHeadlightToggle(on, isPopup);
+          this.ui.showToast(
+            isPopup
+              ? `💡 Pop-up Headlights ${on ? 'UP (ON)' : 'CLOSED (OFF)'} on ${targetCar.name}`
+              : `💡 Headlights ${on ? 'ON' : 'OFF'} on ${targetCar.name}`
+          );
+          if (this.sceneManager.activeCar === targetCar) {
+            this.ui.updateDrivingHUD(targetCar.name, targetCar.getSpeedKmh(), targetCar.damage, {
+              bodyType: targetCar.bodyType,
+              maxSpeedKmh: targetCar.getMaxForwardSpeedKmh(),
+              signedSpeedKmh: targetCar.speed * 3.6,
+              doorsOpen: targetCar.doorsOpen || targetCar.doorFLOpen || targetCar.doorFROpen,
+              roofOpen: targetCar.roofOpen,
+              hasRoofToggle: targetCar.bodyType === 'mini',
+              isDrifting: targetCar.isDrifting || targetCar.brakingHard,
+              lightsOn: targetCar.headlightsOn
+            });
+          }
+          this.updateInteractionPrompt();
+        }
+      }
+
+      // 3f. Repair Damaged Vehicle while inside or near vehicle (X)
       else if (e.code === 'KeyX') {
         this.repairTargetVehicle();
       }

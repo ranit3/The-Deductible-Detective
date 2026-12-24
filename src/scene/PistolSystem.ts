@@ -116,14 +116,8 @@ export class PistolSystem {
       this.startReload();
     }
 
-    // Muzzle flash at barrel tip
+    // Muzzle flash at barrel tip (oriented along actual shot trajectory below)
     this.muzzleFlashGroup.position.copy(muzzleWorldPos);
-    camera.getWorldDirection(this._hitNormal);
-    this.muzzleFlashGroup.lookAt(
-      muzzleWorldPos.x + this._hitNormal.x,
-      muzzleWorldPos.y + this._hitNormal.y,
-      muzzleWorldPos.z + this._hitNormal.z
-    );
     this.muzzleFlashGroup.visible = true;
     this.muzzleLight.position.copy(muzzleWorldPos);
     this.muzzleLight.intensity = 4.5;
@@ -188,6 +182,7 @@ export class PistolSystem {
       endPoint = this.raycaster.ray.origin.clone().addScaledVector(this.raycaster.ray.direction, 90);
     }
 
+    this.muzzleFlashGroup.lookAt(endPoint);
     this.spawnTracer(muzzleWorldPos, endPoint);
     return result;
   }
