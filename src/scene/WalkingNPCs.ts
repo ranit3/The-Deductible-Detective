@@ -20,24 +20,24 @@ export interface FootpathNode {
 export const CITY_FOOTPATH_NODES: Record<string, FootpathNode> = {
   // NW Block
   NW_SW: { id: 'NW_SW', x: -26.2, z: -2.7, neighbors: ['NW_SE', 'NW_NW', 'SW_NW'] },
-  NW_SE: { id: 'NW_SE', x: 9.4, z: -2.7, neighbors: ['NW_SW', 'NW_NE', 'NE_SW', 'SW_NE'] },
+  NW_SE: { id: 'NW_SE', x: 9.1, z: -2.4, neighbors: ['NW_SW', 'NW_NE', 'NE_SW', 'SW_NE'] },
   NW_NE: { id: 'NW_NE', x: 9.4, z: 20.2, neighbors: ['NW_SE', 'NW_NW', 'NE_NW'] },
   NW_NW: { id: 'NW_NW', x: -26.2, z: 20.2, neighbors: ['NW_NE', 'NW_SW'] },
 
   // NE Block
-  NE_SW: { id: 'NE_SW', x: 22.0, z: -2.7, neighbors: ['NE_SE', 'NE_NW', 'NW_SE', 'SE_NW'] },
+  NE_SW: { id: 'NE_SW', x: 22.3, z: -2.4, neighbors: ['NE_SE', 'NE_NW', 'NW_SE', 'SE_NW'] },
   NE_SE: { id: 'NE_SE', x: 30.2, z: -2.7, neighbors: ['NE_SW', 'NE_NE', 'SE_NE'] },
   NE_NE: { id: 'NE_NE', x: 30.2, z: 20.2, neighbors: ['NE_SE', 'NE_NW'] },
   NE_NW: { id: 'NE_NW', x: 22.0, z: 20.2, neighbors: ['NE_NE', 'NE_SW', 'NW_NE'] },
 
   // SW Block
   SW_NW: { id: 'SW_NW', x: -26.2, z: -10.3, neighbors: ['SW_NE', 'SW_SW', 'NW_SW'] },
-  SW_NE: { id: 'SW_NE', x: 9.4, z: -10.3, neighbors: ['SW_NW', 'SW_SE', 'NW_SE', 'SE_NW'] },
+  SW_NE: { id: 'SW_NE', x: 9.1, z: -10.6, neighbors: ['SW_NW', 'SW_SE', 'NW_SE', 'SE_NW'] },
   SW_SE: { id: 'SW_SE', x: 9.4, z: -24.2, neighbors: ['SW_NE', 'SW_SW', 'SE_SW'] },
   SW_SW: { id: 'SW_SW', x: -26.2, z: -24.2, neighbors: ['SW_SE', 'SW_NW'] },
 
   // SE Block
-  SE_NW: { id: 'SE_NW', x: 22.0, z: -10.3, neighbors: ['SE_NE', 'SE_SW', 'NE_SW', 'SW_NE'] },
+  SE_NW: { id: 'SE_NW', x: 22.3, z: -10.6, neighbors: ['SE_NE', 'SE_SW', 'NE_SW', 'SW_NE'] },
   SE_NE: { id: 'SE_NE', x: 30.2, z: -10.3, neighbors: ['SE_NW', 'SE_SE', 'NE_SE'] },
   SE_SE: { id: 'SE_SE', x: 30.2, z: -24.2, neighbors: ['SE_NE', 'SE_SW'] },
   SE_SW: { id: 'SE_SW', x: 22.0, z: -24.2, neighbors: ['SE_SE', 'SE_NW', 'SW_SE'] }
@@ -46,10 +46,13 @@ export const CITY_FOOTPATH_NODES: Record<string, FootpathNode> = {
 // Fix NW_SE / SW_NE crosswalk link (NW_SE connects to SW_NE, not SW_SE)
 CITY_FOOTPATH_NODES.NW_SE.neighbors = ['NW_SW', 'NW_NE', 'NE_SW', 'SW_NE'];
 
+export type NPCPersonality = 'flee' | 'fight' | 'cautious';
+
 export interface WalkingNPCConfig {
   id: string;
   name: string;
   archetype: 'commuter' | 'courier' | 'stroller';
+  personality?: NPCPersonality;
   walkSpeed: number;
   startNodeId: string;
   laneOffset: number;
@@ -143,7 +146,24 @@ export class WalkingNPC {
   private lookGlanceTarget: number = 0;
   private lookGlanceTimer: number = 1.5;
   private ragdollPoseSeed: number = Math.random();
+  private downedFlailTimer: number = 0;
+  private downedRehitCooldown: number = 0;
+  private readonly _jointWorldPos = new THREE.Vector3();
   private avoidSide: number = 1;
+  private avoidLockTimer: number = 0;
+  private steerSmoothX: number = 0;
+  private steerSmoothZ: number = 0;
+  private stuckEscapeTimer: number = 0;
+  private stuckEscapeDirX: number = 0;
+  private stuckEscapeDirZ: number = 0;
+  private progressCheckTimer: number = 0;
+  private lastProgressX: number = 0;
+  private lastProgressZ: number = 0;
+  public isFightingBack: boolean = false;
+  public meleeAnimType: 'none' | 'punch' | 'kick' = 'none';
+  private meleeAnimTimer: number = 0;
+  private attackCooldown: number = 0.6;
+  private hitsTaken: number = 0;
 
   private walkCycle: number = Math.random() * Math.PI * 2;
   private idleCycle: number = Math.random() * Math.PI * 2;
@@ -279,39 +299,45 @@ export class WalkingNPC {
    *  - High speed (>= 8.5 m/s): dramatic hood-flip / corkscrew launch + bounce + sprawled KO
    */
   public applyVehicleHit(dirX: number, dirZ: number, carSpeed: number) {
-    if (this.isDowned && this.injuryState === 'knocked_out') return;
     const len = Math.hypot(dirX, dirZ) || 1;
     const nx = dirX / len;
     const nz = dirZ / len;
+    if (this.isDowned && this.injuryState === 'knocked_out') {
+      this.applyDownedImpulse(nx, nz, carSpeed, carSpeed > 4.5);
+      return;
+    }
     const r = Math.random();
     this.ragdollPoseSeed = r;
     this.injuredLegSide = r < 0.5 ? -1 : 1;
     this.airborneBounced = false;
     this.pauseTimer = 0;
 
-    // Low-speed glancing bump: dramatic stagger + bruises/limp without full ragdoll KO
-    if (carSpeed < 4.4 && this.health > 28) {
-      const dmg = Math.round(14 + carSpeed * 3.5);
+    // GTA-style speed-scaled health & impact reaction:
+    //   8 - 18 km/h (2.2..5.0 m/s): real hit -> stagger/bruise/limp, 18..34 HP dmg
+    //  18 - 38 km/h (5.0..10.5 m/s): hard knockdown -> randomized tumble + bounce, 42..78 HP dmg, get back up limping if alive
+    //  >= 38 km/h  (>= 10.5 m/s): brutal fatal KO -> hood-flip / corkscrew launch, 100 HP dmg
+    if (carSpeed < 5.0 && this.health > 34) {
+      const dmg = Math.round(18 + (carSpeed - 2.2) * 5.7);
       this.health = Math.max(1, this.health - dmg);
       this.updateHealthBarVisual();
       this.healthBarGroup.visible = true;
       this.hitStyle = 'stumble_back';
       this.injuryState = this.health <= 60 ? 'limping' : 'bruised';
       this.isLimping = this.injuryState === 'limping';
-      this.hitFlinchTimer = 0.42;
-      this.panicTimer = 7.0;
-      this.knockVelX = nx * (2.6 + carSpeed * 0.45);
-      this.knockVelZ = nz * (2.6 + carSpeed * 0.45);
-      this.knockVelY = 0.9;
+      this.hitFlinchTimer = 0.48;
+      this.panicTimer = 7.5;
+      this.knockVelX = nx * (2.8 + carSpeed * 0.50);
+      this.knockVelZ = nz * (2.8 + carSpeed * 0.50);
+      this.knockVelY = 0.95;
       this.redirectFromObstruction();
       return;
     }
 
     // Medium or high-speed impact: full physics knockdown with randomized tumble style!
-    const isHeavy = carSpeed >= 8.5;
+    const isHeavy = carSpeed >= 10.5;
     const dmg = isHeavy
-      ? Math.min(100, 78 + (carSpeed - 8.5) * 4.5)
-      : Math.min(92, 34 + (carSpeed - 4.4) * 11.5);
+      ? 100
+      : Math.round(Math.min(92, 42 + (carSpeed - 5.0) * 6.5));
     this.health = Math.max(0, this.health - dmg);
     this.updateHealthBarVisual();
 
@@ -340,38 +366,39 @@ export class WalkingNPC {
       this.healthBarGroup.visible = true;
     }
 
-    const launchSpeed = Math.min(15.0, Math.max(3.4, carSpeed * (0.78 + Math.random() * 0.24)));
-    const sideJitter = (Math.random() - 0.5) * 0.35;
+    const launchSpeed = Math.min(8.5, Math.max(2.6, carSpeed * (0.52 + Math.random() * 0.12)));
+    const sideJitter = (Math.random() - 0.5) * 0.28;
     const lx = nx - nz * sideJitter;
     const lz = nz + nx * sideJitter;
     const lLen = Math.hypot(lx, lz) || 1;
     this.knockVelX = (lx / lLen) * launchSpeed;
     this.knockVelZ = (lz / lLen) * launchSpeed;
     this.knockVelY = isHeavy
-      ? Math.min(6.0, 2.8 + carSpeed * 0.24 + Math.random() * 0.8)
-      : Math.min(3.6, 1.4 + carSpeed * 0.20 + Math.random() * 0.4);
+      ? Math.min(3.4, 1.55 + carSpeed * 0.13 + Math.random() * 0.35)
+      : Math.min(2.3, 1.05 + carSpeed * 0.11 + Math.random() * 0.25);
 
-    // Orient torso with randomized tumble velocities
+    // Orient torso with physically clamped tumble velocities (no helicopter spinning)
     const yaw = Math.atan2(nx, nz);
     this.group.rotation.y = yaw;
     this.targetQuat.copy(this.group.quaternion);
     this.fallDir = this.hitStyle === 'side_spin' && Math.random() < 0.4 ? -1 : 1;
     this.tumblePitch = 0;
     this.tumbleRoll = 0;
+    this.rig.root.rotation.order = 'YXZ';
 
     if (this.hitStyle === 'hood_flip') {
-      this.tumblePitchVel = 7.5 + Math.random() * 3.5; // Dramatic head-over-heels flip!
-      this.tumbleRollVel = (Math.random() - 0.5) * 4.5;
-      this.tumbleYawVel = (Math.random() - 0.5) * 2.8;
+      this.tumblePitchVel = 3.6 + Math.random() * 0.8;
+      this.tumbleRollVel = (Math.random() - 0.5) * 1.8;
+      this.tumbleYawVel = (Math.random() - 0.5) * 1.4;
     } else if (this.hitStyle === 'side_spin') {
       const spinSign = Math.random() < 0.5 ? -1 : 1;
-      this.tumblePitchVel = 2.6 + Math.random() * 1.8;
-      this.tumbleRollVel = spinSign * (5.2 + Math.random() * 3.0);
-      this.tumbleYawVel = spinSign * (3.2 + Math.random() * 2.2);
+      this.tumblePitchVel = 1.8 + Math.random() * 0.9;
+      this.tumbleRollVel = spinSign * (2.5 + Math.random() * 0.9);
+      this.tumbleYawVel = spinSign * (1.5 + Math.random() * 0.7);
     } else {
-      this.tumblePitchVel = 4.4 + Math.random() * 2.2;
-      this.tumbleRollVel = (Math.random() - 0.5) * 2.0;
-      this.tumbleYawVel = (Math.random() - 0.5) * 1.6;
+      this.tumblePitchVel = 2.6 + Math.random() * 1.0;
+      this.tumbleRollVel = (Math.random() - 0.5) * 1.2;
+      this.tumbleYawVel = (Math.random() - 0.5) * 1.0;
     }
   }
 
@@ -501,10 +528,15 @@ export class WalkingNPC {
 
     torsoPivot.add(headGroup);
 
-    // 3. Jointed Arms
+    // 3. Jointed Arms (with deltoid shoulder caps & elbow spheres for seamless soft-body bends)
     const buildArm = (side: -1 | 1): { shoulder: THREE.Group; forearm: THREE.Group } => {
       const shoulder = new THREE.Group();
       shoulder.position.set(side * 0.185, 0.30, 0);
+
+      const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.049, 10, 8), matTop);
+      deltoid.scale.set(1.05, 1.08, 0.96);
+      deltoid.castShadow = true;
+      shoulder.add(deltoid);
 
       const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.040, 0.17, 6, 10), matTop);
       upperArm.position.y = -0.10;
@@ -513,6 +545,13 @@ export class WalkingNPC {
 
       const forearm = new THREE.Group();
       forearm.position.set(0, -0.21, 0);
+
+      const elbowCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.036, 9, 7),
+        cfg.archetype === 'courier' ? matSkin : matTop
+      );
+      elbowCap.castShadow = true;
+      forearm.add(elbowCap);
 
       const lowerArm = new THREE.Mesh(
         new THREE.CapsuleGeometry(0.034, 0.16, 6, 10),
@@ -523,6 +562,7 @@ export class WalkingNPC {
       forearm.add(lowerArm);
 
       const hand = new THREE.Mesh(new THREE.SphereGeometry(0.034, 10, 8), matSkin);
+      hand.scale.set(0.92, 1.15, 0.72);
       hand.position.set(0, -0.20, 0);
       forearm.add(hand);
 
@@ -549,10 +589,14 @@ export class WalkingNPC {
     torsoPivot.add(rightArm.shoulder);
     root.add(torsoPivot);
 
-    // 4. Jointed Legs
+    // 4. Jointed Legs (with hip caps & rounded knee spheres for realistic bent ragdoll poses)
     const buildLeg = (xOffset: number): { hip: THREE.Group; shin: THREE.Group } => {
       const hip = new THREE.Group();
       hip.position.set(xOffset, 0.66, 0);
+
+      const hipCap = new THREE.Mesh(new THREE.SphereGeometry(0.060, 10, 8), matPants);
+      hipCap.castShadow = true;
+      hip.add(hipCap);
 
       const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.22, 6, 10), matPants);
       thigh.position.y = -0.14;
@@ -561,6 +605,10 @@ export class WalkingNPC {
 
       const shin = new THREE.Group();
       shin.position.set(0, -0.31, 0);
+
+      const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.050, 9, 7), matPants);
+      kneeCap.castShadow = true;
+      shin.add(kneeCap);
 
       const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.22, 6, 10), matPants);
       calf.position.y = -0.14;
@@ -642,13 +690,281 @@ export class WalkingNPC {
   }
 
   private redirectFromObstruction() {
-    // Turn back along the footpath or pick an alternate neighbor from currentNodeId
-    const alt = this.pickNextNode(this.currentNodeId, this.targetNodeId);
+    // Prefer switching to a truly different corner/route rather than bouncing back onto the same obstacle
     const oldCurrent = this.currentNodeId;
-    this.currentNodeId = this.targetNodeId;
-    this.targetNodeId = oldCurrent;
-    this.previousNodeId = alt;
+    const oldTarget = this.targetNodeId;
+    this.currentNodeId = oldTarget;
+    const alt = this.pickNextNode(this.currentNodeId, oldTarget);
+    this.targetNodeId = alt !== oldCurrent ? alt : oldCurrent;
+    this.previousNodeId = oldTarget;
     this.blockedTimer = 0;
+    this.avoidLockTimer = 0;
+    this.progressCheckTimer = 0;
+  }
+
+  /**
+   * 9-ray context-steering evaluator: picks the clearest open walking direction around
+   * poles, streetlights, trees, hydrants, parked cars, and pedestrians while favoring
+   * forward route progress and maintaining hysteresis (`avoidSide`) so NPCs never oscillate.
+   */
+  private computeSmartSteerDir(
+    goalDirX: number,
+    goalDirZ: number,
+    obstacles?: ObstacleInfo[],
+    staticColliders?: BoundingBox2D[]
+  ): { x: number; z: number; blocked: boolean; avoiding: boolean } {
+    const angles = [0, 0.38, -0.38, 0.78, -0.78, 1.22, -1.22, 1.66, -1.66];
+    const probeDist = 2.05;
+    let bestScore = -Infinity;
+    let bestX = goalDirX;
+    let bestZ = goalDirZ;
+    let centerClear = true;
+    let chosenAngle = 0;
+
+    for (let aIdx = 0; aIdx < angles.length; aIdx++) {
+      const ang = angles[aIdx];
+      const cs = Math.cos(ang);
+      const sn = Math.sin(ang);
+      const rx = goalDirX * cs - goalDirZ * sn;
+      const rz = goalDirX * sn + goalDirZ * cs;
+
+      let clearance = probeDist;
+
+      // Evaluate clearance against nearby static colliders (poles, streetlights, trees, walls)
+      if (staticColliders) {
+        for (let i = 0; i < staticColliders.length; i++) {
+          const b = staticColliders[i];
+          if (b.minY !== undefined && this.position.y + this.height < b.minY) continue;
+          if (b.maxY !== undefined && this.position.y > b.maxY) continue;
+          const pad = this.radius + 0.14;
+          const cx = (b.minX + b.maxX) * 0.5;
+          const cz = (b.minZ + b.maxZ) * 0.5;
+          const reach = Math.hypot((b.maxX - b.minX) * 0.5, (b.maxZ - b.minZ) * 0.5) + probeDist + pad;
+          const dx = cx - this.position.x;
+          const dz = cz - this.position.z;
+          if (dx * dx + dz * dz > reach * reach) continue;
+
+          // Sample 3 distances along the candidate feeler ray against expanded AABB
+          for (const t of [0.55, 1.15, 1.85]) {
+            const px = this.position.x + rx * t;
+            const pz = this.position.z + rz * t;
+            if (px > b.minX - pad && px < b.maxX + pad && pz > b.minZ - pad && pz < b.maxZ + pad) {
+              if (t < clearance) clearance = t;
+              break;
+            }
+          }
+        }
+      }
+
+      // Evaluate clearance against other pedestrians & slow/parked vehicles (do NOT dodge fast moving cars)
+      if (obstacles) {
+        for (let i = 0; i < obstacles.length; i++) {
+          const ob = obstacles[i];
+          if (ob.kind === 'car' && (ob.speed ?? 0) >= 2.2) continue;
+          const ox = ob.x - this.position.x;
+          const oz = ob.z - this.position.z;
+          const distSq = ox * ox + oz * oz;
+          const maxR = ob.radius + this.radius + probeDist;
+          if (distSq > maxR * maxR) continue;
+          const proj = ox * rx + oz * rz;
+          if (proj < 0 || proj > probeDist) continue;
+          const perpSq = Math.max(0, distSq - proj * proj);
+          const sep = ob.radius + this.radius + 0.24;
+          if (perpSq < sep * sep && proj < clearance) {
+            clearance = Math.max(0.15, proj);
+          }
+        }
+      }
+
+      if (aIdx === 0 && clearance < 1.35) {
+        centerClear = false;
+      }
+
+      // Score: strongly prefer open clearance + forward alignment + locked side hysteresis
+      const goalAlign = Math.cos(ang);
+      const sideBias =
+        this.avoidLockTimer > 0 && ang !== 0
+          ? (Math.sign(ang) === this.avoidSide ? 0.28 : -0.18)
+          : 0;
+      const dangerPenalty = clearance < 0.72 ? -3.5 : (clearance < 1.3 ? -0.9 : 0);
+      const score = clearance * 1.45 + goalAlign * 1.35 + sideBias + dangerPenalty;
+      if (score > bestScore) {
+        bestScore = score;
+        bestX = rx;
+        bestZ = rz;
+        chosenAngle = ang;
+      }
+    }
+
+    if (!centerClear && chosenAngle !== 0 && this.avoidLockTimer <= 0) {
+      this.avoidSide = Math.sign(chosenAngle) || 1;
+      this.avoidLockTimer = 0.90;
+    }
+
+    return {
+      x: bestX,
+      z: bestZ,
+      blocked: bestScore < -1.5,
+      avoiding: !centerClear || Math.abs(chosenAngle) > 0.2
+    };
+  }
+
+  /**
+   * Melee punch / kick hit against an NPC with injury progression, knockback,
+   * chance to knock down on kicks, and personality-driven fight-back / flee response!
+   */
+  /**
+   * Re-hit ragdoll impulse for already downed/KO'd bodies:
+   * Launches, tumbles, flips, flails limbs, and scrambles the settled ground pose
+   * so cars, kicks, punches, and gunshots physically move bodies instead of leaving them frozen.
+   */
+  public applyDownedImpulse(dirX: number, dirZ: number, strength: number, flipBody: boolean = false) {
+    if (!this.isDowned) return;
+    const len = Math.hypot(dirX, dirZ) || 1;
+    const nx = dirX / len;
+    const nz = dirZ / len;
+    const clamped = Math.max(0.8, Math.min(10, strength));
+
+    this.airborneBounced = false;
+    this.downedFlailTimer = Math.min(0.65, 0.28 + clamped * 0.045);
+    this.ragdollPoseSeed = Math.random();
+    if (flipBody && Math.random() < 0.55) {
+      this.fallDir = -this.fallDir;
+    }
+
+    // Clamp velocities instead of stacking unboundedly so passing cars give one crisp shove/roll
+    const horiz = Math.min(5.2, 1.1 + clamped * 0.44);
+    this.knockVelX = nx * horiz + (Math.random() - 0.5) * 0.7;
+    this.knockVelZ = nz * horiz + (Math.random() - 0.5) * 0.7;
+    this.knockVelY = Math.min(1.9, 0.55 + clamped * 0.14);
+
+    const pSign = Math.random() < 0.5 ? 1 : -1;
+    this.tumblePitchVel = Math.max(-3.6, Math.min(3.6, pSign * (1.2 + clamped * 0.22)));
+    this.tumbleRollVel = Math.max(-3.0, Math.min(3.0, (Math.random() - 0.5) * (1.8 + clamped * 0.24)));
+    this.tumbleYawVel = Math.max(-2.0, Math.min(2.0, (Math.random() - 0.5) * (1.2 + clamped * 0.16)));
+    this.downedRehitCooldown = 0.65;
+  }
+
+  /**
+   * Computes lowest world-space anatomical point on the articulated rig and
+   * lifts rig.root so NO head, torso, shoulder, elbow, hand, hip, or knee ever sinks below groundY.
+   */
+  private clampRigAboveGround(groundY: number) {
+    this.group.updateMatrixWorld(true);
+    let minY = Infinity;
+    const check = (obj: THREE.Object3D, padRadius: number) => {
+      obj.getWorldPosition(this._jointWorldPos);
+      const y = this._jointWorldPos.y - padRadius;
+      if (y < minY) minY = y;
+    };
+    check(this.rig.torsoPivot, 0.14);
+    check(this.rig.headGroup, 0.12);
+    check(this.rig.leftArmPivot, 0.055);
+    check(this.rig.rightArmPivot, 0.055);
+    check(this.rig.leftForearmPivot, 0.048);
+    check(this.rig.rightForearmPivot, 0.048);
+    check(this.rig.leftLegPivot, 0.068);
+    check(this.rig.rightLegPivot, 0.068);
+    check(this.rig.leftShinPivot, 0.058);
+    check(this.rig.rightShinPivot, 0.058);
+
+    const targetMinY = groundY + 0.015;
+    if (Number.isFinite(minY)) {
+      if (minY < targetMinY) {
+        this.rig.root.position.y += targetMinY - minY;
+      } else if (this.position.y <= groundY + 0.015 && this.knockVelY <= 0 && minY > targetMinY + 0.04) {
+        // Keep resting bodies flush with the asphalt instead of hovering
+        this.rig.root.position.y = Math.max(0, this.rig.root.position.y - (minY - targetMinY));
+      }
+    }
+  }
+
+  public applyMeleeHit(
+    dirX: number,
+    dirZ: number,
+    kind: 'punch' | 'kick'
+  ): { hit: boolean; killed: boolean; knockedDown: boolean; retaliating: boolean; remainingHealth: number } {
+    const len = Math.hypot(dirX, dirZ) || 1;
+    const nx = dirX / len;
+    const nz = dirZ / len;
+    const isKick = kind === 'kick';
+    if (this.isDowned && this.injuryState === 'knocked_out') {
+      this.applyDownedImpulse(nx, nz, isKick ? 5.2 : 2.6, isKick);
+      return { hit: true, killed: false, knockedDown: false, retaliating: false, remainingHealth: 0 };
+    }
+    const dmg = isKick ? Math.round(26 + Math.random() * 10) : Math.round(15 + Math.random() * 8);
+    this.health = Math.max(0, this.health - dmg);
+    this.hitsTaken++;
+    this.pauseTimer = 0;
+    this.updateHealthBarVisual();
+
+    const personality = this.config.personality ?? 'flee';
+    if (this.health <= 0) {
+      this.isDowned = true;
+      this.isFightingBack = false;
+      this.injuryState = 'knocked_out';
+      this.hitStyle = isKick ? 'forward_tumble' : 'stumble_back';
+      this.fallProgress = 0;
+      this.fallDir = isKick ? 1 : -1;
+      this.tumblePitch = 0;
+      this.tumbleRoll = 0;
+      this.tumblePitchVel = isKick ? 5.2 : -4.0;
+      this.tumbleRollVel = (Math.random() - 0.5) * 3.0;
+      this.tumbleYawVel = (Math.random() - 0.5) * 2.0;
+      this.knockVelX = nx * (isKick ? 4.8 : 2.2);
+      this.knockVelZ = nz * (isKick ? 4.8 : 2.2);
+      this.knockVelY = isKick ? 2.1 : 0.8;
+      this.radius = 0;
+      this.height = 0.22;
+      this.healthBarGroup.visible = false;
+      return { hit: true, killed: true, knockedDown: true, retaliating: false, remainingHealth: 0 };
+    }
+
+    this.healthBarGroup.visible = true;
+    this.injuredLegSide = Math.random() < 0.5 ? -1 : 1;
+    if (this.health <= 55) {
+      this.isLimping = true;
+      this.injuryState = 'limping';
+    } else if (this.injuryState === 'none') {
+      this.injuryState = 'bruised';
+    }
+
+    // Decide whether NPC reverts back (fights) or flees in panic
+    if (personality === 'fight') {
+      this.isFightingBack = true;
+    } else if (personality === 'cautious') {
+      this.isFightingBack = this.health >= 30 && this.hitsTaken >= 1;
+    } else {
+      this.isFightingBack = false;
+      this.panicTimer = 9.0;
+      this.redirectFromObstruction();
+    }
+
+    // Kicks have a high chance to knock NPC down briefly before they push back up!
+    if (isKick && (Math.random() < 0.65 || this.health <= 45)) {
+      this.isDowned = true;
+      this.fallProgress = 0;
+      this.getUpProgress = 0;
+      this.hitStyle = 'forward_tumble';
+      this.fallDir = 1;
+      this.tumblePitch = 0;
+      this.tumbleRoll = 0;
+      this.tumblePitchVel = 4.6;
+      this.tumbleRollVel = (Math.random() - 0.5) * 2.2;
+      this.knockVelX = nx * 4.5;
+      this.knockVelZ = nz * 4.5;
+      this.knockVelY = 1.9;
+      this.stunnedTimer = 1.3 + Math.random() * 0.9;
+      this.radius = 0;
+      this.height = 0.22;
+      return { hit: true, killed: false, knockedDown: true, retaliating: this.isFightingBack, remainingHealth: this.health };
+    }
+
+    this.hitFlinchTimer = isKick ? 0.42 : 0.30;
+    this.knockVelX = nx * (isKick ? 3.2 : 1.7);
+    this.knockVelZ = nz * (isKick ? 3.2 : 1.7);
+    this.knockVelY = 0;
+    return { hit: true, killed: false, knockedDown: false, retaliating: this.isFightingBack, remainingHealth: this.health };
   }
 
   public update(
@@ -656,13 +972,18 @@ export class WalkingNPC {
     groundHeightFn?: (x: number, z: number, currentY?: number) => number,
     obstacles?: ObstacleInfo[],
     staticColliders?: BoundingBox2D[],
-    cameraPos?: THREE.Vector3
+    cameraPos?: THREE.Vector3,
+    playerTargetPos?: THREE.Vector3,
+    onAttackPlayer?: (npc: WalkingNPC, kind: 'punch' | 'kick', dirX: number, dirZ: number) => void
   ) {
     if (this.isDowned) {
+      if (this.downedRehitCooldown > 0) this.downedRehitCooldown = Math.max(0, this.downedRehitCooldown - dt);
+      if (this.downedFlailTimer > 0) this.downedFlailTimer = Math.max(0, this.downedFlailTimer - dt);
       this.fallProgress = Math.min(1, this.fallProgress + dt * 4.2);
       const t = 1 - Math.pow(1 - this.fallProgress, 2);
       const groundY = groundHeightFn ? groundHeightFn(this.position.x, this.position.z, this.position.y) : this.position.y;
       const inMotion =
+        this.downedFlailTimer > 0.05 ||
         Math.abs(this.knockVelX) > 0.08 ||
         Math.abs(this.knockVelZ) > 0.08 ||
         Math.abs(this.knockVelY) > 0.08 ||
@@ -674,8 +995,16 @@ export class WalkingNPC {
         this.knockVelY -= 15.0 * dt;
         this.position.y += this.knockVelY * dt;
 
-        // Airborne ragdoll tumble rotation
+        // Airborne ragdoll tumble rotation with realistic air drag & velocity clamps
+        this.rig.root.rotation.order = 'YXZ';
+        const airDamp = Math.exp(-1.8 * dt);
+        const linAirDrag = Math.exp(-0.75 * dt);
+        this.tumblePitchVel = Math.max(-4.4, Math.min(4.4, this.tumblePitchVel * airDamp));
+        this.tumbleRollVel = Math.max(-3.4, Math.min(3.4, this.tumbleRollVel * airDamp));
+        this.tumbleYawVel = Math.max(-2.2, Math.min(2.2, this.tumbleYawVel * airDamp));
         if (this.position.y > groundY + 0.04) {
+          this.knockVelX *= linAirDrag;
+          this.knockVelZ *= linAirDrag;
           this.tumblePitch += this.tumblePitchVel * dt;
           this.tumbleRoll += this.tumbleRollVel * dt;
           this.group.rotation.y += this.tumbleYawVel * dt;
@@ -683,21 +1012,21 @@ export class WalkingNPC {
 
         if (this.position.y <= groundY) {
           this.position.y = groundY;
-          if (!this.airborneBounced && this.knockVelY < -2.4) {
+          if (!this.airborneBounced && this.knockVelY < -2.2) {
             // Crisp single bounce off asphalt
             this.airborneBounced = true;
-            this.knockVelY = -this.knockVelY * 0.26;
-            this.knockVelX *= 0.68;
-            this.knockVelZ *= 0.68;
-            this.tumblePitchVel *= 0.35;
-            this.tumbleRollVel *= 0.35;
-            this.tumbleYawVel *= 0.30;
+            this.knockVelY = Math.min(1.6, -this.knockVelY * 0.24);
+            this.knockVelX *= 0.62;
+            this.knockVelZ *= 0.62;
+            this.tumblePitchVel *= 0.30;
+            this.tumbleRollVel *= 0.30;
+            this.tumbleYawVel *= 0.25;
           } else {
             this.knockVelY = 0;
-            const friction = Math.exp(-6.8 * dt);
+            const friction = Math.exp(-7.8 * dt);
             this.knockVelX *= friction;
             this.knockVelZ *= friction;
-            const rotDamp = Math.exp(-8.5 * dt);
+            const rotDamp = Math.exp(-10.5 * dt);
             this.tumblePitchVel *= rotDamp;
             this.tumbleRollVel *= rotDamp;
             this.tumbleYawVel *= rotDamp;
@@ -705,14 +1034,16 @@ export class WalkingNPC {
         }
         this.resolveStaticColliders(staticColliders);
 
-        // Randomized limb flail while tumbling through air/skidding
-        const flail = Math.sin(this.fallProgress * 18.0 + this.ragdollPoseSeed * 6.0) * 0.45;
-        this.rig.leftArmPivot.rotation.set(0.7 + flail, 0, -0.85 - Math.abs(flail) * 0.4);
-        this.rig.rightArmPivot.rotation.set(-0.5 - flail, 0, 0.85 + Math.abs(flail) * 0.4);
-        this.rig.leftLegPivot.rotation.set(0.35 - flail * 0.6, 0, -0.2);
-        this.rig.rightLegPivot.rotation.set(-0.25 + flail * 0.6, 0, 0.2);
-        this.rig.leftShinPivot.rotation.x = Math.max(0, 0.45 + flail * 0.5);
-        this.rig.rightShinPivot.rotation.x = Math.max(0, 0.35 - flail * 0.5);
+        // Smooth natural limb flail (moderate speed, zero frantic jitter)
+        const flail = Math.sin(this.fallProgress * 9.5 + this.ragdollPoseSeed * 6.0) * 0.28;
+        this.rig.leftArmPivot.rotation.set(-0.35 + flail, 0, -0.55 - Math.abs(flail) * 0.25);
+        this.rig.rightArmPivot.rotation.set(-0.20 - flail, 0, 0.55 + Math.abs(flail) * 0.25);
+        this.rig.leftForearmPivot.rotation.x = -0.65 - Math.abs(flail) * 0.35;
+        this.rig.rightForearmPivot.rotation.x = -0.55 - Math.abs(flail) * 0.35;
+        this.rig.leftLegPivot.rotation.set(0.22 - flail * 0.45, 0, -0.16);
+        this.rig.rightLegPivot.rotation.set(-0.18 + flail * 0.45, 0, 0.16);
+        this.rig.leftShinPivot.rotation.x = Math.max(0.15, 0.45 + flail * 0.4);
+        this.rig.rightShinPivot.rotation.x = Math.max(0.15, 0.38 - flail * 0.4);
       } else {
         this.position.y = groundY;
         this.knockVelX = 0;
@@ -735,9 +1066,64 @@ export class WalkingNPC {
         }
       }
 
+      // Real drive-over physics: cars roll OVER downed bodies (no hard sideways wall push-out!).
+      // The vehicle's suspension climbs smoothly via WalkingNPCManager.getDownedBodyBumpHeight().
+      let isUnderVehicle = false;
+      if (obstacles) {
+        for (let i = 0; i < obstacles.length; i++) {
+          const ob = obstacles[i];
+          if (ob.kind !== 'car') continue;
+          const hw = (ob.halfWidth ?? 1.0) + 0.12;
+          const hl = (ob.halfLength ?? 2.2) + 0.16;
+          const h = ob.heading ?? 0;
+          const fwdX = Math.sin(h);
+          const fwdZ = Math.cos(h);
+          const rightX = Math.cos(h);
+          const rightZ = -Math.sin(h);
+          const dx = this.position.x - ob.x;
+          const dz = this.position.z - ob.z;
+          const localX = dx * rightX + dz * rightZ;
+          const localZ = dx * fwdX + dz * fwdZ;
+
+          if (Math.abs(localX) < hw && Math.abs(localZ) < hl) {
+            isUnderVehicle = true;
+            const spd = ob.speed ?? 0;
+
+            // Stunned (still alive) NPC gets knocked out when run over by a moving car!
+            if (this.injuryState !== 'knocked_out' && spd >= 2.2) {
+              this.health = 0;
+              this.injuryState = 'knocked_out';
+              this.stunnedTimer = Infinity;
+              this.healthBarGroup.visible = false;
+            }
+
+            // Subtle tire-drag/twist as the wheels roll over the body (never launches/pushes away like a box)
+            if (spd > 0.6 && this.downedRehitCooldown <= 0) {
+              const vx = ob.vx ?? 0;
+              const vz = ob.vz ?? 0;
+              const vLen = Math.hypot(vx, vz) || 1;
+              const dragAmt = Math.min(1.6, 0.35 + spd * 0.12);
+              this.knockVelX = (vx / vLen) * dragAmt;
+              this.knockVelZ = (vz / vLen) * dragAmt;
+              this.tumbleRollVel = (Math.random() - 0.5) * 1.4;
+              this.tumbleYawVel = (Math.random() - 0.5) * 1.1;
+              this.ragdollPoseSeed = Math.random();
+              this.downedFlailTimer = 0.28;
+              this.downedRehitCooldown = 0.45;
+            }
+            break;
+          }
+        }
+      }
+
+      // Soft-body flattening under rolling tires/chassis, smoothly rebounding once the car passes clear
+      const targetScaleY = isUnderVehicle ? 0.58 : 1.0;
+      const scaleRate = Math.min(1, (isUnderVehicle ? 14.0 : 6.0) * dt);
+      this.rig.root.scale.y += (targetScaleY - this.rig.root.scale.y) * scaleRate;
+
       // Smoothly settle body flat onto randomized ground pose (face-down, face-up, or side sprawl)
       const restPitch = this.fallDir * Math.PI * 0.48;
-      const restRoll = (this.ragdollPoseSeed - 0.5) * 0.55;
+      const restRoll = (this.ragdollPoseSeed - 0.5) * 0.52;
       const settleRate = inMotion ? Math.min(1, 3.0 * dt) : Math.min(1, 9.0 * dt);
       if (inMotion && this.position.y > groundY + 0.08) {
         this.rig.root.rotation.set(this.tumblePitch, 0, this.tumbleRoll);
@@ -745,12 +1131,80 @@ export class WalkingNPC {
         this.tumblePitch += (restPitch - this.tumblePitch) * settleRate;
         this.tumbleRoll += (restRoll - this.tumbleRoll) * settleRate;
         this.rig.root.rotation.set(this.tumblePitch, 0, this.tumbleRoll);
+
+        // Soft-body relaxed limb settling + gentle breathing/writhing if stunned (still alive)
+        const alive = this.injuryState !== 'knocked_out';
+        const breath = alive ? Math.sin(this.idleCycle * 4.2 + this.ragdollPoseSeed * 6.0) : 0;
+        const twitch = alive ? Math.sin(this.idleCycle * 7.5 + this.ragdollPoseSeed * 11.0) * 0.06 : 0;
+        this.idleCycle += dt;
+
+        const pose = this.ragdollPoseSeed < 0.33 ? 0 : this.ragdollPoseSeed < 0.66 ? 1 : 2;
+        const limbBlend = Math.min(1, dt * 6.5);
+        const lerpRot = (cur: number, tgt: number) => cur + (tgt - cur) * limbBlend;
+
+        let lArmX = -0.35, lArmZ = -0.45, lForeX = -0.95;
+        let rArmX = -0.15, rArmZ = 0.55, rForeX = -0.55;
+        let lLegX = -0.30, lLegZ = -0.18, lShinX = 0.62;
+        let rLegX = 0.08, rLegZ = 0.14, rShinX = 0.22;
+        let torsoY = 0.12, headY = 0.45, headX = 0.12;
+
+        if (pose === 0) {
+          // Side/recovery sprawl: one arm bent across chest, one knee drawn up
+          lArmX = -0.65; lArmZ = -0.28; lForeX = -1.25;
+          rArmX = 0.20; rArmZ = 0.48; rForeX = -0.50;
+          lLegX = -0.52; lLegZ = -0.22; lShinX = 0.88;
+          rLegX = 0.05; rLegZ = 0.12; rShinX = 0.18;
+          torsoY = 0.18; headY = 0.52; headX = 0.18;
+        } else if (pose === 1) {
+          // Face-down collapse: elbows bent forward/out, relaxed splayed knees
+          lArmX = -0.95; lArmZ = -0.38; lForeX = -1.05;
+          rArmX = -0.45; rArmZ = 0.42; rForeX = -0.82;
+          lLegX = -0.12; lLegZ = -0.20; lShinX = 0.32;
+          rLegX = -0.24; rLegZ = 0.22; rShinX = 0.48;
+          torsoY = -0.12; headY = -0.58; headX = -0.12;
+        } else {
+          // Face-up limp rest: arms bent loosely at elbows, parted relaxed legs
+          lArmX = -0.18; lArmZ = -0.42; lForeX = -0.68;
+          rArmX = -0.32; rArmZ = 0.36; rForeX = -0.88;
+          lLegX = -0.22; lLegZ = -0.24; lShinX = 0.36;
+          rLegX = -0.14; rLegZ = 0.20; rShinX = 0.26;
+          torsoY = 0.08; headY = 0.36; headX = 0.08;
+        }
+
+        this.rig.leftArmPivot.rotation.x = lerpRot(this.rig.leftArmPivot.rotation.x, lArmX + twitch);
+        this.rig.leftArmPivot.rotation.z = lerpRot(this.rig.leftArmPivot.rotation.z, lArmZ);
+        this.rig.leftForearmPivot.rotation.x = lerpRot(this.rig.leftForearmPivot.rotation.x, lForeX - twitch * 0.8);
+
+        this.rig.rightArmPivot.rotation.x = lerpRot(this.rig.rightArmPivot.rotation.x, rArmX - twitch * 0.7);
+        this.rig.rightArmPivot.rotation.z = lerpRot(this.rig.rightArmPivot.rotation.z, rArmZ);
+        this.rig.rightForearmPivot.rotation.x = lerpRot(this.rig.rightForearmPivot.rotation.x, rForeX + twitch);
+
+        this.rig.leftLegPivot.rotation.x = lerpRot(this.rig.leftLegPivot.rotation.x, lLegX);
+        this.rig.leftLegPivot.rotation.z = lerpRot(this.rig.leftLegPivot.rotation.z, lLegZ);
+        this.rig.leftShinPivot.rotation.x = lerpRot(this.rig.leftShinPivot.rotation.x, lShinX);
+
+        this.rig.rightLegPivot.rotation.x = lerpRot(this.rig.rightLegPivot.rotation.x, rLegX);
+        this.rig.rightLegPivot.rotation.z = lerpRot(this.rig.rightLegPivot.rotation.z, rLegZ);
+        this.rig.rightShinPivot.rotation.x = lerpRot(this.rig.rightShinPivot.rotation.x, rShinX);
+
+        this.rig.torsoPivot.rotation.y = lerpRot(this.rig.torsoPivot.rotation.y, torsoY);
+        this.rig.torsoPivot.rotation.x = lerpRot(this.rig.torsoPivot.rotation.x, alive ? breath * 0.035 : 0);
+        this.rig.torsoPivot.scale.set(
+          1 + (alive ? breath * 0.025 : 0),
+          1,
+          1 + (alive ? breath * 0.045 : 0)
+        );
+        this.rig.headGroup.rotation.y = lerpRot(this.rig.headGroup.rotation.y, headY + twitch * 1.4);
+        this.rig.headGroup.rotation.x = lerpRot(this.rig.headGroup.rotation.x, headX);
       }
-      this.rig.root.position.y = 0.14 * t;
+      this.rig.root.position.y = isUnderVehicle ? 0.06 : 0.22 * t;
+      this.group.position.copy(this.position);
+      if (!isUnderVehicle) {
+        this.clampRigAboveGround(groundY);
+      }
       if (this.healthBarGroup.visible && cameraPos) {
         this.healthBarGroup.lookAt(cameraPos);
       }
-      this.group.position.copy(this.position);
       return;
     }
 
@@ -762,12 +1216,21 @@ export class WalkingNPC {
     if (this.getUpProgress < 1) {
       this.getUpProgress = Math.min(1, this.getUpProgress + dt * 1.45);
       const u = 1 - this.getUpProgress;
+      this.rig.root.scale.set(1, 1, 1);
+      this.rig.torsoPivot.scale.set(1, 1, 1);
       this.rig.root.rotation.x = this.fallDir * Math.PI * 0.46 * u * u;
       this.rig.root.rotation.z *= (1 - dt * 6);
       this.rig.root.position.y = 0.14 * u;
       this.rig.torsoPivot.rotation.x = 0.55 * Math.sin(this.getUpProgress * Math.PI);
+      this.rig.torsoPivot.rotation.y *= (1 - dt * 5);
+      this.rig.headGroup.rotation.y *= (1 - dt * 5);
+      this.rig.headGroup.rotation.x *= (1 - dt * 5);
       this.rig.leftArmPivot.rotation.set(-0.7 * u, 0, -0.35 * u);
       this.rig.rightArmPivot.rotation.set(-0.7 * u, 0, 0.35 * u);
+      this.rig.leftForearmPivot.rotation.x = -0.6 * u;
+      this.rig.rightForearmPivot.rotation.x = -0.6 * u;
+      this.rig.leftShinPivot.rotation.x = 0.75 * Math.sin(this.getUpProgress * Math.PI) * u;
+      this.rig.rightShinPivot.rotation.x = 0.55 * Math.sin(this.getUpProgress * Math.PI) * u;
       if (groundHeightFn) {
         this.position.y = groundHeightFn(this.position.x, this.position.z, this.position.y);
       }
@@ -817,6 +1280,69 @@ export class WalkingNPC {
       return;
     }
 
+    // Aggressive NPC fight-back / retaliate combat AI (chases player & throws animated punches/kicks!)
+    if (this.isFightingBack && playerTargetPos) {
+      const toPX = playerTargetPos.x - this.position.x;
+      const toPZ = playerTargetPos.z - this.position.z;
+      const distP = Math.hypot(toPX, toPZ);
+      if (distP > 20.0) {
+        this.isFightingBack = false;
+      } else {
+        const dirX = toPX / (distP || 1);
+        const dirZ = toPZ / (distP || 1);
+        this._dir.set(dirX, 0, dirZ);
+        this._mat.lookAt(this._dir, this._origin, this.upAxis);
+        this.targetQuat.setFromRotationMatrix(this._mat);
+        this.group.quaternion.slerp(this.targetQuat, Math.min(1, 10.0 * dt));
+
+        this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+        if (this.meleeAnimTimer > 0) {
+          this.meleeAnimTimer = Math.max(0, this.meleeAnimTimer - dt);
+          const mp = 1 - this.meleeAnimTimer / 0.32;
+          const snap = Math.sin(mp * Math.PI);
+          if (this.meleeAnimType === 'kick') {
+            this.rig.torsoPivot.rotation.set(-0.26 * snap, -0.18 * snap, 0);
+            this.rig.rightLegPivot.rotation.set(-1.28 * snap, 0, 0.1);
+            this.rig.leftArmPivot.rotation.set(-0.5 * snap, 0, -0.5 * snap);
+            this.rig.rightArmPivot.rotation.set(0.35 * snap, 0, 0.5 * snap);
+          } else {
+            this.rig.torsoPivot.rotation.set(0.14 * snap, -0.38 * snap, 0);
+            this.rig.rightArmPivot.rotation.set(-1.45 * snap, -0.15 * snap, 0.08 * snap);
+            this.rig.rightForearmPivot.rotation.set(-0.12 * snap, 0, 0);
+            this.rig.leftArmPivot.rotation.set(-0.85 * snap, 0.25 * snap, -0.18 * snap);
+            this.rig.leftForearmPivot.rotation.set(-1.35 * snap, 0, 0);
+          }
+          if (this.meleeAnimTimer <= 0) this.meleeAnimType = 'none';
+        } else if (distP > 1.25) {
+          // Close the gap to the player at brisk jog (slower if injured & limping)
+          const chaseSpeed = this.isLimping ? 2.1 : 3.25;
+          this.position.x += dirX * chaseSpeed * dt;
+          this.position.z += dirZ * chaseSpeed * dt;
+          this.resolveStaticColliders(staticColliders);
+          this.walkCycle += 9.0 * dt;
+          const swing = Math.sin(this.walkCycle) * 0.48;
+          this.rig.leftLegPivot.rotation.set(swing, 0, 0);
+          this.rig.rightLegPivot.rotation.set(-swing, 0, 0);
+          this.rig.leftArmPivot.rotation.set(-0.75 - swing * 0.25, 0.2, -0.2);
+          this.rig.rightArmPivot.rotation.set(-0.75 + swing * 0.25, -0.2, 0.2);
+          this.rig.leftForearmPivot.rotation.set(-1.25, 0, 0);
+          this.rig.rightForearmPivot.rotation.set(-1.25, 0, 0);
+          this.rig.torsoPivot.rotation.set(0.14, Math.cos(this.walkCycle) * 0.05, 0);
+        } else if (this.attackCooldown <= 0) {
+          const kind: 'punch' | 'kick' = Math.random() < 0.34 ? 'kick' : 'punch';
+          this.meleeAnimType = kind;
+          this.meleeAnimTimer = 0.32;
+          this.attackCooldown = 1.15 + Math.random() * 0.65;
+          onAttackPlayer?.(this, kind, dirX, dirZ);
+        }
+        if (groundHeightFn) {
+          this.position.y = groundHeightFn(this.position.x, this.position.z, this.position.y);
+        }
+        this.group.position.copy(this.position);
+        return;
+      }
+    }
+
     if (this.panicTimer > 0) {
       this.panicTimer = Math.max(0, this.panicTimer - dt);
     }
@@ -843,15 +1369,18 @@ export class WalkingNPC {
     const dx = goalX - this.position.x;
     const dz = goalZ - this.position.z;
     const dist = Math.hypot(dx, dz);
+    const arrivalDist = this.avoidLockTimer > 0 ? 1.35 : 0.85;
 
-    if (dist < 0.45) {
+    if (dist < arrivalDist) {
       const arrivedId = this.targetNodeId;
       this.previousNodeId = this.currentNodeId;
       this.currentNodeId = arrivedId;
       this.targetNodeId = this.pickNextNode(arrivedId, this.previousNodeId);
       this.blockedTimer = 0;
-      if (Math.random() < 0.25) {
-        this.pauseTimer = 0.5 + Math.random() * 1.1;
+      this.avoidLockTimer = 0;
+      this.progressCheckTimer = 0;
+      if (Math.random() < 0.22) {
+        this.pauseTimer = 0.45 + Math.random() * 0.95;
       }
     }
 
@@ -885,7 +1414,10 @@ export class WalkingNPC {
     let isPaused = this.pauseTimer > 0;
     let hardBlocked = false;
     let avoidWeight = 0;
+    if (this.avoidLockTimer > 0) this.avoidLockTimer = Math.max(0, this.avoidLockTimer - dt);
+    if (this.stuckEscapeTimer > 0) this.stuckEscapeTimer = Math.max(0, this.stuckEscapeTimer - dt);
 
+    // Accurate vehicle OBB collision / knock-down + close pedestrian hard-block check
     if (!isPaused && steerLen > 0.001 && obstacles) {
       for (let i = 0; i < obstacles.length; i++) {
         const ob = obstacles[i];
@@ -894,7 +1426,6 @@ export class WalkingNPC {
         const distSq = ox * ox + oz * oz;
         const minSep = ob.radius + this.radius;
 
-        // Check accurate vehicle OBB overlap when heading/dims provided; knock down NPC on moving vehicle hit!
         if (ob.kind === 'car') {
           let hitVehicle = false;
           let pushNx = 0;
@@ -938,7 +1469,7 @@ export class WalkingNPC {
             const vMag = ob.speed ?? 0;
             this.position.x += pushNx * (pen + 0.04);
             this.position.z += pushNz * (pen + 0.04);
-            if (vMag >= 1.8) {
+            if (vMag >= 2.2) {
               const vx = ob.vx ?? pushNx * vMag;
               const vz = ob.vz ?? pushNz * vMag;
               const hitDirX = vx * 0.72 + pushNx * Math.max(1.0, vMag * 0.35);
@@ -947,78 +1478,16 @@ export class WalkingNPC {
               return;
             }
           }
-
-          // Panic sidestep dodge reflex if a fast vehicle is bearing down close ahead!
-          const approachSpeed = ob.speed ?? 0;
-          if (!hitVehicle && approachSpeed >= 4.5 && this.dodgeTimer <= 0 && distSq < 6.0 * 6.0) {
-            const vx = ob.vx ?? 0;
-            const vz = ob.vz ?? 0;
-            const toNpcX = this.position.x - ob.x;
-            const toNpcZ = this.position.z - ob.z;
-            const vNorm = approachSpeed || 1;
-            const forwardDot = (toNpcX * vx + toNpcZ * vz) / vNorm;
-            const lateralDist = Math.abs(toNpcX * (-vz / vNorm) + toNpcZ * (vx / vNorm));
-            if (forwardDot > 0 && forwardDot < 5.5 && lateralDist < 1.85) {
-              const sideSign = (toNpcX * (-vz) + toNpcZ * vx) >= 0 ? 1 : -1;
-              this.avoidSide = sideSign;
-              this.dodgeDirX = (-vz / vNorm) * sideSign;
-              this.dodgeDirZ = (vx / vNorm) * sideSign;
-              this.dodgeTimer = 0.52;
-              this.panicTimer = Math.max(this.panicTimer, 5.0);
-              return;
-            }
-          }
+          continue;
         }
 
-        // Yield/sidestep if obstacle is directly in our forward path
+        // Only hold position if player stands dead-center right in front (< 0.85m)
         const proj = ox * steerX + oz * steerZ;
-        const avoidRange = ob.radius + (ob.kind === 'car' ? 2.2 : 1.5);
-        if (proj > -0.15 && proj < avoidRange) {
+        if (ob.kind === 'player' && proj > 0 && proj < ob.radius + this.radius + 0.32) {
           const perpSq = Math.max(0, distSq - proj * proj);
-          const clearRadius = ob.radius + this.radius + 0.35;
-          if (perpSq < clearRadius * clearRadius) {
-            // Choose sidestep side away from the obstacle center
-            const cross = steerX * oz - steerZ * ox;
-            this.avoidSide = cross >= 0 ? -1 : 1;
-            avoidWeight = Math.max(avoidWeight, 1.0 - proj / avoidRange);
-
-            // If very close directly in front, pause & accumulate blocked timer
-            if (proj > 0 && proj < ob.radius + this.radius + 0.32 && perpSq < (ob.radius + 0.25) * (ob.radius + 0.25)) {
-              hardBlocked = true;
-            }
-          }
-        }
-      }
-    }
-
-    // Also steer smoothly around nearby static props (trees, lampposts, traffic poles) on sidewalks
-    if (!isPaused && !hardBlocked && steerLen > 0.001 && staticColliders) {
-      for (let i = 0; i < staticColliders.length; i++) {
-        const b = staticColliders[i];
-        if (b.minY !== undefined && this.position.y + this.height < b.minY) continue;
-        if (b.maxY !== undefined && this.position.y > b.maxY) continue;
-        const bw = (b.maxX - b.minX) * 0.5;
-        const bd = (b.maxZ - b.minZ) * 0.5;
-        const bRadius = Math.max(bw, bd);
-        // Only steer around small sidewalk obstacles (trees, poles, hydrants), not whole building blocks
-        if (bRadius > 1.8) continue;
-
-        const cx = (b.minX + b.maxX) * 0.5;
-        const cz = (b.minZ + b.maxZ) * 0.5;
-        const ox = cx - this.position.x;
-        const oz = cz - this.position.z;
-        const distSq = ox * ox + oz * oz;
-        const avoidRange = bRadius + 1.4;
-        if (distSq > avoidRange * avoidRange) continue;
-
-        const proj = ox * steerX + oz * steerZ;
-        if (proj > -0.1 && proj < avoidRange) {
-          const perpSq = Math.max(0, distSq - proj * proj);
-          const clearRadius = bRadius + this.radius + 0.25;
-          if (perpSq < clearRadius * clearRadius) {
-            const cross = steerX * oz - steerZ * ox;
-            this.avoidSide = cross >= 0 ? -1 : 1;
-            avoidWeight = Math.max(avoidWeight, Math.min(1.0, (1.0 - proj / avoidRange) * 1.25));
+          if (perpSq < (ob.radius + 0.24) * (ob.radius + 0.24)) {
+            hardBlocked = true;
+            avoidWeight = 1.0;
           }
         }
       }
@@ -1026,7 +1495,7 @@ export class WalkingNPC {
 
     if (hardBlocked) {
       this.blockedTimer += dt;
-      if (this.blockedTimer > 1.2) {
+      if (this.blockedTimer > 0.95) {
         this.redirectFromObstruction();
       }
     } else {
@@ -1034,19 +1503,34 @@ export class WalkingNPC {
     }
 
     if (!isPaused && !hardBlocked && steerLen > 0.001) {
-      // Blend forward route vector with sidestep vector if avoiding an obstruction
-      let moveX = steerX;
-      let moveZ = steerZ;
-      if (avoidWeight > 0.05) {
-        const sideX = -steerZ * this.avoidSide;
-        const sideZ = steerX * this.avoidSide;
-        const blend = Math.min(0.85, avoidWeight * 1.15);
-        moveX = steerX * (1 - blend * 0.45) + sideX * blend;
-        moveZ = steerZ * (1 - blend * 0.45) + sideZ * blend;
-        const mLen = Math.hypot(moveX, moveZ) || 1;
-        moveX /= mLen;
-        moveZ /= mLen;
+      // 9-ray context steering smoothly threads around poles, streetlights, trees, parked cars & people!
+      let targetMoveX = steerX;
+      let targetMoveZ = steerZ;
+      if (this.stuckEscapeTimer > 0) {
+        targetMoveX = this.stuckEscapeDirX;
+        targetMoveZ = this.stuckEscapeDirZ;
+      } else {
+        const smart = this.computeSmartSteerDir(steerX, steerZ, obstacles, staticColliders);
+        targetMoveX = smart.x;
+        targetMoveZ = smart.z;
+        if (smart.avoiding) avoidWeight = 0.6;
+        if (smart.blocked) {
+          this.blockedTimer += dt * 1.6;
+        }
       }
+
+      // Exponential steering smoothing prevents robotic snapping or left-right jitter
+      if (Math.hypot(this.steerSmoothX, this.steerSmoothZ) < 0.01) {
+        this.steerSmoothX = targetMoveX;
+        this.steerSmoothZ = targetMoveZ;
+      } else {
+        const sRate = Math.min(1.0, (avoidWeight > 0 ? 11.0 : 7.5) * dt);
+        this.steerSmoothX += (targetMoveX - this.steerSmoothX) * sRate;
+        this.steerSmoothZ += (targetMoveZ - this.steerSmoothZ) * sRate;
+      }
+      const smLen = Math.hypot(this.steerSmoothX, this.steerSmoothZ) || 1;
+      const moveX = this.steerSmoothX / smLen;
+      const moveZ = this.steerSmoothZ / smLen;
 
       const prevX = this.position.x;
       const prevZ = this.position.z;
@@ -1061,12 +1545,36 @@ export class WalkingNPC {
 
       this.resolveStaticColliders(staticColliders);
 
-      // If static collider blocked forward progress, redirect onto an alternate footpath route
+      // Immediate tangential slide + progress monitor guarantees zero permanent pole/corner sticking
       const actualMoved = Math.hypot(this.position.x - prevX, this.position.z - prevZ);
-      if (actualMoved < step * 0.2) {
-        this.blockedTimer += dt * 1.5;
-        if (this.blockedTimer > 0.9) {
+      if (actualMoved < step * 0.25) {
+        this.blockedTimer += dt * 2.0;
+        if (this.stuckEscapeTimer <= 0) {
+          this.avoidSide = -this.avoidSide;
+          this.avoidLockTimer = 1.0;
+          this.stuckEscapeDirX = -steerZ * this.avoidSide;
+          this.stuckEscapeDirZ = steerX * this.avoidSide;
+          this.stuckEscapeTimer = 0.50;
+        }
+        if (this.blockedTimer > 0.85) {
           this.redirectFromObstruction();
+        }
+      }
+
+      this.progressCheckTimer += dt;
+      if (this.progressCheckTimer >= 0.70) {
+        const netMoved = Math.hypot(this.position.x - this.lastProgressX, this.position.z - this.lastProgressZ);
+        this.lastProgressX = this.position.x;
+        this.lastProgressZ = this.position.z;
+        this.progressCheckTimer = 0;
+        if (netMoved < 0.32 && !hardBlocked) {
+          this.avoidSide = -this.avoidSide;
+          this.avoidLockTimer = 1.1;
+          this.stuckEscapeDirX = -steerZ * this.avoidSide;
+          this.stuckEscapeDirZ = steerX * this.avoidSide;
+          this.stuckEscapeTimer = 0.65;
+          this.steerSmoothX = this.stuckEscapeDirX;
+          this.steerSmoothZ = this.stuckEscapeDirZ;
         }
       }
 
@@ -1152,6 +1660,7 @@ export class WalkingNPCManager {
         id: 'npc_commuter_claire',
         name: 'Claire Moreau',
         archetype: 'commuter',
+        personality: 'flee',
         walkSpeed: 1.55,
         startNodeId: 'NW_SW',
         laneOffset: 0.22,
@@ -1169,6 +1678,7 @@ export class WalkingNPCManager {
         id: 'npc_courier_leo',
         name: 'Leo Vance',
         archetype: 'courier',
+        personality: 'fight',
         walkSpeed: 2.15,
         startNodeId: 'SW_NE',
         laneOffset: -0.22,
@@ -1186,6 +1696,7 @@ export class WalkingNPCManager {
         id: 'npc_stroller_arthur',
         name: 'Arthur Pendelton',
         archetype: 'stroller',
+        personality: 'cautious',
         walkSpeed: 1.15,
         startNodeId: 'NE_SW',
         laneOffset: 0.18,
@@ -1197,6 +1708,96 @@ export class WalkingNPCManager {
           pants: 0x78716C,
           shoes: 0x451A03,
           accessory: 0x5C3317
+        }
+      },
+      {
+        id: 'npc_runner_sofia',
+        name: 'Sofia Lindqvist',
+        archetype: 'courier',
+        personality: 'fight',
+        walkSpeed: 2.45,
+        startNodeId: 'NW_NE',
+        laneOffset: 0.20,
+        palette: {
+          skin: 0xF0C9A9,
+          hair: 0xB45309,
+          top: 0xE11D48,
+          topAccent: 0xFFE4E6,
+          pants: 0x1E293B,
+          shoes: 0xF8FAFC,
+          accessory: 0x334155
+        }
+      },
+      {
+        id: 'npc_mechanic_marcus',
+        name: 'Marcus Bell',
+        archetype: 'commuter',
+        personality: 'fight',
+        walkSpeed: 1.48,
+        startNodeId: 'SW_SW',
+        laneOffset: 0.16,
+        palette: {
+          skin: 0x8D5524,
+          hair: 0x111827,
+          top: 0x1E293B,
+          topAccent: 0x38BDF8,
+          pants: 0x0F172A,
+          shoes: 0x3F2712,
+          accessory: 0x64748B
+        }
+      },
+      {
+        id: 'npc_artist_elena',
+        name: 'Elena Rostova',
+        archetype: 'commuter',
+        personality: 'flee',
+        walkSpeed: 1.38,
+        startNodeId: 'SE_NW',
+        laneOffset: -0.18,
+        palette: {
+          skin: 0xF3D2B8,
+          hair: 0x292524,
+          top: 0xD97706,
+          topAccent: 0xFEF3C7,
+          pants: 0x3F3F46,
+          shoes: 0x7C2D12,
+          accessory: 0x991B1B
+        }
+      },
+      {
+        id: 'npc_skater_devon',
+        name: 'Devon Brooks',
+        archetype: 'courier',
+        personality: 'cautious',
+        walkSpeed: 1.95,
+        startNodeId: 'SE_SE',
+        laneOffset: 0.22,
+        palette: {
+          skin: 0xA8704A,
+          hair: 0x1C1917,
+          top: 0x4F46E5,
+          topAccent: 0xE0E7FF,
+          pants: 0x475569,
+          shoes: 0x0F172A,
+          accessory: 0xF97316
+        }
+      },
+      {
+        id: 'npc_shopkeeper_mei',
+        name: 'Mei-Ling Zhou',
+        archetype: 'stroller',
+        personality: 'flee',
+        walkSpeed: 1.28,
+        startNodeId: 'NE_NW',
+        laneOffset: -0.20,
+        palette: {
+          skin: 0xEAD0B3,
+          hair: 0x18181B,
+          top: 0x9F1239,
+          topAccent: 0xFDE68A,
+          pants: 0x1E293B,
+          shoes: 0x451A03,
+          accessory: 0xCA8A04
         }
       }
     ];
@@ -1214,9 +1815,34 @@ export class WalkingNPCManager {
     }
   }
 
+  /**
+   * Returns a smooth rounded bump height (0..0.18 m) over any downed NPC body so
+   * vehicle wheels/suspension physically climb up, jolt, and roll over bodies on the road.
+   */
+  public getDownedBodyBumpHeight(x: number, z: number): number {
+    let maxBump = 0;
+    const bumpRadius = 0.68;
+    const bumpRadiusSq = bumpRadius * bumpRadius;
+    for (let i = 0; i < this.npcs.length; i++) {
+      const npc = this.npcs[i];
+      if (!npc.isDowned) continue;
+      const dx = x - npc.position.x;
+      const dz = z - npc.position.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq >= bumpRadiusSq) continue;
+      const dist = Math.sqrt(dSq);
+      const u = dist / bumpRadius; // 0 at torso center -> 1 at outer edge
+      const h = 0.18 * (0.5 + 0.5 * Math.cos(u * Math.PI));
+      if (h > maxBump) maxBump = h;
+    }
+    return maxBump;
+  }
+
   public getNpcById(id: string): WalkingNPC | undefined {
     return this.npcs.find(n => n.config.id === id);
   }
+
+  public onNpcMeleeHit: ((npc: WalkingNPC, kind: 'punch' | 'kick', dirX: number, dirZ: number) => void) | null = null;
 
   public update(
     dt: number,
@@ -1271,7 +1897,7 @@ export class WalkingNPCManager {
         this._obstacles.push({ x: other.position.x, z: other.position.z, radius: other.radius, kind: 'npc' });
       }
 
-      self.update(dt, groundHeightFn, this._obstacles, staticColliders, cameraPos);
+      self.update(dt, groundHeightFn, this._obstacles, staticColliders, cameraPos, playerPos, this.onNpcMeleeHit ?? undefined);
     }
   }
 }

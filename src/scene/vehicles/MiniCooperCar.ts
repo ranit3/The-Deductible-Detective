@@ -99,12 +99,12 @@ function createMiniClamshellHoodGeometry(
     const z = v * hoodLen - cornerPullback;
 
     const dropY = cowlY - noseY;
-    const baseY = -dropY * Math.pow(v, 1.06);
-    const crownArch = 0.030 * Math.sin(v * Math.PI);
-    const noseWaterfall = v > 0.62 ? -0.068 * Math.pow((v - 0.62) / 0.38, 1.85) : 0;
-    const clamshellWrap = -0.078 * Math.pow(Math.abs(u), 2.15) * (0.28 + 0.72 * (1 - 0.25 * v));
-    const centerDome = 0.022 * Math.exp(-Math.pow(u / 0.45, 2)) * Math.sin(v * Math.PI);
-    const twinRibs = 0.009 * Math.exp(-Math.pow((Math.abs(u) - 0.38) / 0.09, 2)) * Math.sin(v * Math.PI);
+    const baseY = -dropY * Math.pow(v, 1.32); // Holds high & proud over the front axle, curves smoothly at nose!
+    const crownArch = 0.042 * Math.sin(v * Math.PI);
+    const noseWaterfall = v > 0.72 ? -0.078 * Math.pow((v - 0.72) / 0.28, 1.75) : 0;
+    const clamshellWrap = -0.056 * Math.pow(Math.abs(u), 2.35) * (0.25 + 0.75 * (1 - 0.20 * v));
+    const centerDome = 0.018 * Math.exp(-Math.pow(u / 0.48, 2)) * Math.sin(v * Math.PI);
+    const twinRibs = 0.009 * Math.exp(-Math.pow((Math.abs(u) - 0.42) / 0.09, 2)) * Math.sin(v * Math.PI);
     const y = baseY + crownArch + noseWaterfall + clamshellWrap + centerDome + twinRibs - (isBot ? thickness : 0);
     return [x, y, z];
   };
@@ -529,10 +529,10 @@ export function createCarMiniCooper(
   bodyGroup.name = 'carBody';
   root.add(bodyGroup);
 
-  const halfWB = 1.18;
+  const halfWB = 1.22;
   const wheelR = 0.34;
   const trackHalfWidth = 0.785;
-  const doorFrontZ = 0.68;
+  const doorFrontZ = 0.62;
   const doorRearZ = -0.56;
   const doorLen = doorFrontZ - doorRearZ;
   const sillBottomY = 0.20;
@@ -543,42 +543,40 @@ export function createCarMiniCooper(
   const roofHalfWidth = 0.615;
 
   // --- 1. CENTRAL STRUCTURAL FRONT & REAR CORES + SCULPTED CONVEX BODY FLANK SKINS ---
-  // Core underbody stays narrower (1.30m) so sculpted side skins define the outer silhouette cleanly
+  // Full proud F56 Mini front core seals completely behind fenders, clamshell hood & headlights (zero hollow gap!)
   const lowerFrontShape = new THREE.Shape();
-  lowerFrontShape.moveTo(1.74, sillBottomY);
-  lowerFrontShape.quadraticCurveTo(1.88, 0.28, 1.88, 0.43);
-  lowerFrontShape.quadraticCurveTo(1.86, 0.56, 1.72, 0.58);
-  lowerFrontShape.lineTo(1.60, 0.42);
-  lowerFrontShape.lineTo(0.76, 0.42);
-  lowerFrontShape.lineTo(0.72, beltY - 0.01);
-  lowerFrontShape.lineTo(0.68, beltY);
-  lowerFrontShape.lineTo(0.68, sillBottomY);
-  lowerFrontShape.lineTo(0.78, sillBottomY);
+  lowerFrontShape.moveTo(1.88, sillBottomY);
+  lowerFrontShape.quadraticCurveTo(1.96, 0.30, 1.94, 0.50);
+  lowerFrontShape.quadraticCurveTo(1.90, 0.64, 1.72, 0.69);
+  lowerFrontShape.quadraticCurveTo(1.38, 0.79, 0.62, beltY - 0.01);
+  lowerFrontShape.lineTo(0.62, sillBottomY);
+  lowerFrontShape.lineTo(0.82, sillBottomY);
   lowerFrontShape.absarc(halfWB, 0.33, wheelR + 0.045, Math.PI, 0, true);
-  lowerFrontShape.lineTo(1.74, sillBottomY);
+  lowerFrontShape.lineTo(1.88, sillBottomY);
 
+  // Low-floor rear passenger/boot tub (keeps rear windows & cabin open with NO solid green wall behind seats!)
   const lowerRearShape = new THREE.Shape();
-  lowerRearShape.moveTo(-0.56, beltY);
-  lowerRearShape.lineTo(-1.38, beltY);
-  lowerRearShape.quadraticCurveTo(-1.58, beltY - 0.02, -1.68, 0.74);
-  lowerRearShape.lineTo(-1.54, 0.44);
+  lowerRearShape.moveTo(-0.56, 0.48);
+  lowerRearShape.lineTo(-1.46, 0.48);
+  lowerRearShape.lineTo(-1.54, beltY - 0.04);
+  lowerRearShape.lineTo(-1.66, 0.74);
   lowerRearShape.lineTo(-1.74, 0.44);
-  lowerRearShape.quadraticCurveTo(-1.82, 0.36, -1.78, 0.22);
-  lowerRearShape.lineTo(-1.58, sillBottomY);
+  lowerRearShape.quadraticCurveTo(-1.80, 0.34, -1.76, 0.22);
+  lowerRearShape.lineTo(-1.60, sillBottomY);
   lowerRearShape.absarc(-halfWB, 0.33, wheelR + 0.045, Math.PI, 0, true);
   lowerRearShape.lineTo(-0.56, sillBottomY);
   lowerRearShape.closePath();
 
   [lowerFrontShape, lowerRearShape].forEach((shape, idx) => {
     const geo = new THREE.ExtrudeGeometry(shape, {
-      depth: 1.32,
+      depth: 1.46,
       bevelEnabled: true,
-      bevelThickness: 0.055,
-      bevelSize: 0.045,
+      bevelThickness: 0.045,
+      bevelSize: 0.035,
       bevelSegments: 3,
-      curveSegments: 18
+      curveSegments: 20
     });
-    geo.translate(0, 0, -0.66);
+    geo.translate(0, 0, -0.73);
     const mesh = new THREE.Mesh(geo, paintMat);
     mesh.name = idx === 0 ? 'frontClip' : 'rearClip';
     mesh.rotation.y = -Math.PI / 2;
@@ -587,20 +585,21 @@ export function createCarMiniCooper(
     bodyGroup.add(mesh);
   });
 
-  // Sculpted convex front fender & rear quarter panel skins
+  // Sculpted convex front fender & rear quarter panel skins (full muscular F56 shoulder over front axle!)
   ([-1, 1] as const).forEach(sideSign => {
     const frontFlank = new THREE.Mesh(
       createMiniFlankSkinGeometry({
         zStart: doorFrontZ,
-        zEnd: 1.84,
+        zEnd: 1.94,
         yBottom: sillBottomY + 0.015,
         yTopFn: (z) => {
-          const t = Math.max(0, Math.min(1, (z - 0.78) / (1.84 - 0.78)));
-          return beltY - 0.24 * Math.pow(t, 1.25);
+          if (z <= 1.28) return beltY; // Proud high shoulder level across entire front wheel arch!
+          const t = Math.max(0, Math.min(1, (z - 1.28) / (1.94 - 1.28)));
+          return beltY - 0.19 * Math.pow(t, 1.55);
         },
         xProfileFn: (z, v) => {
           const barrel = 0.048 * Math.sin(v * Math.PI) - 0.024 * Math.pow(1 - v, 2) - 0.018 * Math.pow(v, 2);
-          const noseTaper = z > 1.32 ? -0.17 * Math.pow((z - 1.32) / 0.52, 1.65) : 0;
+          const noseTaper = z > 1.52 ? -0.095 * Math.pow((z - 1.52) / 0.42, 1.55) : 0;
           return outerX + barrel + noseTaper;
         },
         archCenterZ: halfWB,
@@ -616,17 +615,17 @@ export function createCarMiniCooper(
 
     const rearFlank = new THREE.Mesh(
       createMiniFlankSkinGeometry({
-        zStart: -1.76,
+        zStart: -1.78,
         zEnd: doorRearZ,
         yBottom: sillBottomY + 0.015,
         yTopFn: (z) => {
           if (z >= -1.36) return beltY;
-          const t = (-1.36 - z) / 0.40;
+          const t = (-1.36 - z) / 0.42;
           return beltY - 0.11 * Math.pow(t, 1.5);
         },
         xProfileFn: (z, v) => {
           const barrel = 0.048 * Math.sin(v * Math.PI) - 0.024 * Math.pow(1 - v, 2) - 0.018 * Math.pow(v, 2);
-          const tailTaper = z < -1.34 ? -0.15 * Math.pow((-1.34 - z) / 0.42, 1.65) : 0;
+          const tailTaper = z < -1.36 ? -0.11 * Math.pow((-1.36 - z) / 0.42, 1.60) : 0;
           return outerX + barrel + tailTaper;
         },
         archCenterZ: -halfWB,
@@ -782,7 +781,7 @@ export function createCarMiniCooper(
     wellLiner.position.set(0, 0.33, wz);
     bodyGroup.add(wellLiner);
 
-    [-0.845, 0.845].forEach(wx => {
+    [-0.818, 0.818].forEach(wx => {
       const flare = new THREE.Mesh(archGeo, miniTrimMat);
       flare.position.set(wx, 0.33, wz);
       flare.castShadow = true;
@@ -819,19 +818,19 @@ export function createCarMiniCooper(
 
   // Wrap-around curved front & rear painted bumper beams + lower black aprons
   const frontBumper = new THREE.Mesh(
-    createWrapBumperGeometry(0.76, 0.24, 0.18, 0.075, 1),
+    createWrapBumperGeometry(0.80, 0.25, 0.22, 0.085, 1),
     paintMat
   );
   frontBumper.name = 'frontBumper';
-  frontBumper.position.set(0, 0.35, 1.80);
+  frontBumper.position.set(0, 0.35, 1.88);
   frontBumper.castShadow = true;
   bodyGroup.add(frontBumper);
 
   const frontChinApron = new THREE.Mesh(
-    createWrapBumperGeometry(0.77, 0.075, 0.17, 0.065, 1),
+    createWrapBumperGeometry(0.81, 0.078, 0.21, 0.072, 1),
     miniTrimMat
   );
-  frontChinApron.position.set(0, 0.205, 1.81);
+  frontChinApron.position.set(0, 0.205, 1.89);
   bodyGroup.add(frontChinApron);
 
   const rearBumper = new THREE.Mesh(
@@ -979,7 +978,14 @@ export function createCarMiniCooper(
     bodyGroup.add(pivot);
   });
 
-  // Circular Fuel Filler Cap on right rear quarter panel
+  // Circular Fuel Filler Cap with dark recessed ring on right rear quarter panel
+  const fuelRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.068, 0.008, 6, 18),
+    glossBlackMat
+  );
+  fuelRing.rotation.y = Math.PI / 2;
+  fuelRing.position.set(outerX + 0.021, 0.72, -1.04);
+  bodyGroup.add(fuelRing);
   const fuelCap = new THREE.Mesh(
     new THREE.CylinderGeometry(0.062, 0.062, 0.016, 18),
     variant === 'sunny' ? paintMat : ctx.metalChrome
@@ -988,13 +994,13 @@ export function createCarMiniCooper(
   fuelCap.position.set(outerX + 0.018, 0.72, -1.04);
   bodyGroup.add(fuelCap);
 
-  // --- 5. ENGINE BAY & TRUE CLAMSHELL CURVED HOOD (`hoodPivot`) ---
-  const cowlZ = 0.80;
-  const cowlY = 0.835;
-  const noseZ = 1.82;
-  const noseY = 0.59;
-  const hoodLen = noseZ - cowlZ;
-  const bayFloorY = 0.39;
+  // --- 5. ENGINE BAY & TRUE PROUD F56 CLAMSHELL CURVED HOOD (`hoodPivot`) ---
+  const cowlZ = 0.72;
+  const cowlY = 0.84;
+  const noseZ = 1.94;
+  const noseY = 0.64;
+  const hoodLen = noseZ - cowlZ; // Generous 1.22m bold Mini Cooper bonnet!
+  const bayFloorY = 0.40;
   const bayMidZ = 0.5 * (cowlZ + noseZ);
 
   const bayPan = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.04, hoodLen - 0.12), trimDarkMat);
@@ -1032,7 +1038,7 @@ export function createCarMiniCooper(
   hoodPivot.position.set(0, cowlY, cowlZ);
 
   const hoodPanel = new THREE.Mesh(
-    createMiniClamshellHoodGeometry(hoodLen, cowlY, noseY, 1.54),
+    createMiniClamshellHoodGeometry(hoodLen, cowlY, noseY, 1.62),
     paintMat
   );
   hoodPanel.name = 'hoodPanel';
@@ -1074,9 +1080,9 @@ export function createCarMiniCooper(
   const grilleCoreMat = new THREE.MeshStandardMaterial(grilleCoreOpts);
 
   const grilleGroup = new THREE.Group();
-  grilleGroup.position.set(0, 0.49, 1.925);
-  grilleGroup.rotation.x = -0.10;
-  grilleGroup.scale.set(0.95, 0.78, 1.0);
+  grilleGroup.position.set(0, 0.495, 2.025);
+  grilleGroup.rotation.x = -0.06;
+  grilleGroup.scale.set(0.98, 0.80, 1.0);
 
   const hexOuter = new THREE.Shape();
   hexOuter.moveTo(-0.41, 0.112);
@@ -1150,47 +1156,47 @@ export function createCarMiniCooper(
   bodyGroup.add(grilleGroup);
 
   // Lower bumper air intake grille & lip (flush proud of bumper apron)
-  const lowerMouth = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.088, 0.075), grilleCoreMat);
-  lowerMouth.position.set(0, 0.258, 1.91);
+  const lowerMouth = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.088, 0.075), grilleCoreMat);
+  lowerMouth.position.set(0, 0.258, 2.005);
   bodyGroup.add(lowerMouth);
 
   const lowerMouthLip = new THREE.Mesh(
-    new THREE.BoxGeometry(0.82, 0.016, 0.08),
+    new THREE.BoxGeometry(0.86, 0.016, 0.08),
     variant === 'sunny' ? glossBlackMat : ctx.metalChrome
   );
-  lowerMouthLip.position.set(0, 0.214, 1.915);
+  lowerMouthLip.position.set(0, 0.214, 2.010);
   bodyGroup.add(lowerMouthLip);
 
-  // Iconic Sloped Oval Mini Cooper LED Halo Headlights (nested cleanly against clamshell fender corners)
+  // Iconic Sloped Oval Mini Cooper LED Halo Headlights (nested solidly INSIDE clamshell fender corners!)
   ([-0.555, 0.555] as const).forEach((lx, idx) => {
     const side = Math.sign(lx);
 
-    // Chrome oval outer ring bezel (named directly on bodyGroup for per-side damage tracking)
-    const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.116, 0.019, 10, 26), ctx.metalChrome);
+    // Chrome oval outer ring bezel seated flush into the front fender curve
+    const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.118, 0.018, 10, 26), ctx.metalChrome);
     bezel.name = `headlightBezel_${idx}`;
-    bezel.position.set(lx, 0.605, 1.735);
-    bezel.rotation.set(-0.50, side * 0.28, 0);
+    bezel.position.set(lx, 0.675, 1.815);
+    bezel.rotation.set(-0.36, side * 0.26, 0);
     bezel.scale.set(0.92, 1.14, 1.0);
     bodyGroup.add(bezel);
 
-    // Deep dark recessed headlamp bowl seated solidly inside front fender curve
-    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.104, 0.14, 22), glossBlackMat);
-    bowl.position.set(lx - side * 0.010, 0.575, 1.675);
-    bowl.rotation.set(Math.PI / 2 - 0.50, 0, -side * 0.28);
+    // Deep dark recessed headlamp bowl tucked cleanly INSIDE the fender body (zero floating stalks!)
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.104, 0.11, 22), glossBlackMat);
+    bowl.position.set(lx - side * 0.014, 0.660, 1.775);
+    bowl.rotation.set(Math.PI / 2 - 0.36, 0, -side * 0.26);
     bowl.scale.set(0.91, 1.0, 1.12);
     bodyGroup.add(bowl);
 
     // Glowing white circular LED DRL halo ring
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.094, 0.011, 8, 24), drlHaloMat);
-    halo.position.set(lx + side * 0.004, 0.612, 1.75);
-    halo.rotation.set(-0.50, side * 0.28, 0);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.011, 8, 24), drlHaloMat);
+    halo.position.set(lx + side * 0.002, 0.680, 1.825);
+    halo.rotation.set(-0.36, side * 0.26, 0);
     halo.scale.set(0.92, 1.12, 1.0);
     bodyGroup.add(halo);
 
     // Central projector LED lamp (`headlight_0` / `headlight_1`)
     const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.048, 14, 12), headlightMat.clone());
     lamp.name = `headlight_${idx}`;
-    lamp.position.set(lx + side * 0.006, 0.612, 1.756);
+    lamp.position.set(lx + side * 0.004, 0.680, 1.832);
     lamp.scale.set(1.0, 1.0, 0.55);
     bodyGroup.add(lamp);
 
@@ -1198,20 +1204,20 @@ export function createCarMiniCooper(
     const fogHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.052, 0.06, 14), glossBlackMat);
     fogHousing.rotation.x = Math.PI / 2;
     fogHousing.rotation.z = -side * 0.24;
-    fogHousing.position.set(lx * 0.98, 0.28, 1.855);
+    fogHousing.position.set(lx * 1.02, 0.28, 1.945);
     bodyGroup.add(fogHousing);
 
     const fogLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.066, 12), amberMat.clone());
     fogLamp.name = `headlightBlinker_${idx}`;
     fogLamp.rotation.x = Math.PI / 2;
     fogLamp.rotation.z = -side * 0.24;
-    fogLamp.position.set(lx * 0.98, 0.28, 1.86);
+    fogLamp.position.set(lx * 1.02, 0.28, 1.950);
     bodyGroup.add(fogLamp);
   });
 
   // --- 7. PERMANENT RAKING WINDSHIELD, GLOSS-BLACK A-PILLARS & INTERIOR MIRROR ---
   const windshield = new THREE.Mesh(
-    createCurvedWindshieldGeometry(0.80, beltY, 0.30, roofY, 0.62, 0.565),
+    createCurvedWindshieldGeometry(0.72, beltY, 0.24, roofY, 0.64, 0.57),
     glassTintMat.clone()
   );
   windshield.name = 'windshieldGlass';
@@ -1219,17 +1225,17 @@ export function createCarMiniCooper(
   bodyGroup.add(windshield);
 
   bodyGroup.add(ctx.createCornerShards('windshieldShards', [
-    { pos: [-0.48, beltY + 0.08, 0.74], rot: [0.6, 0, -0.3] },
-    { pos: [0.48, beltY + 0.08, 0.74], rot: [0.6, 0, 0.3] },
-    { pos: [-0.44, roofY - 0.08, 0.38], rot: [-2.4, 0, 0.3] },
-    { pos: [0.44, roofY - 0.08, 0.38], rot: [-2.4, 0, -0.3] }
+    { pos: [-0.48, beltY + 0.08, 0.68], rot: [0.6, 0, -0.3] },
+    { pos: [0.48, beltY + 0.08, 0.68], rot: [0.6, 0, 0.3] },
+    { pos: [-0.44, roofY - 0.08, 0.32], rot: [-2.4, 0, 0.3] },
+    { pos: [0.44, roofY - 0.08, 0.32], rot: [-2.4, 0, -0.3] }
   ]));
 
   // Gloss-black A-pillars connecting beltline corners straight underneath roof header bar (zero gaps!)
   [-1, 1].forEach(side => {
     const aPillar = createPillarBetween(
-      [side * 0.72, beltY - 0.02, 0.76],
-      [side * 0.56, roofY - 0.015, 0.31],
+      [side * 0.72, beltY - 0.02, 0.70],
+      [side * 0.57, roofY - 0.015, 0.25],
       0.064,
       0.068,
       glossBlackMat,
@@ -1238,8 +1244,8 @@ export function createCarMiniCooper(
     bodyGroup.add(aPillar);
   });
 
-  const headerRail = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.045, 0.075), glossBlackMat);
-  headerRail.position.set(0, roofY - 0.01, 0.31);
+  const headerRail = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.045, 0.075), glossBlackMat);
+  headerRail.position.set(0, roofY - 0.01, 0.25);
   headerRail.castShadow = true;
   bodyGroup.add(headerRail);
 
@@ -1274,10 +1280,21 @@ export function createCarMiniCooper(
       roofCanopy.add(bow);
     });
   } else {
-    // Flush tinted panoramic glass panel inset for Sage contrast hardtop
-    const panoGlass = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.018, 0.88), glassTintMat);
-    panoGlass.position.set(0, 0.036, -0.46);
+    // Dual-pane panoramic glass sunroof sitting cleanly ABOVE roofCap crown (ZERO Z-fighting!)
+    const panoFrame = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.018, 0.96), glossBlackMat);
+    panoFrame.position.set(0, 0.046, -0.46);
+    roofCanopy.add(panoFrame);
+
+    const panoGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(0.84, 0.014, 0.88),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.08, metalness: 0.62, transparent: true, opacity: 0.86 })
+    );
+    panoGlass.position.set(0, 0.052, -0.46);
     roofCanopy.add(panoGlass);
+
+    const panoCross = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.016, 0.045), glossBlackMat);
+    panoCross.position.set(0, 0.054, -0.44);
+    roofCanopy.add(panoCross);
   }
 
   // Rear roof spoiler lip & high-mount 3rd brake light
@@ -1409,7 +1426,7 @@ export function createCarMiniCooper(
   trunkPivot.add(rearWings);
 
   // Plates (front on bumper beam cleanly below grille, rear mounted on tailgate!)
-  const plateMat = ctx.addVehiclePlates(bodyGroup, 'MINI-S', [0, 0.315, 1.968], null);
+  const plateMat = ctx.addVehiclePlates(bodyGroup, 'MINI-S', [0, 0.315, 2.065], null);
   const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.026), plateMat);
   rearPlate.position.set(0, -0.245, -0.22);
   trunkPivot.add(rearPlate);
@@ -1453,7 +1470,7 @@ export function createCarMiniCooper(
   });
 
   // --- 10. WIPERS, SHATTER & SMOKE POOLS, MULTI-SPOKE ALLOY WHEELS ---
-  ctx.addWindshieldWipers(bodyGroup, trimDarkMat, beltY + 0.012, 0.81, 1.04);
+  ctx.addWindshieldWipers(bodyGroup, trimDarkMat, beltY + 0.012, 0.73, 1.04);
   ctx.addGlassShatterPool(bodyGroup);
   ctx.addVehicleSmokePool(bodyGroup, 0.72, 1.38);
 

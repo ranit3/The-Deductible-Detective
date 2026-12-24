@@ -4,6 +4,7 @@ import { Clue } from '../logic/types';
 import { CameraViewfinder } from './CameraViewfinder';
 import { CaseBriefingView } from './CaseBriefingView';
 import { CityMapView } from './CityMapView';
+import { DealershipView } from './DealershipView';
 import { DialogueBoxView } from './DialogueBoxView';
 import { InventoryView } from './InventoryView';
 import { MainMenuView } from './MainMenuView';
@@ -40,6 +41,7 @@ export class UIManager {
   public scoreView: ScoreModalView;
   public inventoryView: InventoryView;
   public mainMenuView: MainMenuView;
+  public dealershipView: DealershipView;
 
   // DOM Elements
   private hudPrompt: HTMLElement;
@@ -88,6 +90,7 @@ export class UIManager {
     this.scoreView = new ScoreModalView();
     this.inventoryView = new InventoryView(caseManager);
     this.mainMenuView = new MainMenuView();
+    this.dealershipView = new DealershipView();
 
     this.hudPrompt = document.getElementById('interact-prompt')!;
     this.toastEl = document.getElementById('toastTip')!;
@@ -527,6 +530,25 @@ export class UIManager {
     }
   }
 
+  private sleepOverlayEl: HTMLDivElement | null = null;
+
+  public setSleepOverlay(active: boolean) {
+    if (!this.sleepOverlayEl) {
+      const el = document.createElement('div');
+      el.id = 'house-sleep-overlay';
+      el.style.cssText =
+        'position:fixed;inset:0;pointer-events:none;z-index:18;opacity:0;' +
+        'transition:opacity 1.1s ease;display:flex;align-items:center;justify-content:center;' +
+        'background:radial-gradient(circle at center, rgba(15,23,42,0.28) 0%, rgba(2,6,23,0.82) 100%);' +
+        'color:#e2e8f0;font-family:inherit;font-size:1.1rem;letter-spacing:0.18em;text-transform:uppercase;' +
+        'text-shadow:0 2px 12px rgba(0,0,0,0.85);';
+      el.innerHTML = '<div style="margin-top:26vh;opacity:0.88;">Z z z &nbsp;•&nbsp; Resting</div>';
+      document.body.appendChild(el);
+      this.sleepOverlayEl = el;
+    }
+    this.sleepOverlayEl.style.opacity = active ? '1' : '0';
+  }
+
   public showToast(msg: string) {
     if (!this.toastEl) return;
     this.toastEl.textContent = msg;
@@ -565,7 +587,8 @@ export class UIManager {
       this.notebookView.isOpen ||
       this.cameraView.isOpen ||
       this.dialogueView.isOpen ||
-      this.reportView.isOpen
+      this.reportView.isOpen ||
+      this.dealershipView.isOpen
     );
   }
 }

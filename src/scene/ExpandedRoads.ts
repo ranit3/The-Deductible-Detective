@@ -1,0 +1,342 @@
+import * as THREE from 'three';
+import { Textures } from './Textures';
+import { BoundingBox2D } from './PlayerCharacter';
+
+interface RoundaboutDef {
+  name: string;
+  cx: number;
+  cz: number;
+  innerR: number;
+  outerR: number;
+}
+
+interface CurvedRoadDef {
+  name: string;
+  width: number;
+  samples: number;
+  points: Array<[number, number]>;
+  sampled?: THREE.Vector2[];
+}
+
+/**
+ * EXPANDED ASYMMETRIC ROADWAYS, SWEEPING CURVES & ROUNDABOUTS
+ * Surrounds the existing city core on the flat meadow (x in [-53, 52], z in [-52, 47])
+ * while keeping the Oakridge mountain trailhead (x >= 38.6, z in [19.5, 28.5]) clear.
+ */
+export class ExpandedRoads {
+  private readonly scene: THREE.Scene;
+  public readonly colliders: BoundingBox2D[] = [];
+
+  private readonly roundabouts: RoundaboutDef[] = [
+    { name: 'West Civic Roundabout', cx: -42.5, cz: -6.5, innerR: 3.5, outerR: 10.6 },
+    { name: 'South Harbor Roundabout', cx: 15.7, cz: -42.5, innerR: 3.3, outerR: 10.1 }
+  ];
+
+  private readonly curvedRoads: CurvedRoadDef[] = [
+    {
+      // Wide asymmetric sweeping loop: West Roundabout -> West Sunset -> North Ridge Pkwy -> Oakridge Blvd
+      name: 'West Sunset & North Ridge Pkwy',
+      width: 9.2,
+      samples: 56,
+      points: [
+        [-42.5, -13.0],
+        [-47.5, 2.0],
+        [-46.2, 21.5],
+        [-39.5, 36.5],
+        [-22.5, 41.2],
+        [-1.0, 41.8],
+        [16.5, 39.8],
+        [24.2, 33.5],
+        [25.2, 27.5]
+      ]
+    },
+    {
+      // Wide sweeping southern coastal curve: West Roundabout -> South Bay Drive -> South Harbor Roundabout
+      name: 'South Bay Drive',
+      width: 8.4,
+      samples: 44,
+      points: [
+        [-42.5, -13.0],
+        [-47.2, -24.5],
+        [-42.8, -39.5],
+        [-29.5, -44.2],
+        [-11.0, -44.0],
+        [4.0, -43.0],
+        [12.0, -42.5]
+      ]
+    },
+    {
+      // Medium-wide scenic S-curve: South Harbor Roundabout -> East Riverside Curve -> Main Street East
+      name: 'East Riverside Curve',
+      width: 7.6,
+      samples: 42,
+      points: [
+        [20.5, -42.5],
+        [34.5, -42.8],
+        [44.5, -35.0],
+        [46.2, -20.5],
+        [45.2, -8.5],
+        [36.5, -6.5]
+      ]
+    }
+  ];
+
+  constructor(scene: THREE.Scene) {
+    this.scene = scene;
+    for (const r of this.curvedRoads) {
+      const curve3 = new THREE.CatmullRomCurve3(
+        r.points.map(([x, z]) => new THREE.Vector3(x, 0, z)),
+        false,
+        'catmullrom',
+        0.45
+      );
+      r.sampled = curve3.getPoints(r.samples).map(p => new THREE.Vector2(p.x, p.z));
+    }
+    this.buildMeshes();
+  }
+
+  /**
+   * Returns exact road (0.03m), curb/island edge (0.10m), or island turf (0.11m),
+   * or null if outside all expanded roads and roundabouts.
+   */
+  public getGroundHeight(x: number, z: number): number | null {
+    // 1. Roundabouts (check ring asphalt first so approach roads connect seamlessly)
+    for (const rb of this.roundabouts) {
+      const d = Math.hypot(x - rb.cx, z - rb.cz);
+      if (d <= rb.outerR && d >= rb.innerR) return 0.03;
+      if (d < rb.innerR && d >= rb.innerR - 0.55) return 0.10;
+      if (d < rb.innerR - 0.55) return 0.11;
+      if (d > rb.outerR && d <= rb.outerR + 0.85) return 0.10;
+    }
+
+    // 2. Curved roadways (check distance to sampled polyline)
+    let onCurb = false;
+    for (const road of this.curvedRoads) {
+      const pts = road.sampled;
+      if (!pts || pts.length < 2) continue;
+      const hw = road.width * 0.5;
+      const curbW = hw + 0.85;
+      const curbSq = curbW * curbW;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const ax = pts[i].x;
+        const az = pts[i].y;
+        const bx = pts[i + 1].x;
+        const bz = pts[i + 1].y;
+        const abx = bx - ax;
+        const abz = bz - az;
+        const lenSq = abx * abx + abz * abz;
+        if (lenSq < 1e-6) continue;
+        let t = ((x - ax) * abx + (z - az) * abz) / lenSq;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+        const dx = x - (ax + abx * t);
+        const dz = z - (az + abz * t);
+        const dSq = dx * dx + dz * dz;
+        if (dSq <= hw * hw) return 0.03;
+        if (dSq <= curbSq) onCurb = true;
+      }
+    }
+    return onCurb ? 0.10 : null;
+  }
+
+  private buildMeshes() {
+    const asphaltMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFFFF,
+      map: Textures.createAsphaltTexture(0.24, 0.24),
+      roughness: 0.88,
+      metalness: 0.04,
+      side: THREE.DoubleSide
+    });
+    const curbMat = new THREE.MeshStandardMaterial({
+      color: 0xCBD5E1,
+      roughness: 0.78,
+      side: THREE.DoubleSide
+    });
+    const islandGrassMat = new THREE.MeshStandardMaterial({
+      color: 0xe2f0c8,
+      map: Textures.createGrassTexture(3, 3),
+      bumpMap: Textures.createGrassBumpTexture(3, 3),
+      bumpScale: 0.06,
+      roughness: 0.92
+    });
+    const yellowMat = new THREE.MeshBasicMaterial({ color: 0xFACC15 });
+    const whiteMat = new THREE.MeshBasicMaterial({ color: 0xF8FAFC });
+
+    // Build curved roads using flat extruded ribbon BufferGeometries
+    for (const road of this.curvedRoads) {
+      const pts = road.sampled!;
+      this.buildRibbon(pts, road.width, 0.032, asphaltMat);
+      this.buildRibbon(pts, road.width + 1.5, 0.018, curbMat, false);
+
+      // Dashed yellow centerline + crisp white outer edge lines
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const dx = b.x - a.x;
+        const dz = b.y - a.y;
+        const segLen = Math.hypot(dx, dz);
+        if (segLen < 0.05) continue;
+        const angle = Math.atan2(dx, dz);
+        const nx = -dz / segLen;
+        const nz = dx / segLen;
+        const mx = (a.x + b.x) * 0.5;
+        const mz = (a.y + b.y) * 0.5;
+
+        // Dashed yellow centerline every other segment
+        if (i % 2 === 0) {
+          const dash = new THREE.Mesh(
+            new THREE.BoxGeometry(0.16, 0.008, segLen * 0.72),
+            yellowMat
+          );
+          dash.position.set(mx, 0.039, mz);
+          dash.rotation.y = angle;
+          this.scene.add(dash);
+        }
+
+        // White shoulder lines
+        const edgeOffset = road.width * 0.5 - 0.35;
+        for (const side of [-1, 1]) {
+          const stripe = new THREE.Mesh(
+            new THREE.BoxGeometry(0.14, 0.008, segLen * 1.04),
+            whiteMat
+          );
+          stripe.position.set(mx + nx * side * edgeOffset, 0.039, mz + nz * side * edgeOffset);
+          stripe.rotation.y = angle;
+          this.scene.add(stripe);
+        }
+      }
+    }
+
+    // Build Roundabouts with landscaped green central islands & stone planter curbs
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5C4033, roughness: 0.9 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x2F855A, roughness: 0.85 });
+
+    for (const rb of this.roundabouts) {
+      // Circulating asphalt ring
+      const ringGeo = new THREE.RingGeometry(rb.innerR, rb.outerR, 48);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMesh = new THREE.Mesh(ringGeo, asphaltMat);
+      ringMesh.position.set(rb.cx, 0.034, rb.cz);
+      ringMesh.receiveShadow = true;
+      this.scene.add(ringMesh);
+
+      // Outer concrete shoulder ring
+      const outerCurbGeo = new THREE.RingGeometry(rb.outerR - 0.05, rb.outerR + 0.85, 48);
+      outerCurbGeo.rotateX(-Math.PI / 2);
+      const outerCurb = new THREE.Mesh(outerCurbGeo, curbMat);
+      outerCurb.position.set(rb.cx, 0.025, rb.cz);
+      outerCurb.receiveShadow = true;
+      this.scene.add(outerCurb);
+
+      // Inner concrete island curb ring
+      const innerCurbGeo = new THREE.RingGeometry(rb.innerR - 0.55, rb.innerR + 0.05, 40);
+      innerCurbGeo.rotateX(-Math.PI / 2);
+      const innerCurb = new THREE.Mesh(innerCurbGeo, curbMat);
+      innerCurb.position.set(rb.cx, 0.095, rb.cz);
+      innerCurb.receiveShadow = true;
+      this.scene.add(innerCurb);
+
+      // Raised cylindrical island base
+      const island = new THREE.Mesh(
+        new THREE.CylinderGeometry(rb.innerR - 0.55, rb.innerR - 0.45, 0.14, 36),
+        islandGrassMat
+      );
+      island.position.set(rb.cx, 0.05, rb.cz);
+      island.receiveShadow = true;
+      this.scene.add(island);
+
+      // Dashed white circulating lane divider inside roundabout
+      const midR = (rb.innerR + rb.outerR) * 0.5;
+      const dashCount = 18;
+      for (let i = 0; i < dashCount; i++) {
+        const theta = (i / dashCount) * Math.PI * 2;
+        const dash = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.008, 1.05), whiteMat);
+        dash.position.set(rb.cx + Math.cos(theta) * midR, 0.041, rb.cz + Math.sin(theta) * midR);
+        dash.rotation.y = -theta;
+        this.scene.add(dash);
+      }
+
+      // Decorative centerpiece tree on the island (solid narrow trunk collider)
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.30, 1.9, 10), trunkMat);
+      trunk.position.set(rb.cx, 1.05, rb.cz);
+      trunk.castShadow = true;
+      this.scene.add(trunk);
+
+      const canopy1 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.45, 1), leafMat);
+      canopy1.position.set(rb.cx, 2.55, rb.cz);
+      canopy1.scale.set(1.05, 0.85, 1.05);
+      canopy1.castShadow = true;
+      this.scene.add(canopy1);
+
+      const canopy2 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.05, 1), leafMat);
+      canopy2.position.set(rb.cx, 3.35, rb.cz);
+      canopy2.castShadow = true;
+      this.scene.add(canopy2);
+
+      // Low perimeter shrub ring inside island (visual landmark, never blocks circulating cars)
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const shrub = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), leafMat);
+        shrub.position.set(rb.cx + Math.cos(a) * (rb.innerR - 1.3), 0.32, rb.cz + Math.sin(a) * (rb.innerR - 1.3));
+        shrub.scale.set(1.2, 0.72, 1.2);
+        this.scene.add(shrub);
+      }
+
+      this.colliders.push({
+        minX: rb.cx - 0.55,
+        maxX: rb.cx + 0.55,
+        minZ: rb.cz - 0.55,
+        maxZ: rb.cz + 0.55,
+        minY: 0,
+        maxY: 3.8
+      });
+    }
+  }
+
+  private buildRibbon(
+    pts: THREE.Vector2[],
+    width: number,
+    yTop: number,
+    material: THREE.Material,
+    castReceive: boolean = true
+  ) {
+    const hw = width * 0.5;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    let accLen = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(pts.length - 1, i + 1)];
+      const tx = next.x - prev.x;
+      const tz = next.y - prev.y;
+      const tLen = Math.hypot(tx, tz) || 1;
+      const nx = -tz / tLen;
+      const nz = tx / tLen;
+
+      if (i > 0) accLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+
+      positions.push(
+        pts[i].x - nx * hw, yTop, pts[i].y - nz * hw,
+        pts[i].x + nx * hw, yTop, pts[i].y + nz * hw
+      );
+      uvs.push(0, accLen * 0.25, width * 0.25, accLen * 0.25);
+
+      if (i < pts.length - 1) {
+        const b = i * 2;
+        indices.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.receiveShadow = castReceive;
+    this.scene.add(mesh);
+  }
+}

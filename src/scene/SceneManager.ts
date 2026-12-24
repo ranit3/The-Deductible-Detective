@@ -3,6 +3,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Clue } from '../logic/types';
 import { ClueMarkers } from './ClueMarkers';
 import { Environment } from './Environment';
+import type { DealershipVehicleSpec } from './CarDealership';
+import type { HouseInteractTarget, HouseSeat } from './HawthorneHouse';
 import { NPCClaimant } from './NPCClaimant';
 import { PlayerCharacter, BoundingBox2D } from './PlayerCharacter';
 import { InteractionRaycaster, RaycastHitInfo } from './InteractionRaycaster';
@@ -65,10 +67,12 @@ export class SceneManager {
   private dustPoints: THREE.Points | null = null;
   private sunLight!: THREE.DirectionalLight;
   private combinedPlayerColliders: BoundingBox2D[] = [];
-  private currentBuildingZone: 'bakery' | 'garage' | null = null;
+  private currentBuildingZone: 'bakery' | 'garage' | 'house' | 'dealership' | null = null;
   private centerRaycaster = new THREE.Raycaster();
   private readonly animateBound = this.animate.bind(this);
   private readonly groundHeightFn = (x: number, z: number, currentY?: number) => this.environment.getGroundHeight(x, z, currentY);
+  private readonly carGroundHeightFn = (x: number, z: number, currentY?: number) =>
+    this.environment.getGroundHeight(x, z, currentY) + this.walkingNPCs.getDownedBodyBumpHeight(x, z);
   private readonly offroadFn = (x: number, z: number) => this.environment.isOffroadSurface(x, z);
   public activeCar: DrivableCar | null = null;
   private pickingUpBike: DrivableCar | null = null;
@@ -94,6 +98,9 @@ export class SceneManager {
   public onNearClue: ((clue: Clue | null) => void) | null = null;
   public onNearNPC: ((isNear: boolean, npcName: string) => void) | null = null;
   public onNearCar: ((car: DrivableCar | null) => void) | null = null;
+  public onNearHouseAction: ((target: HouseInteractTarget | null, activeSeat: HouseSeat | null) => void) | null = null;
+  public onNearDealershipDesk: ((isNear: boolean) => void) | null = null;
+  public activeHouseSeat: HouseSeat | null = null;
   public onDrivingUpdate: ((car: DrivableCar | null, speedKmh: number) => void) | null = null;
   public onCarCrash: ((car: DrivableCar, intensity: number, damageAdded: number, otherCar?: DrivableCar) => void) | null = null;
   public onCarGlassDamage: ((car: DrivableCar, zone: GlassZone, state: GlassState) => void) | null = null;
@@ -103,6 +110,8 @@ export class SceneManager {
   public onCameraAimUpdate: ((clue: Clue | null) => void) | null = null;
   public onBuildingTransition: ((buildingName: string, entering: boolean) => void) | null = null;
   public onShotFired: ((result: ShotResult) => void) | null = null;
+  public onMeleeAction: ((kind: 'punch' | 'kick', hitNpcName: string | null, knockedDown: boolean, killed: boolean, retaliating: boolean) => void) | null = null;
+  public onPlayerHitByNpc: ((npcName: string, kind: 'punch' | 'kick') => void) | null = null;
   public onPistolReloaded: (() => void) | null = null;
   public onAimStateChange: ((aiming: boolean, spreadPx: number) => void) | null = null;
   public isAimingPistol: boolean = false;
@@ -179,6 +188,11 @@ export class SceneManager {
     });
     this.claimantNPC = new NPCClaimant(this.scene);
     this.walkingNPCs = new WalkingNPCManager(this.scene);
+    this.walkingNPCs.onNpcMeleeHit = (npc, kind, dirX, dirZ) => {
+      if (this.activeCar || this.isMenuCameraActive) return;
+      this.player.applyIncomingHit(dirX, dirZ, kind === 'kick' ? 2.4 : 1.5);
+      this.onPlayerHitByNpc?.(npc.config.name, kind);
+    };
     this.pistolSystem = new PistolSystem(this.scene);
     this.driftEffects = new DriftEffects(this.scene);
     this.clueMarkers = new ClueMarkers(this.scene);
@@ -471,7 +485,8 @@ export class SceneManager {
       this._muzzlePos,
       this.walkingNPCs,
       cars,
-      this.groundHeightFn
+      this.groundHeightFn,
+      this.environment.town?.fences
     );
 
     if (result.fired) {
@@ -486,8 +501,45 @@ export class SceneManager {
     return result;
   }
 
+  public performMeleeAttack(kind: 'punch' | 'kick'): boolean {
+    if (this.player.isPistolEquipped || this.activeCar || this.isMenuCameraActive) return false;
+    const triggered = kind === 'kick' ? this.player.triggerKick() : Boolean(this.player.triggerPunch());
+    if (!triggered) return false;
+
+    const fwd = this.player.getForwardDirection();
+    const reach = kind === 'kick' ? 2.15 : 1.85;
+    let bestNpc: ReturnType<WalkingNPCManager['getNpcById']> = undefined;
+    let bestDist = reach;
+
+    for (let i = 0; i < this.walkingNPCs.npcs.length; i++) {
+      const npc = this.walkingNPCs.npcs[i];
+      const dx = npc.position.x - this.player.position.x;
+      const dz = npc.position.z - this.player.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > reach || dist < 0.01) continue;
+      const dot = (dx * fwd.x + dz * fwd.z) / dist;
+      if (dot > 0.15 && dist < bestDist) {
+        bestDist = dist;
+        bestNpc = npc;
+      }
+    }
+
+    if (bestNpc) {
+      const dx = bestNpc.position.x - this.player.position.x;
+      const dz = bestNpc.position.z - this.player.position.z;
+      const res = bestNpc.applyMeleeHit(dx, dz, kind);
+      this.onMeleeAction?.(kind, res.hit ? bestNpc.config.name : null, res.knockedDown, res.killed, res.retaliating);
+    } else {
+      this.onMeleeAction?.(kind, null, false, false, false);
+    }
+    return true;
+  }
+
   private bindPistolClickEvents() {
-    this.renderer.domElement.addEventListener('pointerdown', (e: PointerEvent) => {
+    // Use mousedown/mouseup instead of pointerdown/pointerup: per the W3C Pointer Events
+    // spec, pressing a second button (LMB shoot) while holding another (RMB aim) does NOT
+    // fire pointerdown/pointerup for the second button on the same mouse pointer.
+    this.renderer.domElement.addEventListener('mousedown', (e: MouseEvent) => {
       if (e.button === 2 && !this.isMenuCameraActive) {
         if (this.player.isPistolEquipped && !this.activeCar && this.canLockPointer()) {
           this.setAimingPistol(true);
@@ -495,9 +547,11 @@ export class SceneManager {
         return;
       }
       if (e.button === 0 && !this.isMenuCameraActive) {
-        if (this.isPointerLocked) {
+        if (this.isPointerLocked || this.isAimingPistol) {
           if (this.player.isPistolEquipped && !this.activeCar) {
             this.firePistol();
+          } else if (!this.activeCar && !this.isMenuCameraActive) {
+            this.performMeleeAttack('punch');
           }
           return;
         }
@@ -508,20 +562,24 @@ export class SceneManager {
             // Ignore pointer lock rejection in restricted environments
           }
         }
-        if (this.player.isPistolEquipped && !this.activeCar) {
+        if (!this.activeCar) {
           this.shotClickStart = { x: e.clientX, y: e.clientY, active: true };
         }
       }
     });
-    window.addEventListener('pointerup', (e: PointerEvent) => {
+    window.addEventListener('mouseup', (e: MouseEvent) => {
       if (e.button === 2 && this.isAimingPistol) {
         this.setAimingPistol(false);
       }
       if (e.button === 0 && this.shotClickStart.active) {
         this.shotClickStart.active = false;
         const dist = Math.hypot(e.clientX - this.shotClickStart.x, e.clientY - this.shotClickStart.y);
-        if (dist < 6 && this.player.isPistolEquipped && !this.activeCar && !this.isMenuCameraActive) {
-          this.firePistol();
+        if (dist < 6 && !this.activeCar && !this.isMenuCameraActive) {
+          if (this.player.isPistolEquipped) {
+            this.firePistol();
+          } else {
+            this.performMeleeAttack('punch');
+          }
         }
       }
     });
@@ -679,7 +737,7 @@ export class SceneManager {
   /**
    * Enters the nearest drivable car or exits the currently occupied car onto the driver's side.
    */
-  public toggleEnterExitCar(): { action: 'entered' | 'exited' | 'none'; car: DrivableCar | null } {
+  public toggleEnterExitCar(): { action: 'entered' | 'exited' | 'locked' | 'none'; car: DrivableCar | null } {
     if (this.pickingUpBike || this.mountingBike || this.dismountingBike || this.enteringCar || this.exitingCar) {
       return { action: 'none', car: null };
     }
@@ -734,6 +792,13 @@ export class SceneManager {
     const nearCar = this.findNearestCar();
     if (!nearCar) {
       return { action: 'none', car: null };
+    }
+    if (nearCar.isDisplayLocked) {
+      return { action: 'locked', car: nearCar };
+    }
+    if (this.activeHouseSeat) {
+      this.activeHouseSeat = null;
+      this.player.exitHousePose();
     }
 
     if (nearCar.isTwoWheeler() && nearCar.isFallen) {
@@ -816,7 +881,7 @@ export class SceneManager {
       this.camera.lookAt(lookX, 2.2, lookZ);
 
       for (let i = 0; i < cars.length; i++) {
-        cars[i].update(delta, this.environment.colliders, this.groundHeightFn, cars, this.offroadFn);
+        cars[i].update(delta, this.environment.colliders, this.carGroundHeightFn, cars, this.offroadFn);
         cars[i].setShadowsEnabled(true);
       }
       this.driftEffects.update(delta, cars);
@@ -836,7 +901,7 @@ export class SceneManager {
 
     // 1. Update Drivable Vehicles in Town (zero per-frame array/closure allocation)
     for (let i = 0; i < cars.length; i++) {
-      cars[i].update(delta, this.environment.colliders, this.groundHeightFn, cars, this.offroadFn);
+      cars[i].update(delta, this.environment.colliders, this.carGroundHeightFn, cars, this.offroadFn);
     }
     this.driftEffects.update(delta, cars);
 
@@ -1003,7 +1068,27 @@ export class SceneManager {
         }
       }
     } else if (this.activeCar) {
-      if (this.activeCar.isTwoWheeler()) {
+      if (this.activeCar.isTwoWheeler() && this.activeCar.isFallen) {
+        // Automatically eject rider when a motorcycle crashes/falls — must pick it up ([E]) to ride again
+        const fallenBike = this.activeCar;
+        const side = fallenBike.getFallSide() || -1;
+        const rightX = Math.cos(fallenBike.heading);
+        const rightZ = -Math.sin(fallenBike.heading);
+        const ejectX = fallenBike.position.x + rightX * (-side) * 0.95;
+        const ejectZ = fallenBike.position.z + rightZ * (-side) * 0.95;
+        const ejectY = this.environment.getGroundHeight(ejectX, ejectZ, fallenBike.position.y);
+
+        fallenBike.setOccupied(false, false);
+        this.player.setMotorcycleRidePose(false);
+        this.player.setPosition(ejectX, ejectY, ejectZ);
+        this.player.group.visible = true;
+        this.activeCar = null;
+        this.isFPP = false;
+        this.player.setFirstPerson(false);
+        this.orbitControls.enabled = true;
+        if (this.onDrivingUpdate) this.onDrivingUpdate(null, 0);
+        if (this.onNearCar) this.onNearCar(this.findNearestCar());
+      } else if (this.activeCar.isTwoWheeler()) {
         this.player.group.visible = !this.isFPP;
         this.player.setMotorcycleRidePose(
           true,
@@ -1015,11 +1100,13 @@ export class SceneManager {
           this.activeCar.group,
           this.activeCar.bodyType === 'sportbike' ? 'sportbike' : 'scrambler'
         );
+        if (this.onNearCar) this.onNearCar(null);
+        if (this.onDrivingUpdate) this.onDrivingUpdate(this.activeCar, this.activeCar.getSpeedKmh());
       } else {
         this.player.position.copy(this.activeCar.position);
+        if (this.onNearCar) this.onNearCar(null);
+        if (this.onDrivingUpdate) this.onDrivingUpdate(this.activeCar, this.activeCar.getSpeedKmh());
       }
-      if (this.onNearCar) this.onNearCar(null);
-      if (this.onDrivingUpdate) this.onDrivingUpdate(this.activeCar, this.activeCar.getSpeedKmh());
     } else {
       // Reuse pre-allocated collider buffer (zero per-frame array/object allocation)
       this.combinedPlayerColliders.length = 0;
@@ -1031,8 +1118,30 @@ export class SceneManager {
         this.combinedPlayerColliders.push(cars[i].getCollider());
       }
       this.walkingNPCs.appendColliders(this.combinedPlayerColliders);
-      this.player.update(delta, this.camera, this.combinedPlayerColliders, true, this.groundHeightFn);
-      if (this.onNearCar) this.onNearCar(this.findNearestCar());
+      if (this.activeHouseSeat) {
+        this.player.updateHousePose(delta);
+        if (this.onNearCar) this.onNearCar(null);
+      } else {
+        this.player.update(delta, this.camera, this.combinedPlayerColliders, true, this.groundHeightFn);
+        if (this.onNearCar) this.onNearCar(this.findNearestCar());
+      }
+      if (this.onNearHouseAction) {
+        const houseTarget = this.activeHouseSeat
+          ? null
+          : (this.environment.town?.house?.findNearestInteractable(this.player.position) ?? null);
+        this.onNearHouseAction(houseTarget, this.activeHouseSeat);
+      }
+      if (this.onNearDealershipDesk) {
+        const nearDesk = !this.activeHouseSeat && Boolean(this.environment.town?.dealership?.isNearReceptionDesk(this.player.position));
+        this.onNearDealershipDesk(nearDesk);
+      }
+    }
+
+    if (this.activeCar && this.onNearHouseAction) {
+      this.onNearHouseAction(null, null);
+    }
+    if (this.activeCar && this.onNearDealershipDesk) {
+      this.onNearDealershipDesk(false);
     }
 
     // 3. Dynamic Adaptive Camera & Spatial Chunk/Interior Streaming
@@ -1063,16 +1172,39 @@ export class SceneManager {
       focusPos.z > gb.minZ + 0.1 && focusPos.z < gb.maxZ &&
       focusPos.y < 2.5
     );
-    const nextZone: 'bakery' | 'garage' | null = inBakeryDoor ? 'bakery' : (inGarageDoor ? 'garage' : null);
+    const hb = this.environment.town?.house?.bounds;
+    const inHouseDoor = Boolean(
+      hb && (
+        (focusPos.x > hb.minX + 0.1 && focusPos.x < hb.maxX - 0.1 &&
+          focusPos.z > hb.minZ + 0.1 && focusPos.z < hb.maxZ - 0.05 &&
+          focusPos.y < 5.7) ||
+        (focusPos.x > hb.garageMinX + 0.1 && focusPos.x < hb.garageMaxX - 0.05 &&
+          focusPos.z > hb.garageMinZ + 0.1 && focusPos.z < hb.garageMaxZ - 0.05 &&
+          focusPos.y < 3.0)
+      )
+    );
+    const db = this.environment.town?.dealership?.bounds;
+    const inDealershipDoor = Boolean(
+      db &&
+      focusPos.x > db.minX + 0.1 && focusPos.x < db.maxX - 0.1 &&
+      focusPos.z > db.minZ + 0.1 && focusPos.z < db.maxZ &&
+      focusPos.y < 3.5
+    );
+    const nextZone: 'bakery' | 'garage' | 'house' | 'dealership' | null = inBakeryDoor
+      ? 'bakery'
+      : (inGarageDoor ? 'garage' : (inHouseDoor ? 'house' : (inDealershipDoor ? 'dealership' : null)));
     this.player.setInvestigationToolsActive(!this.activeCar && nextZone === 'bakery');
     if (nextZone !== this.currentBuildingZone) {
+      const zoneLabel = (z: 'bakery' | 'garage' | 'house' | 'dealership') =>
+        z === 'bakery'
+          ? 'Le Croissant Doré Bakery'
+          : (z === 'garage'
+            ? 'Apex Auto Garage'
+            : (z === 'dealership' ? 'Auto Gallery Dealership' : 'Hawthorne Residence'));
       if (nextZone !== null && this.onBuildingTransition) {
-        this.onBuildingTransition(nextZone === 'bakery' ? 'Le Croissant Doré Bakery' : 'Apex Auto Garage', true);
+        this.onBuildingTransition(zoneLabel(nextZone), true);
       } else if (this.currentBuildingZone !== null && this.onBuildingTransition) {
-        this.onBuildingTransition(
-          this.currentBuildingZone === 'bakery' ? 'Le Croissant Doré Bakery' : 'Apex Auto Garage',
-          false
-        );
+        this.onBuildingTransition(zoneLabel(this.currentBuildingZone), false);
       }
       this.currentBuildingZone = nextZone;
     }
@@ -1125,6 +1257,112 @@ export class SceneManager {
 
     // 7. Render
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /**
+   * Executes the nearest Hawthorne Residence door toggle, sit, sleep, or stand/wake action via [E].
+   */
+  public triggerHouseInteraction(): { kind: 'door' | 'sit' | 'sleep' | 'stand' | 'wake'; label: string; isOpen?: boolean } | null {
+    if (this.activeCar) return null;
+
+    if (this.activeHouseSeat) {
+      const prev = this.activeHouseSeat;
+      this.activeHouseSeat = null;
+      this.player.exitHousePose(prev.exitPos);
+      if (this.onNearHouseAction) {
+        this.onNearHouseAction(
+          this.environment.town?.house?.findNearestInteractable(this.player.position) ?? null,
+          null
+        );
+      }
+      return { kind: prev.kind === 'sleep' ? 'wake' : 'stand', label: prev.label };
+    }
+
+    const house = this.environment.town?.house;
+    if (!house) return null;
+    const target = house.findNearestInteractable(this.player.position);
+    if (!target) return null;
+
+    if (target.type === 'door') {
+      const res = house.toggleDoor(target.id);
+      if (!res) return null;
+      if (this.onNearHouseAction) {
+        this.onNearHouseAction({ ...target, isOpen: res.isOpen }, null);
+      }
+      return { kind: 'door', label: res.label, isOpen: res.isOpen };
+    }
+
+    this.activeHouseSeat = target.seat;
+    this.player.enterHousePose(
+      target.seat.kind,
+      target.seat.pos,
+      target.seat.yaw,
+      target.seat.floorY,
+      target.seat.seatHeight
+    );
+    if (this.isFPP) {
+      this.fppYaw = target.seat.yaw + Math.PI;
+      this.fppPitch = target.seat.kind === 'sleep' ? 0.55 : -0.05;
+    }
+    if (this.onNearHouseAction) {
+      this.onNearHouseAction(null, target.seat);
+    }
+    return { kind: target.type, label: target.label };
+  }
+
+  /**
+   * Purchases a vehicle from the Auto Gallery reception desk, spawns it unlocked on South Bay Drive,
+   * and places the player immediately inside driving it!
+   */
+  public buyAndSpawnDealershipCar(spec: DealershipVehicleSpec): DrivableCar | null {
+    const dealer = this.environment.town?.dealership;
+    if (!dealer) return null;
+
+    if (this.activeHouseSeat) {
+      this.activeHouseSeat = null;
+      this.player.exitHousePose();
+    }
+    this.enteringCar = null;
+    this.exitingCar = null;
+    this.mountingBike = null;
+    this.dismountingBike = null;
+
+    const car = dealer.spawnPurchasedVehicle(spec);
+    this.environment.town.cars.push(car);
+
+    const isMoto = car.isTwoWheeler();
+    car.setOccupied(true, !isMoto);
+    this.activeCar = car;
+    this.lastCarHeading = car.heading;
+    this.player.position.copy(car.position);
+    this.player.setPistolEquipped(false);
+
+    if (this.cameraModePreference === 'fpp') {
+      this.isFPP = true;
+      this.fppYaw = car.heading + Math.PI;
+      this.fppPitch = -0.04;
+      this.player.setFirstPerson(true);
+      this.player.group.visible = false;
+      this.orbitControls.enabled = false;
+    } else {
+      this.isFPP = false;
+      this.player.setFirstPerson(false);
+      this.player.group.visible = isMoto;
+      this.orbitControls.enabled = true;
+      // Place chase camera cleanly behind the newly spawned vehicle facing East down South Bay Drive
+      this.orbitControls.target.set(car.position.x, car.position.y + 1.35, car.position.z);
+      this.camera.position.set(car.position.x - 8.2, car.position.y + 3.4, car.position.z);
+      this.camera.lookAt(this.orbitControls.target);
+    }
+
+    if (this.onNearCar) this.onNearCar(null);
+    if (this.onNearDealershipDesk) this.onNearDealershipDesk(false);
+    if (this.onDrivingUpdate) this.onDrivingUpdate(car, 0);
+    return car;
+  }
+
+  public isHouseSleeping(): boolean {
+    return this.activeHouseSeat?.kind === 'sleep';
   }
 
   private bindFPPEvents() {
@@ -1250,6 +1488,42 @@ export class SceneManager {
       this.player.position.y < 2.5;
     this.environment.town?.garage?.setCutaway(isInsideGarage && this.cameraModePreference === 'tpp');
 
+    const hb = this.environment.town?.house?.bounds;
+    const isInsideMainHouse =
+      Boolean(hb) &&
+      !this.activeCar &&
+      this.player.position.x > hb!.minX &&
+      this.player.position.x < hb!.maxX &&
+      this.player.position.z > hb!.minZ &&
+      this.player.position.z < hb!.maxZ &&
+      this.player.position.y < 5.7;
+    const isInsideHouseGarage =
+      Boolean(hb) &&
+      !this.activeCar &&
+      this.player.position.x > hb!.garageMinX &&
+      this.player.position.x < hb!.garageMaxX &&
+      this.player.position.z > hb!.garageMinZ &&
+      this.player.position.z < hb!.garageMaxZ &&
+      this.player.position.y < 3.0;
+    if (isInsideMainHouse && this.cameraModePreference === 'tpp') {
+      this.environment.town?.house?.setCutaway(this.player.position.y >= 2.25 ? 'floor2' : 'floor1');
+    } else if (isInsideHouseGarage && this.cameraModePreference === 'tpp') {
+      this.environment.town?.house?.setCutaway('garage');
+    } else {
+      this.environment.town?.house?.setCutaway('none');
+    }
+
+    const db = this.environment.town?.dealership?.bounds;
+    const isInsideDealership =
+      Boolean(db) &&
+      !this.activeCar &&
+      this.player.position.x > db!.minX &&
+      this.player.position.x < db!.maxX &&
+      this.player.position.z > db!.minZ &&
+      this.player.position.z < db!.maxZ &&
+      this.player.position.y < 3.5;
+    this.environment.town?.dealership?.setCutaway(isInsideDealership && this.cameraModePreference === 'tpp');
+
     // Smoothly blend GTA ADS camera zoom & recoil crosshair spread
     if (this.isAimingPistol && (!this.player.isPistolEquipped || this.activeCar || this.isMenuCameraActive || !this.canLockPointer())) {
       this.setAimingPistol(false);
@@ -1293,6 +1567,14 @@ export class SceneManager {
           car.position.x + headX * c + headZ * s,
           car.position.y + headY,
           car.position.z - headX * s + headZ * c
+        );
+      } else if (this.activeHouseSeat) {
+        const s = this.activeHouseSeat;
+        const eyeY = s.kind === 'sleep' ? s.seatHeight + 0.24 : s.seatHeight + 0.62;
+        this.camera.position.set(
+          this.player.position.x,
+          s.floorY + eyeY,
+          this.player.position.z
         );
       } else {
         const eyeHeight = 1.44;

@@ -367,10 +367,13 @@ export class MountainOffroad {
         micro * (0.35 + eastRamp * 0.85)
       );
 
-    // Keep immediate city fringe meadow flat & natural
+    // Keep immediate city fringe meadow & Auto Gallery dealership terrace flat & natural
     if (insideCityBox) {
       const sink = smoothstep(0.0, 3.5, Math.min(cityDistX, Math.max(0, -cityDistZ)));
       rawH = rawH * (1 - sink) - 0.28 * sink;
+    }
+    if (x > -17.5 && x < 7.5 && z > -66.0 && z < -48.0) {
+      rawH = -0.04;
     }
 
     // 3. Carve Mountain Creek Canyon Gorge

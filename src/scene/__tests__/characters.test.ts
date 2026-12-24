@@ -1459,13 +1459,13 @@ for (const id of footpathIds) {
   }
 }
 const npcManager = new WalkingNPCManager(scene);
-if (npcManager.npcs.length !== 3) {
-  throw new Error(`Expected 3 walking NPCs, got ${npcManager.npcs.length}`);
+if (npcManager.npcs.length < 8) {
+  throw new Error(`Expected at least 8 walking NPCs, got ${npcManager.npcs.length}`);
 }
 const npcCols: any[] = [];
 npcManager.appendColliders(npcCols);
-if (npcCols.length !== 3) {
-  throw new Error(`Expected 3 solid NPC colliders, got ${npcCols.length}`);
+if (npcCols.length < 8) {
+  throw new Error(`Expected at least 8 solid NPC colliders, got ${npcCols.length}`);
 }
 const startPositions = npcManager.npcs.map(n => n.position.clone());
 for (let f = 0; f < 45; f++) {
@@ -1928,5 +1928,30 @@ if (!testNpcHit.isDowned || testNpcHit.injuryState !== 'knocked_out' || testNpcH
   throw new Error(`Expected high-speed car hit to launch & KO NPC! isDowned=${testNpcHit.isDowned}, state=${testNpcHit.injuryState}, radius=${testNpcHit.radius}, peakY=${peakNpcY.toFixed(2)}`);
 }
 console.log(`✓ Vehicle knockdown & NPC injury physics verified: bike suspRoll=${testTargetBike.suspRoll.toFixed(2)} rad, high-hit style=${testNpcHit.hitStyle}, peakY=${peakNpcY.toFixed(2)}m, medium-hit recovered limping.`);
+
+// Verify melee punch/kick animations, expanded 8-NPC crowd, and NPC fight-back retaliation AI
+if (npcTestManager.npcs.length < 8) {
+  throw new Error(`Expected expanded city crowd (>= 8 NPCs), got ${npcTestManager.npcs.length}`);
+}
+const fighterNpc = npcTestManager.npcs.find(n => n.config.personality === 'fight')!;
+if (!fighterNpc) {
+  throw new Error('Expected at least one fight-back NPC personality');
+}
+const punchAnim = player.triggerPunch();
+if (!punchAnim) throw new Error('Expected player.triggerPunch() to start punch animation');
+player.meleeType = 'none';
+const meleeRes1 = fighterNpc.applyMeleeHit(0, 1, 'punch');
+if (!meleeRes1.hit || meleeRes1.remainingHealth >= 100 || !fighterNpc.isFightingBack) {
+  throw new Error(`Expected punch to injure fighter NPC & trigger fight-back! hit=${meleeRes1.hit}, retaliating=${fighterNpc.isFightingBack}`);
+}
+let npcRetaliated = false;
+const fakePlayerPos = new THREE.Vector3(fighterNpc.position.x + 0.9, fighterNpc.position.y, fighterNpc.position.z);
+for (let i = 0; i < 65; i++) {
+  fighterNpc.update(0.03, () => 0.03, undefined, undefined, undefined, fakePlayerPos, () => { npcRetaliated = true; });
+}
+if (!npcRetaliated) {
+  throw new Error('Expected fighter NPC to retaliate with a punch/kick back at player');
+}
+console.log(`✓ Melee punch/kick combat verified: ${npcTestManager.npcs.length} city NPCs, fighter ${fighterNpc.config.name} injured & retaliated.`);
 
 console.log('--- ALL CHARACTER LOCOMOTION & VISUALS TESTS PASSED SUCCESSFULLY! ---');

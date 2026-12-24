@@ -83,18 +83,70 @@ export class Textures {
   }
 
   public static createSidewalkTexture(rx: number = 8, ry: number = 1): THREE.CanvasTexture | null {
-    return this.makeCanvas('sidewalk', 256, 256, (ctx) => {
-      ctx.fillStyle = '#CBD5E1';
-      ctx.fillRect(0, 0, 256, 256);
-      for (let i = 0; i < 350; i++) {
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.18)' : 'rgba(100,116,139,0.14)';
-        ctx.fillRect((i * 53) % 256, (i * 97) % 256, 3, 3);
+    return this.makeCanvas('sidewalk_v2', 512, 512, (ctx, w, h) => {
+      // Base weathered concrete tone with subtle slab-to-slab tonal variation
+      const slabs = [
+        [0, 0, '#CDD4DC'],
+        [256, 0, '#C5CDD6'],
+        [0, 256, '#C8D0D9'],
+        [256, 256, '#D1D7DF']
+      ] as const;
+      for (const [sx, sy, hex] of slabs) {
+        ctx.fillStyle = hex;
+        ctx.fillRect(sx, sy, 256, 256);
       }
-      ctx.strokeStyle = '#94A3B8';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(2, 2, 252, 252);
-      ctx.beginPath(); ctx.moveTo(128, 0); ctx.lineTo(128, 256); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, 128); ctx.lineTo(256, 128); ctx.stroke();
+
+      // Soft weathering mottling patches
+      for (let i = 0; i < 42; i++) {
+        const px = (i * 113 + (i % 5) * 37) % w;
+        const py = (i * 179 + (i % 7) * 29) % h;
+        const r = 18 + (i % 5) * 14;
+        const grad = ctx.createRadialGradient(px, py, 2, px, py, r);
+        grad.addColorStop(0, i % 2 === 0 ? 'rgba(100,116,139,0.09)' : 'rgba(255,255,255,0.09)');
+        grad.addColorStop(1, 'rgba(100,116,139,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Fine mineral aggregate speckle
+      for (let i = 0; i < 2200; i++) {
+        const x = (i * 73 + (i % 13) * 19) % w;
+        const y = (i * 151 + (i % 11) * 23) % h;
+        ctx.fillStyle = i % 3 === 0
+          ? 'rgba(255,255,255,0.22)'
+          : (i % 2 === 0 ? 'rgba(71,85,105,0.14)' : 'rgba(148,163,184,0.16)');
+        ctx.fillRect(x, y, 2, 2);
+      }
+
+      // Crisp expansion joints with slight bevel highlight
+      ctx.strokeStyle = '#7C8897';
+      ctx.lineWidth = 5;
+      ctx.strokeRect(2, 2, w - 4, h - 4);
+      ctx.beginPath(); ctx.moveTo(256, 0); ctx.lineTo(256, h); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, 256); ctx.lineTo(w, 256); ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(260, 0); ctx.lineTo(260, h); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, 260); ctx.lineTo(w, 260); ctx.stroke();
+
+      // Subtle natural moss & tiny grass tufts peeking out along concrete joints
+      const mossColors = ['#4D7C0F', '#3F6212', '#65A30D'];
+      for (let i = 0; i < 110; i++) {
+        const onVertical = i % 2 === 0;
+        const pos = (i * 47) % w;
+        const jitter = ((i * 19) % 10) - 5;
+        const mx = onVertical ? (i % 4 === 0 ? 4 : 256) + jitter : pos;
+        const my = onVertical ? pos : (i % 4 === 1 ? 4 : 256) + jitter;
+        ctx.fillStyle = mossColors[i % mossColors.length];
+        ctx.globalAlpha = 0.55;
+        ctx.beginPath();
+        ctx.ellipse(mx, my, 4 + (i % 5), 2 + (i % 3), (i * 0.7) % Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1.0;
     }, rx, ry);
   }
 
@@ -114,14 +166,83 @@ export class Textures {
   }
 
   public static createGrassTexture(rx: number = 18, ry: number = 18): THREE.CanvasTexture | null {
-    return this.makeCanvas('grass', 256, 256, (ctx) => {
-      ctx.fillStyle = '#4D7C0F';
-      ctx.fillRect(0, 0, 256, 256);
-      for (let i = 0; i < 650; i++) {
-        const x = (i * 61) % 256;
-        const y = (i * 113) % 256;
-        ctx.fillStyle = i % 4 === 0 ? '#65A30D' : (i % 4 === 1 ? '#3F6212' : '#84CC16');
-        ctx.fillRect(x, y, 2, 5);
+    return this.makeCanvas('grass_v2', 512, 512, (ctx, w, h) => {
+      // Natural rich meadow soil-green base
+      ctx.fillStyle = '#3F6A18';
+      ctx.fillRect(0, 0, w, h);
+
+      // Multi-scale organic mottled turf patches (wrapped around edges for seamless tiling)
+      const patchColors = [
+        'rgba(54, 92, 22, 0.42)',
+        'rgba(88, 128, 32, 0.36)',
+        'rgba(45, 76, 20, 0.38)',
+        'rgba(108, 146, 40, 0.28)',
+        'rgba(128, 134, 62, 0.20)'
+      ];
+      for (let i = 0; i < 95; i++) {
+        const px = (i * 107 + (i % 7) * 31) % w;
+        const py = (i * 163 + (i % 11) * 23) % h;
+        const pr = 26 + (i % 6) * 18;
+        ctx.fillStyle = patchColors[i % patchColors.length];
+        for (const ox of [-w, 0, w]) {
+          for (const oy of [-h, 0, h]) {
+            if (px + ox + pr < 0 || px + ox - pr > w || py + oy + pr < 0 || py + oy - pr > h) continue;
+            ctx.beginPath();
+            ctx.arc(px + ox, py + oy, pr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // Micro-soil dark flecks beneath blade canopy
+      for (let i = 0; i < 1600; i++) {
+        const sx = (i * 97 + (i % 17) * 13) % w;
+        const sy = (i * 193 + (i % 13) * 17) % h;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(30, 46, 14, 0.35)' : 'rgba(66, 48, 28, 0.22)';
+        ctx.fillRect(sx, sy, 3, 3);
+      }
+
+      // Dense layered directional grass blades (5,200 crisp organic strokes)
+      const bladePalette = ['#315314', '#3E6B1A', '#4D8020', '#5E9329', '#73A634', '#86AD42'];
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 5200; i++) {
+        const bx = (i * 61 + (i % 23) * 19 + Math.floor(i / 40) * 7) % w;
+        const by = (i * 127 + (i % 19) * 29 + Math.floor(i / 32) * 11) % h;
+        const len = 5 + (i % 9);
+        const lean = ((i % 7) - 3) * 1.1;
+        ctx.strokeStyle = bladePalette[i % bladePalette.length];
+        ctx.lineWidth = 1.0 + (i % 3) * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.quadraticCurveTo(bx + lean * 0.5, by - len * 0.55, bx + lean, by - len);
+        ctx.stroke();
+      }
+
+      // Occasional tiny sunlit clover specks & golden dry grass tips
+      for (let i = 0; i < 220; i++) {
+        const cx = (i * 139 + (i % 9) * 41) % w;
+        const cy = (i * 89 + (i % 13) * 37) % h;
+        ctx.fillStyle = i % 5 === 0 ? 'rgba(220, 232, 165, 0.55)' : 'rgba(138, 184, 68, 0.45)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 1.5 + (i % 2), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }, rx, ry);
+  }
+
+  /**
+   * Subtle grayscale bump map matching grass tufts for crisp grazing sunlight micro-relief.
+   */
+  public static createGrassBumpTexture(rx: number = 18, ry: number = 18): THREE.CanvasTexture | null {
+    return this.makeCanvas('grass_bump', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#606060';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 2400; i++) {
+        const x = (i * 61 + (i % 17) * 11) % w;
+        const y = (i * 113 + (i % 13) * 19) % h;
+        const v = 90 + (i % 6) * 28;
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(x, y, 2, 4 + (i % 4));
       }
     }, rx, ry);
   }
@@ -708,5 +829,170 @@ export class Textures {
         }
       }
     }, rx, ry);
+  }
+
+  /**
+   * Stacked river-stone & mortar texture for house foundation and exterior chimney.
+   */
+  public static createStackedStoneTexture(rx: number = 2, ry: number = 2): THREE.CanvasTexture | null {
+    return this.makeCanvas('stacked_stone', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#4B5563';
+      ctx.fillRect(0, 0, w, h);
+      const palette = ['#64748B', '#78716C', '#94A3B8', '#57534E', '#A8A29E', '#6B7280'];
+      let y = 0;
+      let row = 0;
+      while (y < h) {
+        const rh = 24 + ((row * 7) % 14);
+        let x = row % 2 === 0 ? 0 : -22;
+        let col = 0;
+        while (x < w) {
+          const rw = 38 + (((row * 13) + col * 19) % 28);
+          ctx.fillStyle = palette[(row * 5 + col * 3) % palette.length];
+          ctx.fillRect(x + 2, y + 2, rw - 4, rh - 4);
+          ctx.fillStyle = 'rgba(255,255,255,0.08)';
+          ctx.fillRect(x + 3, y + 3, rw - 6, 4);
+          ctx.fillStyle = 'rgba(15,23,42,0.18)';
+          ctx.fillRect(x + 3, y + rh - 6, rw - 6, 3);
+          x += rw;
+          col++;
+        }
+        y += rh;
+        row++;
+      }
+    }, rx, ry);
+  }
+
+  /**
+   * Warm cream interior plaster wall with subtle lower oak/white wainscoting.
+   */
+  public static createWainscotWallTexture(
+    wallHex: string = '#F5EFE6',
+    wainscotHex: string = '#E5DDD0',
+    rx: number = 2,
+    ry: number = 1
+  ): THREE.CanvasTexture | null {
+    return this.makeCanvas(`wainscot_${wallHex}_${wainscotHex}`, 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = wallHex;
+      ctx.fillRect(0, 0, w, h);
+      // Subtle vertical wallpaper/plaster striae
+      for (let i = 0; i < w; i += 16) {
+        ctx.fillStyle = i % 32 === 0 ? 'rgba(120,100,80,0.03)' : 'rgba(255,255,255,0.04)';
+        ctx.fillRect(i, 0, 8, h);
+      }
+      // Lower wainscot band (bottom 34%)
+      const wy = Math.floor(h * 0.66);
+      ctx.fillStyle = wainscotHex;
+      ctx.fillRect(0, wy, w, h - wy);
+      // Recessed wainscot panels
+      ctx.strokeStyle = 'rgba(100, 88, 72, 0.25)';
+      ctx.lineWidth = 3;
+      for (let x = 8; x < w; x += 64) {
+        ctx.strokeRect(x, wy + 12, 48, h - wy - 24);
+      }
+      // Chair rail molding
+      ctx.fillStyle = '#D6CCC0';
+      ctx.fillRect(0, wy - 4, w, 7);
+      ctx.fillStyle = 'rgba(40,30,20,0.18)';
+      ctx.fillRect(0, wy + 3, w, 3);
+    }, rx, ry);
+  }
+
+  /**
+   * Ornate woven Persian / vintage area rug texture.
+   */
+  public static createPersianRugTexture(primaryHex: string = '#7F1D1D', accentHex: string = '#D97706'): THREE.CanvasTexture | null {
+    return this.makeCanvas(`rug_${primaryHex}_${accentHex}`, 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = primaryHex;
+      ctx.fillRect(0, 0, w, h);
+      // Cream outer border
+      ctx.strokeStyle = '#F5E6D3';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(14, 14, w - 28, h - 28);
+      // Gold inner border
+      ctx.strokeStyle = accentHex;
+      ctx.lineWidth = 4;
+      ctx.strokeRect(26, 26, w - 52, h - 52);
+      // Subtle geometric corner accents
+      ctx.fillStyle = accentHex;
+      [[34, 34], [w - 50, 34], [34, h - 50], [w - 50, h - 50]].forEach(([cx, cy]) => {
+        ctx.fillRect(cx, cy, 16, 16);
+      });
+      // Center medallion diamond
+      ctx.fillStyle = '#1E3A5F';
+      ctx.beginPath();
+      ctx.moveTo(w / 2, h / 2 - 44);
+      ctx.lineTo(w / 2 + 56, h / 2);
+      ctx.lineTo(w / 2, h / 2 + 44);
+      ctx.lineTo(w / 2 - 56, h / 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#F5E6D3';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = accentHex;
+      ctx.beginPath();
+      ctx.moveTo(w / 2, h / 2 - 18);
+      ctx.lineTo(w / 2 + 24, h / 2);
+      ctx.lineTo(w / 2, h / 2 + 18);
+      ctx.lineTo(w / 2 - 24, h / 2);
+      ctx.closePath();
+      ctx.fill();
+      // Woven fiber speckle
+      for (let i = 0; i < 400; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.06)';
+        ctx.fillRect((i * 59) % w, (i * 97) % h, 2, 2);
+      }
+    }, 1, 1);
+  }
+
+  /**
+   * Framed landscape / botanical painting canvas for interior walls.
+   */
+  public static createPaintingTexture(variant: 'meadow' | 'coast' | 'botanical'): THREE.CanvasTexture | null {
+    return this.makeCanvas(`painting_${variant}`, 256, 192, (ctx, w, h) => {
+      if (variant === 'meadow') {
+        const sky = ctx.createLinearGradient(0, 0, 0, h * 0.62);
+        sky.addColorStop(0, '#60A5FA');
+        sky.addColorStop(1, '#FDE68A');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#475569';
+        ctx.beginPath();
+        ctx.moveTo(0, h * 0.65); ctx.lineTo(75, h * 0.34); ctx.lineTo(150, h * 0.58); ctx.lineTo(215, h * 0.30); ctx.lineTo(w, h * 0.62);
+        ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#4D7C0F';
+        ctx.fillRect(0, h * 0.64, w, h * 0.36);
+        ctx.fillStyle = '#65A30D';
+        ctx.beginPath(); ctx.ellipse(70, h * 0.78, 90, 26, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#FEF08A';
+        ctx.beginPath(); ctx.arc(195, 50, 18, 0, Math.PI * 2); ctx.fill();
+      } else if (variant === 'coast') {
+        const sky = ctx.createLinearGradient(0, 0, 0, h * 0.55);
+        sky.addColorStop(0, '#1D4ED8');
+        sky.addColorStop(1, '#BAE6FD');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#0284C7';
+        ctx.fillRect(0, h * 0.52, w, h * 0.25);
+        ctx.fillStyle = '#FDE68A';
+        ctx.fillRect(0, h * 0.75, w, h * 0.25);
+        ctx.fillStyle = '#F8FAFC';
+        ctx.beginPath(); ctx.moveTo(118, h * 0.52); ctx.lineTo(132, h * 0.24); ctx.lineTo(150, h * 0.52); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, h * 0.72, w, 4);
+      } else {
+        ctx.fillStyle = '#F5F0E6';
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = '#3F6212';
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(w / 2, h - 18); ctx.quadraticCurveTo(w / 2 - 12, h / 2, w / 2 + 8, 28); ctx.stroke();
+        ctx.fillStyle = '#4D7C0F';
+        [[-22, 130, -0.5], [22, 118, 0.5], [-26, 92, -0.6], [24, 80, 0.6], [-18, 56, -0.4], [18, 48, 0.4]].forEach(([dx, y, rot]) => {
+          ctx.save(); ctx.translate(w / 2 + dx, y); ctx.rotate(rot);
+          ctx.beginPath(); ctx.ellipse(0, 0, 20, 9, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        });
+      }
+    }, 1, 1);
   }
 }

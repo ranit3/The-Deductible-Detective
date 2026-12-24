@@ -4,6 +4,7 @@ import { Clue } from './logic/types';
 import { SceneManager } from './scene/SceneManager';
 import { RaycastHitInfo } from './scene/InteractionRaycaster';
 import { DrivableCar } from './scene/DrivableCar';
+import type { HouseInteractTarget, HouseSeat } from './scene/HawthorneHouse';
 import { UIManager } from './ui/UIManager';
 
 // Import CSS
@@ -31,6 +32,9 @@ class App {
   private isNearNPC: boolean = false;
   private nearNPCName: string = '';
   private currentNearCar: DrivableCar | null = null;
+  private currentNearHouseTarget: HouseInteractTarget | null = null;
+  private activeHouseSeat: HouseSeat | null = null;
+  private isNearDealershipDesk: boolean = false;
   private hoveredClueHit: RaycastHitInfo | null = null;
   private hasEnteredWorld: boolean = false;
 
@@ -127,6 +131,41 @@ class App {
     this.sceneManager.onNearCar = (car) => {
       this.currentNearCar = car;
       this.updateInteractionPrompt();
+    };
+
+    this.sceneManager.onNearHouseAction = (target, activeSeat) => {
+      const prevId = this.currentNearHouseTarget?.id ?? null;
+      const prevOpen = this.currentNearHouseTarget?.type === 'door' ? this.currentNearHouseTarget.isOpen : null;
+      const nextId = target?.id ?? null;
+      const nextOpen = target?.type === 'door' ? target.isOpen : null;
+      const prevSeatId = this.activeHouseSeat?.id ?? null;
+      const nextSeatId = activeSeat?.id ?? null;
+      if (prevId === nextId && prevOpen === nextOpen && prevSeatId === nextSeatId) return;
+
+      this.currentNearHouseTarget = target;
+      this.activeHouseSeat = activeSeat;
+      this.ui.setSleepOverlay(activeSeat?.kind === 'sleep');
+      this.updateInteractionPrompt();
+    };
+
+    this.sceneManager.onNearDealershipDesk = (isNear) => {
+      if (this.isNearDealershipDesk === isNear) return;
+      this.isNearDealershipDesk = isNear;
+      this.updateInteractionPrompt();
+    };
+
+    this.ui.dealershipView.onBuyVehicle = (spec) => {
+      const car = this.sceneManager.buyAndSpawnDealershipCar(spec);
+      if (car) {
+        const ps = this.sceneManager.pistolSystem;
+        this.ui.setPistolHUD(false, ps.ammo, ps.magSize, ps.isReloading);
+        if (!car.isTwoWheeler()) this.sound.playCarDoor(true);
+        this.sound.playCarStart();
+        this.sound.startEngineAudio(car.bodyType);
+        this.ui.hideClueCard();
+        this.ui.showToast(`🎉 Purchased ${car.name}! Spawned on South Bay Drive • [WASD] Drive • [F] Exit`);
+        this.updateInteractionPrompt();
+      }
     };
 
     this.sceneManager.onDrivingUpdate = (car, speedKmh) => {
@@ -253,6 +292,27 @@ class App {
 
     this.sceneManager.onAimStateChange = (aiming, spreadPx) => {
       this.ui.setCrosshairState(this.sceneManager.player.isPistolEquipped && aiming, spreadPx);
+    };
+
+    this.sceneManager.onMeleeAction = (kind, hitNpcName, knockedDown, killed, retaliating) => {
+      const isKick = kind === 'kick';
+      if (hitNpcName) {
+        this.sound.playMeleeHit(isKick);
+        if (killed) {
+          this.ui.showToast(`💥 Knocked out ${hitNpcName}!`);
+        } else if (knockedDown) {
+          this.ui.showToast(`${isKick ? '🦵' : '👊'} Dropped ${hitNpcName} to the ground!${retaliating ? ' (Getting back up angry!)' : ''}`);
+        } else if (retaliating) {
+          this.ui.showToast(`⚠️ ${hitNpcName} is fighting back!`);
+        }
+      } else {
+        this.sound.playMeleeSwing(isKick);
+      }
+    };
+
+    this.sceneManager.onPlayerHitByNpc = (npcName, kind) => {
+      this.sound.playMeleeHit(kind === 'kick');
+      this.ui.showToast(`${kind === 'kick' ? '🦵' : '👊'} ${npcName} ${kind === 'kick' ? 'kicked' : 'punched'} you back!`);
     };
 
     this.sceneManager.onShotFired = (result) => {
@@ -400,6 +460,15 @@ class App {
       return;
     }
 
+    if (this.activeHouseSeat) {
+      const label = this.activeHouseSeat.kind === 'sleep' ? 'Wake Up & Get Out of Bed' : 'Stand Up';
+      this.ui.showPrompt(
+        true,
+        `<span class="kbd">E</span> ${label} (${this.activeHouseSeat.label})`
+      );
+      return;
+    }
+
     if (this.hoveredClueHit) {
       this.ui.showPrompt(
         true,
@@ -416,6 +485,20 @@ class App {
         true,
         `<span class="kbd">E</span> Question Insured: <strong>${this.nearNPCName}</strong>`
       );
+    } else if (this.isNearDealershipDesk) {
+      this.ui.showPrompt(
+        true,
+        `<span class="kbd">E</span> Browse &amp; Buy Vehicles: <strong>Auto Gallery Reception</strong>`
+      );
+    } else if (this.currentNearHouseTarget) {
+      const t = this.currentNearHouseTarget;
+      const actionText =
+        t.type === 'door'
+          ? `${t.isOpen ? 'Close' : 'Open'} <strong>${t.label}</strong>`
+          : (t.type === 'sleep'
+            ? `Sleep in <strong>${t.label}</strong>`
+            : `Sit on <strong>${t.label}</strong>`);
+      this.ui.showPrompt(true, `<span class="kbd">E</span> ${actionText}`);
     } else if (this.currentNearCar) {
       const car = this.currentNearCar;
       const zone = car.getNearbyInteractZone(
@@ -443,10 +526,17 @@ class App {
       const repairHint = car.hasDamage()
         ? ` &nbsp;•&nbsp; <span class="kbd">X</span> Repair (${Math.round(car.damage)}%)`
         : '';
-      this.ui.showPrompt(
-        true,
-        `<span class="kbd">F</span> Drive Vehicle: <strong>${car.name}</strong> &nbsp;•&nbsp; <span class="kbd">O</span> ${actionLabel}${roofHint}${repairHint}`
-      );
+      if (car.isDisplayLocked) {
+        this.ui.showPrompt(
+          true,
+          `🔒 <strong>${car.name}</strong> (Locked) &nbsp;•&nbsp; <span class="kbd">O</span> ${actionLabel}${roofHint}`
+        );
+      } else {
+        this.ui.showPrompt(
+          true,
+          `<span class="kbd">F</span> Drive Vehicle: <strong>${car.name}</strong> &nbsp;•&nbsp; <span class="kbd">O</span> ${actionLabel}${roofHint}${repairHint}`
+        );
+      }
     } else {
       this.ui.showPrompt(false);
     }
@@ -523,9 +613,17 @@ class App {
       // Don't trigger investigation shortcuts if a modal is active
       if (this.ui.isAnyModalOpen()) return;
 
-      // 1. Inspect Clue or Talk to NPC (E)
+      // 1. Inspect Clue, Talk to NPC, or House Door / Sit / Sleep Action (E)
       if (e.code === 'KeyE') {
-        if (this.isNearNPC) {
+        if (this.activeHouseSeat) {
+          const res = this.sceneManager.triggerHouseInteraction();
+          if (res) {
+            this.sound.playPageFlip();
+            this.ui.setSleepOverlay(false);
+            this.ui.showToast(res.kind === 'wake' ? '🌅 Refreshed and out of bed.' : `🚶 Stood up from ${res.label}.`);
+            this.updateInteractionPrompt();
+          }
+        } else if (this.isNearNPC) {
           this.ui.hideClueCard();
           this.sceneManager.releasePointerLock();
           this.ui.dialogueView.open();
@@ -536,6 +634,26 @@ class App {
             this.ui.showClueCard(clue, (c) => this.ui.cameraView.open(c));
             this.ui.showToast(`🔍 Inspected: ${clue.name}. Logged in notebook.`);
             this.ui.updateHUD();
+          }
+        } else if (this.isNearDealershipDesk) {
+          this.ui.hideClueCard();
+          this.sceneManager.releasePointerLock();
+          this.ui.dealershipView.open();
+        } else if (this.currentNearHouseTarget) {
+          const res = this.sceneManager.triggerHouseInteraction();
+          if (res) {
+            if (res.kind === 'door') {
+              this.sound.playCarDoor(Boolean(res.isOpen));
+              this.ui.showToast(`${res.isOpen ? '🚪 Opened' : '🔒 Closed'} ${res.label}.`);
+            } else if (res.kind === 'sleep') {
+              this.sound.playPageFlip();
+              this.ui.setSleepOverlay(true);
+              this.ui.showToast(`😴 Sleeping in ${res.label} • Press [E] to wake up`);
+            } else if (res.kind === 'sit') {
+              this.sound.playPageFlip();
+              this.ui.showToast(`🪑 Sitting on ${res.label} • Press [E] to stand up`);
+            }
+            this.updateInteractionPrompt();
           }
         }
       }
@@ -560,6 +678,12 @@ class App {
       else if (e.code === 'KeyQ' && this.sceneManager.player.isPistolEquipped) {
         this.sceneManager.firePistol();
       }
+      else if (e.code === 'KeyJ' && !this.sceneManager.player.isPistolEquipped && !this.sceneManager.activeCar) {
+        this.sceneManager.performMeleeAttack('punch');
+      }
+      else if (e.code === 'KeyK' && !this.sceneManager.player.isPistolEquipped && !this.sceneManager.activeCar) {
+        this.sceneManager.performMeleeAttack('kick');
+      }
 
       // 3b. Enter or Exit Vehicle (F)
       else if (e.code === 'KeyF') {
@@ -575,6 +699,10 @@ class App {
           this.sound.startEngineAudio(res.car.bodyType);
           this.ui.hideClueCard();
           this.ui.showToast(`🚗 Driving ${res.car.name} • [WASD] Drive • [O] Doors • [X] Repair • [F] Exit`);
+          this.updateInteractionPrompt();
+        } else if (res.action === 'locked' && res.car) {
+          this.sound.playPageFlip();
+          this.ui.showToast(`🔒 ${res.car.name} is locked for display — use [O] / [T] to open & inspect parts.`);
           this.updateInteractionPrompt();
         } else if (res.action === 'exited' && res.car) {
           this.sound.stopEngineAudio();

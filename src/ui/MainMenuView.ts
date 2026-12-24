@@ -207,6 +207,8 @@ export class MainMenuView {
               <div><span class="kbd">H</span> Vehicle Horn</div>
               <div><span class="kbd">G</span> Draw / Holster Pistol</div>
               <div><span class="kbd">RMB Hold</span> Aim Pistol</div>
+              <div><span class="kbd">J / LMB</span> Punch NPC</div>
+              <div><span class="kbd">K</span> Kick NPC</div>
               <div><span class="kbd">V</span> Toggle TPP / FPP</div>
               <div><span class="kbd">I</span> Field Inventory</div>
             </div>

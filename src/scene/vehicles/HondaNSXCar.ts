@@ -981,80 +981,155 @@ export function createCarHondaNSX(
   mainIntake.position.set(0, 0.26, 2.275);
   bodyGroup.add(mainIntake);
 
-  // Silver Honda-style nose badge resting cleanly on the full curved front bonnet tip
-  const noseBadge = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.048, 0.015), ctx.metalChrome);
-  noseBadge.position.set(0, 0.615, 2.02);
-  noseBadge.rotation.x = 1.32;
-  bodyGroup.add(noseBadge);
+  // Shared exact hood surface parameters so bonnet, pop-up headlight lids, hood vent & nose badge align 100% flush!
+  const nsxHoodCowlZ = 0.90;
+  const nsxHoodLen = 1.30;
+  const nsxHoodDropY = beltY - noseY; // 0.22m
+  const nsxHoodW = 1.50;
+  const nsxHoodTaper = 0.10;
+  const nsxHoodCrown = 0.056;
+  const nsxHoodWaterfall = 0.068;
+  const nsxHoodShoulderDrop = 0.014;
+  const nsxHoodPowerDome = 0.018;
+  const nsxHoodTwinCrease = 0.014;
+  const nsxHoodOffsetY = 0.022;
+  const nsxHoodCornerPull = 0.065;
 
-  // Iconic NA1 POP-UP Rectangular Twin-Lens Headlights (flush with bonnet when closed, motorized lift on [L])
-  const podZRear = 1.60;
-  const podZFront = 1.86;
-  const podLen = podZFront - podZRear; // 0.26m
-  const podW = 0.258;
-  const podYRear = frontYTopFn(podZRear) - 0.006;
-  const podYFront = frontYTopFn(podZFront) - 0.010;
-  const podSlopeX = Math.atan2(podYRear - podYFront, podLen); // slopes flush down along the bonnet curve
+  const evalNsxHoodY = (wx: number, wz: number): number => {
+    const halfW = nsxHoodW * 0.5;
+    const vRaw = Math.max(0, Math.min(1, (wz - nsxHoodCowlZ) / nsxHoodLen));
+    const uApprox = Math.max(-1, Math.min(1, wx / (halfW * (1 - nsxHoodTaper * Math.pow(vRaw, 1.8)))));
+    const v = Math.max(0, Math.min(1, (wz - nsxHoodCowlZ + nsxHoodCornerPull * uApprox * uApprox * Math.pow(vRaw, 1.35)) / nsxHoodLen));
+    const u = Math.max(-1, Math.min(1, wx / (halfW * (1 - nsxHoodTaper * Math.pow(v, 1.8)))));
+    const linearY = -nsxHoodDropY * Math.pow(v, 1.05);
+    const arch = nsxHoodCrown * Math.sin(v * Math.PI);
+    const nose = v > 0.65 ? -nsxHoodWaterfall * Math.pow((v - 0.65) / 0.35, 1.85) : 0;
+    const sDrop = -nsxHoodShoulderDrop * Math.pow(Math.abs(u), 2.25) * (0.30 + 0.70 * v);
+    const dome = nsxHoodPowerDome * Math.exp(-Math.pow(u / 0.45, 2)) * Math.sin(Math.pow(v, 0.85) * Math.PI);
+    const crease = nsxHoodTwinCrease * Math.exp(-Math.pow((Math.abs(u) - 0.40) / 0.085, 2)) * Math.sin(v * Math.PI);
+    return beltY + nsxHoodOffsetY + linearY + arch + nose + sDrop + dome + crease;
+  };
 
-  ([-0.535, 0.535] as const).forEach((lx, idx) => {
+  // Sculpted metallic Honda "H" emblem badge resting flush on the curved front bonnet nose
+  const badgeZ = 2.02;
+  const badgeY = evalNsxHoodY(0, badgeZ);
+  const badgePitch = Math.atan2(evalNsxHoodY(0, badgeZ - 0.04) - evalNsxHoodY(0, badgeZ + 0.04), 0.08);
+  const badgeGrp = new THREE.Group();
+  badgeGrp.position.set(0, badgeY + 0.004, badgeZ);
+  badgeGrp.rotation.x = badgePitch;
+  const badgeBack = new THREE.Mesh(
+    new THREE.BoxGeometry(0.068, 0.006, 0.056),
+    new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.25, metalness: 0.4 })
+  );
+  const badgeRing = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.004, 0.062), ctx.metalChrome);
+  badgeRing.position.y = -0.001;
+  const hLeft = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.008, 0.036), ctx.metalChrome);
+  hLeft.position.set(-0.015, 0.002, 0);
+  const hRight = hLeft.clone();
+  hRight.position.x = 0.015;
+  const hBar = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.008, 0.008), ctx.metalChrome);
+  hBar.position.set(0, 0.002, 0.002);
+  badgeGrp.add(badgeRing, badgeBack, hLeft, hRight, hBar);
+  bodyGroup.add(badgeGrp);
+
+  // Iconic horizontal center splitter vane & side mesh intakes inside bumper mouth
+  const intakeVane = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.014, 0.09), glossBlackMat);
+  intakeVane.position.set(0, 0.258, 2.285);
+  bodyGroup.add(intakeVane);
+
+  // Subtle windshield wiper blades resting cleanly along cowl base
+  ([-0.26, 0.22] as const).forEach((wx) => {
+    const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.014, 0.020), glossBlackMat);
+    wiper.position.set(wx, beltY + 0.024, 0.90);
+    wiper.rotation.y = -0.09;
+    bodyGroup.add(wiper);
+  });
+
+  // Twin subtle hood windshield-washer spray nozzles
+  ([-0.22, 0.22] as const).forEach((nx) => {
+    const nz = 1.24;
+    const nozzle = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.010, 0.028), glossBlackMat);
+    nozzle.position.set(nx, evalNsxHoodY(nx, nz) + 0.004, nz);
+    bodyGroup.add(nozzle);
+  });
+
+  // Iconic NA1 POP-UP Rectangular Twin-Lens Headlights (100% FLUSH with exact bonnet surface when closed!)
+  const podZRear = 1.56;
+  const podZFront = 1.84;
+  const podLen = podZFront - podZRear; // 0.28m
+  const podW = 0.275;
+  const podZMid = 0.5 * (podZRear + podZFront);
+
+  ([-0.505, 0.505] as const).forEach((lx, idx) => {
     const side = Math.sign(lx);
-    const crossRoll = side * 0.095; // tilts outer edge slightly up onto fender crest & inner edge flat on hood!
+    const podYRear = evalNsxHoodY(lx, podZRear);
+    const podYFront = evalNsxHoodY(lx, podZFront);
+    const podSlopeX = Math.atan2(podYRear - podYFront, podLen);
+    // Match exact local transverse curvature of the hood across the lid width!
+    const yInner = evalNsxHoodY(lx - side * (podW * 0.48), podZMid);
+    const yOuter = evalNsxHoodY(lx + side * (podW * 0.48), podZMid);
+    const crossRoll = Math.atan2(yOuter - yInner, podW * 0.96) * side;
 
-    // Subtle dark panel gap seam frame sitting flush on the bonnet outline (visible when closed!)
+    // Hairline dark panel-gap seam outline inlaid flush into the bonnet (zero raised bump!)
     const seamHolder = new THREE.Group();
-    seamHolder.position.set(lx, podYRear - 0.004, podZRear);
-    seamHolder.rotation.set(podSlopeX, side * 0.035, crossRoll);
+    seamHolder.position.set(lx, podYRear - 0.001, podZRear);
+    seamHolder.rotation.set(podSlopeX, 0, crossRoll);
 
-    const seamFrame = new THREE.Mesh(new THREE.BoxGeometry(podW + 0.012, 0.008, podLen + 0.012), glossBlackMat);
-    seamFrame.position.set(0, -0.004, podLen * 0.5);
+    const seamFrame = new THREE.Mesh(new THREE.BoxGeometry(podW + 0.014, 0.005, podLen + 0.014), glossBlackMat);
+    seamFrame.position.set(0, -0.002, podLen * 0.5);
     seamHolder.add(seamFrame);
-
-    // Dark recessed bucket cavity tucked tightly beneath the lid (prevents black wall peeking out when closed)
-    const wellBox = new THREE.Mesh(new THREE.BoxGeometry(podW - 0.020, 0.060, podLen - 0.024), glossBlackMat);
-    wellBox.position.set(0, -0.042, podLen * 0.5);
-    seamHolder.add(wellBox);
     bodyGroup.add(seamHolder);
 
-    // Rear-hinged pop-up headlight pod: closed = flush bonnet slope, open = rotates upward by popupLiftAngle
+    // Rear-hinged pop-up headlight pod: closed = flush with bonnet curve, open = lifts cleanly via [L]
     const popupGrp = new THREE.Group();
     popupGrp.name = `popupHeadlight_${idx}`;
-    popupGrp.position.set(lx, podYRear, podZRear);
-    popupGrp.rotation.set(podSlopeX, side * 0.035, crossRoll);
-    popupGrp.userData.popupLiftAngle = 0.68;
+    popupGrp.position.set(lx, podYRear + 0.001, podZRear);
+    popupGrp.rotation.set(podSlopeX, 0, crossRoll);
+    popupGrp.userData.popupLiftAngle = 0.72;
 
-    // Painted flush top cover lid extending from rear hinge (z=0) to front edge (z=+podLen)
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(podW, 0.018, podLen), paintMat);
-    lid.position.set(0, 0.002, podLen * 0.5);
-    lid.castShadow = true;
+    // Ultra-flush painted top cover lid matching exact hood slope & thickness (zero protruding wedge!)
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(podW, 0.009, podLen), paintMat);
+    lid.position.set(0, -0.0015, podLen * 0.5);
+    lid.castShadow = false;
     lid.receiveShadow = true;
     popupGrp.add(lid);
 
-    // Gloss-black side cheeks & projector housing tucked completely beneath the lid when closed
-    const shroud = new THREE.Mesh(new THREE.BoxGeometry(podW - 0.016, 0.092, 0.195), glossBlackMat);
+    // Gloss-black side cheeks & projector housing tucked COMPLETELY beneath the lid when closed
+    const shroud = new THREE.Mesh(new THREE.BoxGeometry(podW - 0.018, 0.082, 0.185), glossBlackMat);
     shroud.name = `headlightBezel_${idx}`;
-    shroud.position.set(0, -0.050, podLen * 0.5 + 0.012);
+    shroud.position.set(0, -0.056, podLen * 0.5 + 0.008);
     popupGrp.add(shroud);
 
     // Twin rectangular projector lamps aiming straight ahead (+Z) when popped open
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(podW - 0.048, 0.066, 0.026), headlightMat.clone());
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(podW - 0.050, 0.058, 0.024), headlightMat.clone());
     lamp.name = `headlight_${idx}`;
-    lamp.position.set(0, -0.048, podLen * 0.5 + 0.104);
+    lamp.position.set(0, -0.054, podLen * 0.5 + 0.095);
     popupGrp.add(lamp);
 
-    const divider = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.070, 0.032), glossBlackMat);
-    divider.position.set(0, -0.048, podLen * 0.5 + 0.106);
+    const divider = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.062, 0.030), glossBlackMat);
+    divider.position.set(0, -0.054, podLen * 0.5 + 0.097);
     popupGrp.add(divider);
 
     bodyGroup.add(popupGrp);
 
-    const signal = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.046, 0.06), amberMat.clone());
+    // Framed amber turn-signal lamps with dark bezel trim on front bumper
+    const signalBezel = new THREE.Mesh(new THREE.BoxGeometry(0.268, 0.058, 0.056), glossBlackMat);
+    signalBezel.position.set(lx * 1.04, 0.435, 2.248);
+    signalBezel.rotation.y = side * 0.12;
+    bodyGroup.add(signalBezel);
+
+    const signal = new THREE.Mesh(new THREE.BoxGeometry(0.244, 0.042, 0.062), amberMat.clone());
     signal.name = `headlightBlinker_${idx}`;
-    signal.position.set(lx * 1.00, 0.435, 2.25);
+    signal.position.set(lx * 1.04, 0.435, 2.252);
     signal.rotation.y = side * 0.12;
     bodyGroup.add(signal);
 
-    const fog = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.055, 0.055), reverseWhiteMat);
-    fog.position.set(lx * 0.68, 0.255, 2.295);
+    // Recessed fog lamp bezels + crisp clear lens + reflector
+    const fogBezel = new THREE.Mesh(new THREE.BoxGeometry(0.132, 0.068, 0.052), glossBlackMat);
+    fogBezel.position.set(lx * 0.71, 0.255, 2.290);
+    bodyGroup.add(fogBezel);
+    const fog = new THREE.Mesh(new THREE.BoxGeometry(0.106, 0.048, 0.058), reverseWhiteMat);
+    fog.position.set(lx * 0.71, 0.255, 2.294);
     bodyGroup.add(fog);
   });
 
@@ -1160,7 +1235,8 @@ export function createCarHondaNSX(
     bodyGroup.add(pipe);
   });
 
-  ctx.addVehicleSmokePool(bodyGroup, 0.76, 1.55);
+  // Mid-engine C30A V6 sits behind the cockpit (z = -0.96), NOT in the front trunk!
+  ctx.addVehicleSmokePool(bodyGroup, 0.80, -0.96);
   ctx.addVehiclePlates(bodyGroup, 'NSX-91NA', [0, 0.275, 2.325], [0, 0.35, -2.23 - tailExt]);
 
   // 8. Long, Full, Sculpted Front Bonnet (`hoodPivot`) with NSX-R Recessed Vent (photo #2!)
@@ -1219,31 +1295,45 @@ export function createCarHondaNSX(
   if (oldHood) {
     oldHood.geometry.dispose();
     oldHood.geometry = createSculptedHoodGeo({
-      hoodLen: 1.28,           // LONG exotic front bonnet (was short 1.08m!)
-      dropY: beltY - noseY,    // Gentle muscular 0.22m drop (no plunging rat nose!)
-      hoodWidth: 1.44,
-      widthTaper: 0.12,
-      crownArch: 0.036,        // Full rounded supercar hood volume!
-      noseWaterfall: 0.068,    // Smooth downward roll right at bumper edge
-      shoulderDrop: 0.044,
-      powerDome: 0.014,
-      twinCrease: 0.012
+      hoodLen: nsxHoodLen,
+      dropY: nsxHoodDropY,
+      hoodWidth: nsxHoodW,
+      widthTaper: nsxHoodTaper,
+      crownArch: nsxHoodCrown,
+      noseWaterfall: nsxHoodWaterfall,
+      shoulderDrop: nsxHoodShoulderDrop,
+      powerDome: nsxHoodPowerDome,
+      twinCrease: nsxHoodTwinCrease
     });
-    oldHood.position.y += 0.018;
+    oldHood.position.y = nsxHoodOffsetY;
   }
-  // NSX-R style recessed front radiator exhaust hood vent (photo #2!)
+  // NSX-R style flush recessed front radiator exhaust duct with louvered slats (exact hood slope!)
   if (hoodPivotObj) {
-    const ventRecess = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.024, 0.28), grilleCoreMat);
-    ventRecess.position.set(0, -0.048, 0.70);
-    ventRecess.rotation.x = 0.175;
-    hoodPivotObj.add(ventRecess);
+    const ventZ = 1.56;
+    const ventLen = 0.30;
+    const ventW = 0.46;
+    const ventY = evalNsxHoodY(0, ventZ) - beltY;
+    const ventSlope = Math.atan2(
+      evalNsxHoodY(0, ventZ - ventLen * 0.5) - evalNsxHoodY(0, ventZ + ventLen * 0.5),
+      ventLen
+    );
+    const ventGrp = new THREE.Group();
+    ventGrp.position.set(0, ventY + 0.002, ventZ - nsxHoodCowlZ);
+    ventGrp.rotation.x = ventSlope;
 
-    ([-0.24, 0.24] as const).forEach(vx => {
-      const ventCheek = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.030, 0.30), paintMat);
-      ventCheek.position.set(vx, -0.044, 0.70);
-      ventCheek.rotation.x = 0.175;
-      hoodPivotObj.add(ventCheek);
-    });
+    const ventFrame = new THREE.Mesh(new THREE.BoxGeometry(ventW + 0.032, 0.008, ventLen + 0.028), glossBlackMat);
+    ventGrp.add(ventFrame);
+    const ventCore = new THREE.Mesh(new THREE.BoxGeometry(ventW, 0.010, ventLen), grilleCoreMat);
+    ventCore.position.y = 0.001;
+    ventGrp.add(ventCore);
+    // 5 sleek angled carbon/black aero exhaust louvers inside the duct
+    for (let l = -2; l <= 2; l++) {
+      const louver = new THREE.Mesh(new THREE.BoxGeometry(ventW - 0.018, 0.006, 0.026), glossBlackMat);
+      louver.position.set(0, 0.006, l * 0.052);
+      louver.rotation.x = -0.24;
+      ventGrp.add(louver);
+    }
+    hoodPivotObj.add(ventGrp);
   }
 
   // 9. Highly Detailed Mid/Rear-Engine C30A 3.0L DOHC V6 VTEC Bay (exposed when glass hatch opens!)

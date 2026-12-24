@@ -16,8 +16,12 @@ export class NPCClaimant {
 
   // Procedural body parts for lifelike animation
   private headPivot: THREE.Group = new THREE.Group();
+  private leftArmPivot: THREE.Group = new THREE.Group();
   private rightArmPivot: THREE.Group = new THREE.Group();
+  private leftForearmPivot: THREE.Group = new THREE.Group();
+  private rightForearmPivot: THREE.Group = new THREE.Group();
   private chestGroup: THREE.Group = new THREE.Group();
+  private bodyTiltGroup: THREE.Group = new THREE.Group();
 
   private speechBubbleGroup: THREE.Group;
   public position: THREE.Vector3 = new THREE.Vector3();
@@ -41,210 +45,328 @@ export class NPCClaimant {
   }
 
   /**
-   * Builds a stylized low-poly Humanoid Claimant (Master Baker / Shopkeeper):
-   * Features baker's toque hat, collared shirt, white apron with straps and pocket,
-   * articulated arms, hands, trousers, and work boots.
+   * Builds a realistic, articulated Master French Baker / Claimant (Pierre Laurent):
+   *  - Seamless LatheGeometry double-breasted chef jacket with buttons & burgundy neckerchief
+   *  - Contoured canvas waist apron with pocket, tucked striped kitchen towel & wooden pen
+   *  - Smooth sculpted head, ears, nose, expressive eyes, curled handlebar mustache & pleated toque hat
+   *  - Articulated CapsuleGeometry arms (rolled sleeves) & legs with rounded leather work boots
    */
   private buildProceduralClaimant(): THREE.Group {
     const root = new THREE.Group();
+    this.bodyTiltGroup = new THREE.Group();
+    root.add(this.bodyTiltGroup);
 
-    // Palette (Warm, stylized low-poly character tones)
-    const matSkin = new THREE.MeshStandardMaterial({ color: 0xFCD34D, roughness: 0.65 }); // Warm skin tone
-    const matShirt = new THREE.MeshStandardMaterial({ color: 0xFEF3C7, roughness: 0.7 }); // Ivory cream flour shirt
-    const matApron = new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.75 }); // White canvas apron
-    const matApronStraps = new THREE.MeshStandardMaterial({ color: 0xCBD5E1, roughness: 0.6 });
-    const matHat = new THREE.MeshStandardMaterial({ color: 0xFFFFFF, roughness: 0.6 }); // Baker's toque hat
-    const matHair = new THREE.MeshStandardMaterial({ color: 0x78350F, roughness: 0.8 }); // Brunette hair
-    const matMustache = new THREE.MeshStandardMaterial({ color: 0x5B21B6, roughness: 0.7 });
-    const matPants = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 }); // Dark slate trousers
-    const matBoots = new THREE.MeshStandardMaterial({ color: 0x451A03, roughness: 0.6 }); // Leather boots
-    const matSoles = new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.6 });
+    // Rich, grounded realistic palette (no cartoon Lego yellow!)
+    const matSkin = new THREE.MeshStandardMaterial({ color: 0xE3B08A, roughness: 0.56, metalness: 0.02 });
+    const matJacket = new THREE.MeshStandardMaterial({ color: 0xF5F1E6, roughness: 0.72 });
+    const matApron = new THREE.MeshStandardMaterial({ color: 0xE7E5E0, roughness: 0.80 });
+    const matApronTrim = new THREE.MeshStandardMaterial({ color: 0xB8B4AC, roughness: 0.78 });
+    const matNeckerchief = new THREE.MeshStandardMaterial({ color: 0x991B1B, roughness: 0.62 });
+    const matHat = new THREE.MeshStandardMaterial({ color: 0xFAF8F5, roughness: 0.65 });
+    const matHair = new THREE.MeshStandardMaterial({ color: 0x4A2E1B, roughness: 0.82 });
+    const matButtons = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.35, metalness: 0.25 });
+    const matPants = new THREE.MeshStandardMaterial({ color: 0x262D38, roughness: 0.82 });
+    const matLeather = new THREE.MeshStandardMaterial({ color: 0x4A2711, roughness: 0.48, metalness: 0.06 });
+    const matSoles = new THREE.MeshStandardMaterial({ color: 0x1A1D24, roughness: 0.88 });
+    const matTowel = new THREE.MeshStandardMaterial({ color: 0x2563EB, roughness: 0.82 });
+    const matWood = new THREE.MeshStandardMaterial({ color: 0xB47B44, roughness: 0.68 });
+    const matEyeDark = new THREE.MeshStandardMaterial({ color: 0x171A21, roughness: 0.25 });
+    const matEyeWhite = new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.3 });
+    const matBrass = new THREE.MeshStandardMaterial({ color: 0xD4A843, roughness: 0.28, metalness: 0.85 });
 
-    // --- Torso & Apron ---
+    // Soft grounded contact shadow disc
+    const shadowDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.28, 18),
+      new THREE.MeshBasicMaterial({ color: 0x0F172A, transparent: true, opacity: 0.26, depthWrite: false })
+    );
+    shadowDisc.rotation.x = -Math.PI / 2;
+    shadowDisc.position.y = 0.01;
+    root.add(shadowDisc);
+
+    // --- 1. Sculpted Double-Breasted Chef Jacket & Contoured Apron ---
     this.chestGroup = new THREE.Group();
-    this.chestGroup.position.y = 0.95;
+    this.chestGroup.position.y = 0.90;
 
-    // Inner Shirt Body
-    const shirtBody = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.60, 0.32), matShirt);
-    shirtBody.castShadow = true;
-    shirtBody.receiveShadow = true;
-    this.chestGroup.add(shirtBody);
+    // Seamless warm-bellied baker torso profile (LatheGeometry)
+    const torsoProfile = [
+      new THREE.Vector2(0.0, -0.22),
+      new THREE.Vector2(0.175, -0.22),
+      new THREE.Vector2(0.188, -0.08), // Slight jolly baker waist fullness
+      new THREE.Vector2(0.176, 0.08),
+      new THREE.Vector2(0.186, 0.24),  // Natural chest/shoulders
+      new THREE.Vector2(0.155, 0.33),
+      new THREE.Vector2(0.088, 0.36),
+      new THREE.Vector2(0.0, 0.36)
+    ];
+    const torsoGeo = new THREE.LatheGeometry(torsoProfile, 18);
+    torsoGeo.scale(1.04, 1.0, 0.72);
+    const torsoMesh = new THREE.Mesh(torsoGeo, matJacket);
+    torsoMesh.castShadow = true;
+    torsoMesh.receiveShadow = true;
+    this.chestGroup.add(torsoMesh);
 
-    // Apron Bib (front chest cover)
-    const apronBib = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.50, 0.04), matApron);
-    apronBib.position.set(0, 0.05, 0.165);
+    // Mandarin chef collar & folded burgundy neckerchief
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.118, 0.068, 14), matJacket);
+    collar.scale.set(1.0, 1.0, 0.80);
+    collar.position.set(0, 0.34, 0.008);
+    this.chestGroup.add(collar);
+
+    const scarfRing = new THREE.Mesh(new THREE.TorusGeometry(0.098, 0.022, 8, 16), matNeckerchief);
+    scarfRing.rotation.x = Math.PI / 2 - 0.12;
+    scarfRing.position.set(0, 0.315, 0.015);
+    this.chestGroup.add(scarfRing);
+
+    const scarfTail = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.12, 6), matNeckerchief);
+    scarfTail.rotation.x = Math.PI;
+    scarfTail.position.set(0.015, 0.255, 0.115);
+    this.chestGroup.add(scarfTail);
+
+    // Double-breasted chef button columns visible cleanly above apron bib
+    [-0.052, 0.048].forEach((bx) => {
+      [0.235, 0.185].forEach((by) => {
+        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.010, 8, 6), matButtons);
+        btn.position.set(bx, by, 0.134);
+        this.chestGroup.add(btn);
+      });
+    });
+
+    // Contoured front apron bib & lower wrap skirt (matches torso curvature smoothly, zero z-fighting)
+    const bibGeo = new THREE.CylinderGeometry(0.186, 0.195, 0.34, 16, 1, true, -Math.PI * 0.28, Math.PI * 0.56);
+    bibGeo.scale(1.06, 1.0, 0.80);
+    const apronBib = new THREE.Mesh(bibGeo, matApron);
+    apronBib.position.set(0, -0.02, 0.012);
     apronBib.castShadow = true;
     this.chestGroup.add(apronBib);
 
-    // Apron Straps over shoulders
-    [-0.14, 0.14].forEach(sx => {
-      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.56, 0.03), matApronStraps);
-      strap.position.set(sx, 0.15, 0.16);
-      this.chestGroup.add(strap);
-    });
-
-    // Apron Front Pocket
-    const apronPocket = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.03), matApronStraps);
-    apronPocket.position.set(0, -0.05, 0.185);
-    this.chestGroup.add(apronPocket);
-
-    // Apron Skirt (lower waist)
-    const apronSkirt = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.38, 0.34), matApron);
-    apronSkirt.position.set(0, -0.32, 0.02);
+    const skirtGeo = new THREE.CylinderGeometry(0.192, 0.214, 0.44, 18, 1, false, -Math.PI * 0.38, Math.PI * 0.76);
+    skirtGeo.scale(1.06, 1.0, 0.78);
+    const apronSkirt = new THREE.Mesh(skirtGeo, matApron);
+    apronSkirt.position.set(0, -0.34, 0.008);
     apronSkirt.castShadow = true;
     this.chestGroup.add(apronSkirt);
 
-    // Baker's Tool / Towel tucked into waist
-    const towel = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, 0.28, 0.05),
-      new THREE.MeshStandardMaterial({ color: 0x38BDF8, roughness: 0.8 })
-    );
-    towel.position.set(-0.20, -0.25, 0.18);
-    towel.rotation.z = 0.15;
+    // Apron waist tie band + stitched pocket + folded blue kitchen towel + tucked wooden pen
+    const apronBand = new THREE.Mesh(new THREE.TorusGeometry(0.186, 0.016, 8, 18), matApronTrim);
+    apronBand.rotation.x = Math.PI / 2;
+    apronBand.scale.set(1.05, 0.75, 1.0);
+    apronBand.position.set(0, -0.14, 0.0);
+    this.chestGroup.add(apronBand);
+
+    const apronPocket = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.115, 0.016), matApronTrim);
+    apronPocket.position.set(0, -0.24, 0.166);
+    this.chestGroup.add(apronPocket);
+
+    const pen = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.10, 6), matWood);
+    pen.position.set(0.05, -0.175, 0.168);
+    pen.rotation.z = -0.14;
+    this.chestGroup.add(pen);
+
+    const towel = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.22, 10), matTowel);
+    towel.scale.set(1.1, 1.0, 0.55);
+    towel.position.set(-0.155, -0.24, 0.115);
+    towel.rotation.z = 0.20;
     this.chestGroup.add(towel);
 
-    root.add(this.chestGroup);
+    // Belt buckle hint right above waist tie
+    const tieKnot = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), matApronTrim);
+    tieKnot.position.set(0, -0.14, -0.142);
+    this.chestGroup.add(tieKnot);
 
-    // --- Head, Face & Baker's Toque Hat ---
+    // Rounded shoulder deltoid caps so arms connect organically
+    [-0.195, 0.195].forEach((sx) => {
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), matJacket);
+      cap.position.set(sx, 0.265, 0);
+      this.chestGroup.add(cap);
+    });
+
+    this.bodyTiltGroup.add(this.chestGroup);
+
+    // --- 2. Smooth Sculpted Head, Expressive Face, Handlebar Mustache & Pleated Toque Hat ---
     this.headPivot = new THREE.Group();
-    this.headPivot.position.set(0, 1.48, 0);
+    this.headPivot.position.set(0, 1.33, 0.008);
 
-    // Neck
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.10, 0.14, 8), matSkin);
-    neck.position.y = -0.10;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.066, 0.10, 12), matSkin);
+    neck.position.y = -0.02;
     this.headPivot.add(neck);
 
-    // Head Base
-    const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.30), matSkin);
+    const headProfile = [
+      new THREE.Vector2(0.0, -0.02),
+      new THREE.Vector2(0.068, -0.01),
+      new THREE.Vector2(0.098, 0.04),
+      new THREE.Vector2(0.110, 0.12),
+      new THREE.Vector2(0.102, 0.20),
+      new THREE.Vector2(0.065, 0.245),
+      new THREE.Vector2(0.0, 0.255)
+    ];
+    const headMesh = new THREE.Mesh(new THREE.LatheGeometry(headProfile, 18), matSkin);
+    headMesh.scale.set(0.96, 1.0, 1.02);
     headMesh.castShadow = true;
     this.headPivot.add(headMesh);
 
-    // Hair sides and back
-    const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.22, 0.14), matHair);
-    hairBack.position.set(0, 0.04, -0.12);
+    // Ears
+    [-0.104, 0.104].forEach((ex) => {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.023, 8, 8), matSkin);
+      ear.scale.set(0.48, 0.92, 0.72);
+      ear.position.set(ex, 0.11, -0.01);
+      this.headPivot.add(ear);
+    });
+
+    // Side & back dark brown hair tucked cleanly under the toque band
+    const hairBack = new THREE.Mesh(
+      new THREE.SphereGeometry(0.112, 16, 12, Math.PI * 0.52, Math.PI * 0.96, Math.PI * 0.30, Math.PI * 0.48),
+      matHair
+    );
+    hairBack.position.set(0, 0.125, -0.016);
     this.headPivot.add(hairBack);
 
-    // Expressive Eyes (Polygonal)
-    [-0.08, 0.08].forEach(ex => {
-      const eyeSocket = new THREE.Mesh(
-        new THREE.BoxGeometry(0.06, 0.06, 0.04),
-        new THREE.MeshBasicMaterial({ color: 0x1E293B })
-      );
-      eyeSocket.position.set(ex, 0.04, 0.16);
-      this.headPivot.add(eyeSocket);
+    // Expressive rounded eyes with whites, pupils, catchlights & worried eyebrows
+    [-0.036, 0.036].forEach((ex) => {
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 8), matEyeWhite);
+      sclera.scale.set(1.0, 0.9, 0.6);
+      sclera.position.set(ex, 0.132, 0.102);
+      this.headPivot.add(sclera);
 
-      const catchLight = new THREE.Mesh(
-        new THREE.BoxGeometry(0.02, 0.02, 0.02),
-        new THREE.MeshBasicMaterial({ color: 0xFFFFFF })
-      );
-      catchLight.position.set(ex + 0.015, 0.05, 0.175);
-      this.headPivot.add(catchLight);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 8, 8), matEyeDark);
+      pupil.position.set(ex, 0.132, 0.110);
+      this.headPivot.add(pupil);
 
-      // Eyebrow
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, 0.03), matHair);
-      brow.position.set(ex, 0.09, 0.165);
-      brow.rotation.z = (ex > 0 ? 0.08 : -0.08); // Slight worried/expressive slant
+      const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.007, 0.028, 4, 6), matHair);
+      brow.rotation.z = Math.PI / 2 + (ex > 0 ? 0.18 : -0.18); // Slightly worried pleading brows
+      brow.position.set(ex, 0.162, 0.104);
       this.headPivot.add(brow);
     });
 
-    // Nose
-    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.08), matSkin);
-    nose.position.set(0, -0.01, 0.18);
+    // Sculpted rounded nose
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.020, 10, 8), matSkin);
+    nose.scale.set(0.88, 1.08, 1.15);
+    nose.position.set(0, 0.102, 0.118);
     this.headPivot.add(nose);
 
-    // Baker's Mustache
-    const mustache = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.05, 0.06), matHair);
-    mustache.position.set(0, -0.08, 0.17);
-    this.headPivot.add(mustache);
+    // Classic curled French handlebar mustache!
+    [-1, 1].forEach((side) => {
+      const stacheCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.072, 0.116),
+        new THREE.Vector3(side * 0.036, 0.070, 0.114),
+        new THREE.Vector3(side * 0.068, 0.080, 0.102)
+      ]);
+      const stache = new THREE.Mesh(new THREE.TubeGeometry(stacheCurve, 10, 0.013, 6, false), matHair);
+      this.headPivot.add(stache);
+    });
 
-    // Baker's Toque Hat (Tall puffy chef hat)
+    // Tall pleated French Baker's Toque Hat (seated snugly on head with soft top puffs)
     const hatGroup = new THREE.Group();
-    hatGroup.position.y = 0.18;
+    hatGroup.position.set(0, 0.170, -0.008);
+    hatGroup.rotation.set(-0.04, 0, 0.055); // Charming jaunty Parisian tilt!
 
-    // Hat Band
-    const hatBand = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 0.12, 16), matHat);
-    hatBand.position.y = 0.06;
-    hatGroup.add(hatBand);
+    const toqueProfile = [
+      new THREE.Vector2(0.103, 0.0),
+      new THREE.Vector2(0.108, 0.062),
+      new THREE.Vector2(0.102, 0.088), // Fitted band crease
+      new THREE.Vector2(0.146, 0.142), // Billowing crown
+      new THREE.Vector2(0.162, 0.212),
+      new THREE.Vector2(0.132, 0.270),
+      new THREE.Vector2(0.0, 0.290)
+    ];
+    const toqueGeo = new THREE.LatheGeometry(toqueProfile, 22);
+    const toqueMesh = new THREE.Mesh(toqueGeo, matHat);
+    toqueMesh.castShadow = true;
+    hatGroup.add(toqueMesh);
 
-    // Puffy Crown
-    const hatPuff = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.22, 0.35, 16), matHat);
-    hatPuff.position.y = 0.26;
-    hatPuff.castShadow = true;
-    hatGroup.add(hatPuff);
+    // Subtle puff lobes around top rim for classic pleated chef silhouette
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), matHat);
+      puff.scale.set(1.0, 0.72, 1.0);
+      puff.position.set(Math.cos(ang) * 0.082, 0.245, Math.sin(ang) * 0.082);
+      puff.castShadow = true;
+      hatGroup.add(puff);
+    }
 
-    // Top Pleat Bulge
-    const hatTop = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 8), matHat);
-    hatTop.position.y = 0.42;
-    hatTop.scale.set(1.1, 0.6, 1.1);
-    hatTop.castShadow = true;
-    hatGroup.add(hatTop);
-
-    hatGroup.rotation.z = 0.05; // Charming jaunty chef slant
     this.headPivot.add(hatGroup);
-    root.add(this.headPivot);
+    this.bodyTiltGroup.add(this.headPivot);
 
-    // --- Left Arm (Resting comfortably on hip) ---
-    const leftArmPivot = new THREE.Group();
-    leftArmPivot.position.set(-0.30, 1.22, 0);
+    // --- 3. Articulated Arms with Rolled-Up Chef Sleeves & Rounded Hands ---
+    const buildBakerArm = (side: -1 | 1): { shoulder: THREE.Group; forearm: THREE.Group } => {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(side * 0.205, 1.16, 0);
 
-    const leftUpperArm = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.26, 0.13), matShirt);
-    leftUpperArm.position.set(-0.06, -0.12, 0);
-    leftUpperArm.rotation.z = 0.35;
-    leftUpperArm.castShadow = true;
-    leftArmPivot.add(leftUpperArm);
+      const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.165, 6, 10), matJacket);
+      upperArm.position.y = -0.10;
+      upperArm.castShadow = true;
+      shoulder.add(upperArm);
 
-    const leftForearm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.12), matSkin);
-    leftForearm.position.set(-0.08, -0.28, 0.08);
-    leftForearm.rotation.x = -0.5;
-    leftForearm.rotation.z = 0.2;
-    leftForearm.castShadow = true;
-    leftArmPivot.add(leftForearm);
+      // Rolled white sleeve cuff at elbow
+      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.013, 6, 12), matApron);
+      cuff.rotation.x = Math.PI / 2;
+      cuff.position.y = -0.19;
+      shoulder.add(cuff);
 
-    const leftHand = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.10, 0.11), matSkin);
-    leftHand.position.set(-0.04, -0.34, 0.12);
-    leftArmPivot.add(leftHand);
-    root.add(leftArmPivot);
+      const forearm = new THREE.Group();
+      forearm.position.set(0, -0.21, 0);
 
-    // --- Right Arm (Expressive conversational gesturing pivot) ---
-    this.rightArmPivot = new THREE.Group();
-    this.rightArmPivot.position.set(0.30, 1.22, 0);
+      const lowerArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.037, 0.155, 6, 10), matSkin);
+      lowerArm.position.y = -0.095;
+      lowerArm.castShadow = true;
+      forearm.add(lowerArm);
 
-    const rightUpperArm = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.26, 0.13), matShirt);
-    rightUpperArm.position.set(0.04, -0.12, 0);
-    rightUpperArm.castShadow = true;
-    this.rightArmPivot.add(rightUpperArm);
+      if (side < 0) {
+        const watch = new THREE.Mesh(new THREE.CylinderGeometry(0.039, 0.039, 0.018, 12), matBrass);
+        watch.position.y = -0.165;
+        forearm.add(watch);
+      }
 
-    const rightForearm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.12), matSkin);
-    rightForearm.position.set(0.04, -0.28, 0.06);
-    rightForearm.rotation.x = -0.3;
-    rightForearm.castShadow = true;
-    this.rightArmPivot.add(rightForearm);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.039, 10, 8), matSkin);
+      hand.scale.set(0.92, 1.12, 0.72);
+      hand.position.set(0, -0.205, 0.008);
+      forearm.add(hand);
 
-    const rightHand = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.10, 0.11), matSkin);
-    rightHand.position.set(0.04, -0.36, 0.12);
-    this.rightArmPivot.add(rightHand);
-    root.add(this.rightArmPivot);
+      shoulder.add(forearm);
+      return { shoulder, forearm };
+    };
 
-    // --- Legs & Work Boots ---
-    [-0.13, 0.13].forEach(lx => {
+    const leftArm = buildBakerArm(-1);
+    const rightArm = buildBakerArm(1);
+    this.leftArmPivot = leftArm.shoulder;
+    this.leftForearmPivot = leftArm.forearm;
+    this.rightArmPivot = rightArm.shoulder;
+    this.rightForearmPivot = rightArm.forearm;
+
+    // Relaxed natural baker stance (left arm resting near waist, right ready to gesture)
+    this.leftArmPivot.rotation.set(-0.08, 0, -0.22);
+    this.leftForearmPivot.rotation.set(-0.62, 0, 0.25);
+    this.rightArmPivot.rotation.set(-0.14, 0, 0.18);
+    this.rightForearmPivot.rotation.set(-0.42, 0, -0.15);
+
+    this.bodyTiltGroup.add(this.leftArmPivot);
+    this.bodyTiltGroup.add(this.rightArmPivot);
+
+    // --- 4. Articulated Trousers & Rounded Leather Work Boots ---
+    [-0.105, 0.105].forEach((lx) => {
       const legGroup = new THREE.Group();
-      legGroup.position.set(lx, 0.58, 0);
+      legGroup.position.set(lx, 0.66, 0);
 
-      const pantsLeg = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.52, 0.19), matPants);
-      pantsLeg.position.y = -0.22;
-      pantsLeg.castShadow = true;
-      legGroup.add(pantsLeg);
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.20, 6, 12), matPants);
+      thigh.position.y = -0.14;
+      thigh.castShadow = true;
+      legGroup.add(thigh);
 
-      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.28), matBoots);
-      boot.position.set(0, -0.46, 0.04);
+      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.22, 6, 12), matPants);
+      shin.position.y = -0.41;
+      shin.castShadow = true;
+      legGroup.add(shin);
+
+      const boot = new THREE.Mesh(new THREE.CapsuleGeometry(0.050, 0.10, 6, 12), matLeather);
+      boot.rotation.x = Math.PI / 2;
+      boot.scale.set(1.0, 1.0, 0.88);
+      boot.position.set(0, -0.59, 0.036);
       boot.castShadow = true;
       legGroup.add(boot);
 
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.04, 0.29), matSoles);
-      sole.position.set(0, -0.52, 0.04);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.024, 0.185), matSoles);
+      sole.position.set(0, -0.642, 0.034);
       legGroup.add(sole);
 
-      root.add(legGroup);
+      this.bodyTiltGroup.add(legGroup);
     });
 
     return root;
@@ -353,51 +475,49 @@ export class NPCClaimant {
   }
 
   public update(time: number, playerPos: THREE.Vector3): boolean {
-    // 1. Animate Speech Beacon (Float & Rotate)
+    // 1. Animate Speech Beacon (Float & Rotate cleanly above new proportional toque hat)
     this.speechBubbleGroup.rotation.y = time * 1.5;
-    this.speechBubbleGroup.position.y = 2.45 + Math.sin(time * 3.0) * 0.08;
+    this.speechBubbleGroup.position.y = 2.08 + Math.sin(time * 3.0) * 0.07;
 
     // 2. Proximity Check with Player
     const dist = Math.hypot(this.position.x - playerPos.x, this.position.z - playerPos.z);
     const isNear = dist <= this.interactRadius;
 
-    // 3. Lifelike Procedural Animation
+    // 3. Lifelike Expressive Baker Animation
     if (this.proceduralRoot.visible) {
-      // Natural idle breathing (subtle chest rise)
-      if (this.chestGroup) {
-        this.chestGroup.position.y = 0.95 + Math.sin(time * 2.2) * 0.015;
-      }
+      // Natural idle breathing & subtle contrapposto weight shift
+      this.chestGroup.position.y = 0.90 + Math.sin(time * 2.2) * 0.012;
+      this.bodyTiltGroup.rotation.z = Math.sin(time * 1.1) * 0.018;
 
       if (isNear) {
-        // Look toward player
+        // Turn smoothly toward player
         const dx = playerPos.x - this.position.x;
         const dz = playerPos.z - this.position.z;
-        const targetAngle = Math.atan2(dx, dz);
-        this.group.rotation.y = targetAngle;
+        this.group.rotation.y = Math.atan2(dx, dz);
 
-        // Interactive head tracking & nodding
-        if (this.headPivot) {
-          this.headPivot.rotation.x = Math.sin(time * 2.8) * 0.06; // Concerned nod
-          this.headPivot.rotation.z = Math.sin(time * 2.0) * 0.03;
-        }
+        // Concerned Parisian nodding & expressive two-handed gesturing
+        this.headPivot.rotation.x = Math.sin(time * 2.8) * 0.065;
+        this.headPivot.rotation.y = Math.sin(time * 1.4) * 0.08;
+        this.headPivot.rotation.z = Math.sin(time * 2.0) * 0.035;
 
-        // Conversational hand gesturing
-        if (this.rightArmPivot) {
-          this.rightArmPivot.rotation.x = -0.3 + Math.sin(time * 3.5) * 0.18;
-          this.rightArmPivot.rotation.z = 0.1 + Math.cos(time * 2.5) * 0.08;
-        }
+        this.rightArmPivot.rotation.set(-0.42 + Math.sin(time * 3.5) * 0.22, 0.08, 0.24 + Math.cos(time * 2.5) * 0.09);
+        this.rightForearmPivot.rotation.set(-0.78 + Math.sin(time * 3.8) * 0.24, 0, -0.18);
 
-        this.speechBubbleGroup.scale.set(1.2, 1.2, 1.2);
+        this.leftArmPivot.rotation.set(-0.22 + Math.sin(time * 2.6 + 1.0) * 0.14, 0, -0.24);
+        this.leftForearmPivot.rotation.set(-0.72 + Math.cos(time * 2.8) * 0.18, 0, 0.22);
+
+        this.speechBubbleGroup.scale.set(1.15, 1.15, 1.15);
       } else {
-        // Neutral relaxed idle
-        if (this.headPivot) {
-          this.headPivot.rotation.x = 0;
-          this.headPivot.rotation.z = 0;
-        }
-        if (this.rightArmPivot) {
-          this.rightArmPivot.rotation.x = 0;
-          this.rightArmPivot.rotation.z = 0;
-        }
+        // Relaxed waiting stance with gentle head glances down the street
+        this.headPivot.rotation.x = Math.sin(time * 1.5) * 0.025;
+        this.headPivot.rotation.y = Math.sin(time * 0.65) * 0.22;
+        this.headPivot.rotation.z = 0;
+
+        this.rightArmPivot.rotation.set(-0.14 + Math.sin(time * 1.4) * 0.03, 0, 0.18);
+        this.rightForearmPivot.rotation.set(-0.42, 0, -0.15);
+        this.leftArmPivot.rotation.set(-0.08, 0, -0.22);
+        this.leftForearmPivot.rotation.set(-0.62, 0, 0.25);
+
         this.speechBubbleGroup.scale.set(1.0, 1.0, 1.0);
       }
     }

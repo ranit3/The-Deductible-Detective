@@ -241,6 +241,52 @@ export class SoundEffects {
     osc.stop(t + 0.14);
   }
 
+  // Crisp air whoosh for player/NPC punch or kick
+  public playMeleeSwing(isKick: boolean = false) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const dur = isKick ? 0.16 : 0.11;
+    const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.sin((i / data.length) * Math.PI);
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(isKick ? 320 : 520, t);
+    filter.frequency.exponentialRampToValueAtTime(isKick ? 140 : 220, t + dur);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(isKick ? 0.16 : 0.12, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    src.start(t);
+  }
+
+  // Heavy fleshy thud impact for punch/kick landing on NPC or player
+  public playMeleeHit(isKick: boolean = false) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(isKick ? 150 : 190, t);
+    osc.frequency.exponentialRampToValueAtTime(42, t + (isKick ? 0.14 : 0.09));
+    gain.gain.setValueAtTime(isKick ? 0.28 : 0.22, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + (isKick ? 0.15 : 0.10));
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.16);
+  }
+
   // Crisp stalk click + optional motorized servo whir for pop-up headlights
   public playHeadlightToggle(on: boolean, isPopup: boolean = false) {
     if (this.muted) return;

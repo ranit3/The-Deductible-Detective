@@ -5,6 +5,10 @@ import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
 import { DrivableCar, CarBodyType } from './DrivableCar';
 import { ModernCarGarage } from './ModernCarGarage';
+import { HawthorneHouse } from './HawthorneHouse';
+import { CarDealership } from './CarDealership';
+import { ExpandedRoads } from './ExpandedRoads';
+import { BreakableFenceManager } from './BreakableFence';
 
 export interface SpeedBumpZone {
   cx: number;
@@ -13,6 +17,28 @@ export interface SpeedBumpZone {
   halfWidth: number;
   length: number;
   height: number;
+}
+
+export interface BreakablePole {
+  kind: 'streetlight' | 'traffic_light';
+  mesh: THREE.Object3D;
+  collider: BoundingBox2D;
+  lampBulb?: THREE.Mesh;
+  x: number;
+  z: number;
+  baseY: number;
+  breakSpeedMps: number;
+  broken: boolean;
+  despawned: boolean;
+  velX: number;
+  velY: number;
+  velZ: number;
+  rotAxis: THREE.Vector3;
+  fallAngle: number;
+  fallSpeed: number;
+  groundTimer: number;
+  despawnDelay: number;
+  bounced: boolean;
 }
 
 /**
@@ -30,7 +56,12 @@ export class TownEnvironment {
   private modelLoader: ModelLoader;
   public colliders: BoundingBox2D[] = [];
   public cars: DrivableCar[] = [];
+  public breakablePoles: BreakablePole[] = [];
   public garage!: ModernCarGarage;
+  public house!: HawthorneHouse;
+  public dealership!: CarDealership;
+  public expandedRoads!: ExpandedRoads;
+  public readonly fences: BreakableFenceManager;
   public readonly cityDetailGroup: THREE.Group = new THREE.Group();
   public speedBumps: SpeedBumpZone[] = [
     { cx: -15.5, cz: -6.5, axis: 'x', halfWidth: 0.48, length: 5.4, height: 0.085 },
@@ -54,6 +85,7 @@ export class TownEnvironment {
   constructor(scene: THREE.Scene, modelLoader: ModelLoader) {
     this.scene = scene;
     this.modelLoader = modelLoader;
+    this.fences = new BreakableFenceManager(this.scene);
     this.buildTown();
   }
 
@@ -61,12 +93,20 @@ export class TownEnvironment {
     this.scene.add(this.cityDetailGroup);
     this.buildLandscape();
     this.buildRoadNetwork();
+    this.expandedRoads = new ExpandedRoads(this.scene);
+    this.colliders.push(...this.expandedRoads.colliders);
     this.buildSpeedBumps();
     this.buildZonedBuildingLots();
     this.garage = new ModernCarGarage(this.scene);
     this.colliders.push(...this.garage.colliders);
+    this.house = new HawthorneHouse(this.scene, this.fences);
+    this.colliders.push(...this.house.colliders);
+    this.dealership = new CarDealership(this.scene, this.modelLoader);
+    this.colliders.push(...this.dealership.colliders);
     this.buildCase1SiteDetails();
     this.buildStreetFurniture();
+    this.cars.push(...this.dealership.displayCars);
+    this.buildGrassTufts();
   }
 
   /**
@@ -78,12 +118,132 @@ export class TownEnvironment {
     }
   }
 
+  /**
+   * Updates GTA-style breakable streetlights (~20 km/h) and traffic signals (~40 km/h):
+   * detects high-speed car impacts, snaps the pole free, tumbles/slides it across the road,
+   * and smoothly sinks & despawns it after a few seconds on the ground.
+   */
+  public update(delta: number): void {
+    const dt = Math.min(0.05, Math.max(0.001, delta));
+    const qStep = new THREE.Quaternion();
+    this.fences.update(dt, this.cars);
+
+    for (let i = 0; i < this.breakablePoles.length; i++) {
+      const pole = this.breakablePoles[i];
+      if (pole.despawned) continue;
+
+      if (!pole.broken) {
+        // Check proximity to any moving car above this pole's break speed
+        for (let c = 0; c < this.cars.length; c++) {
+          const car = this.cars[c];
+          const spd = Math.abs(car.speed);
+          const totSpd = Math.hypot(
+            Math.sin(car.heading) * car.speed + car.impactVelX,
+            Math.cos(car.heading) * car.speed + car.impactVelZ
+          );
+          if (totSpd < pole.breakSpeedMps) continue;
+
+          const dx = pole.x - car.position.x;
+          const dz = pole.z - car.position.z;
+          const reach = Math.max(car.halfWidth, car.halfLength) + 0.55;
+          if (dx * dx + dz * dz > reach * reach) continue;
+
+          // Accurate OBB check so only actual hits snap the post
+          const fwdX = Math.sin(car.heading);
+          const fwdZ = Math.cos(car.heading);
+          const rightX = Math.cos(car.heading);
+          const rightZ = -Math.sin(car.heading);
+          const lx = dx * rightX + dz * rightZ;
+          const lz = dx * fwdX + dz * fwdZ;
+          if (Math.abs(lx) > car.halfWidth + 0.42 || Math.abs(lz) > car.halfLength + 0.42) continue;
+
+          // Snap the pole free!
+          pole.broken = true;
+          pole.collider.minY = -999;
+          pole.collider.maxY = -998;
+          if (pole.lampBulb) {
+            pole.lampBulb.visible = false;
+          }
+
+          const vx = fwdX * car.speed + car.impactVelX;
+          const vz = fwdZ * car.speed + car.impactVelZ;
+          const vLen = Math.hypot(vx, vz) || 1;
+          const nx = vx / vLen;
+          const nz = vz / vLen;
+
+          const isTraffic = pole.kind === 'traffic_light';
+          const launch = Math.min(isTraffic ? 8.5 : 11.0, totSpd * (isTraffic ? 0.55 : 0.72));
+          pole.velX = nx * launch + (Math.random() - 0.5) * 1.4;
+          pole.velZ = nz * launch + (Math.random() - 0.5) * 1.4;
+          pole.velY = Math.min(4.2, (isTraffic ? 1.6 : 2.2) + totSpd * 0.12);
+          // Rotation axis perpendicular to hit direction so the post falls AWAY from the car
+          pole.rotAxis.set(nz, 0, -nx).normalize();
+          pole.fallSpeed = (isTraffic ? 4.4 : 6.2) + totSpd * 0.18;
+
+          // Apply realistic car resistance (streetlights snap easily, traffic lights hit harder)
+          if (spd > 0.1) {
+            car.speed *= isTraffic ? 0.78 : 0.90;
+          }
+          car.applyImpactDamage(isTraffic ? 6.5 : 2.5, pole.x, pole.z, 1.0);
+          break;
+        }
+        continue;
+      }
+
+      // Simulate broken pole flying/toppling across the asphalt
+      const onGround = pole.mesh.position.y <= pole.baseY + 0.14 && pole.velY <= 0;
+      if (!onGround || Math.abs(pole.velX) > 0.08 || Math.abs(pole.velZ) > 0.08 || pole.fallAngle < Math.PI * 0.49) {
+        pole.mesh.position.x += pole.velX * dt;
+        pole.mesh.position.z += pole.velZ * dt;
+        pole.velY -= 14.5 * dt;
+        pole.mesh.position.y += pole.velY * dt;
+
+        if (pole.mesh.position.y <= pole.baseY + 0.10) {
+          pole.mesh.position.y = pole.baseY + 0.10;
+          if (!pole.bounced && pole.velY < -2.0) {
+            pole.bounced = true;
+            pole.velY = -pole.velY * 0.25;
+            pole.velX *= 0.62;
+            pole.velZ *= 0.62;
+          } else {
+            pole.velY = 0;
+            const drag = Math.exp(-5.8 * dt);
+            pole.velX *= drag;
+            pole.velZ *= drag;
+          }
+        }
+
+        if (pole.fallAngle < Math.PI * 0.5) {
+          const step = Math.min(Math.PI * 0.5 - pole.fallAngle, pole.fallSpeed * dt);
+          qStep.setFromAxisAngle(pole.rotAxis, step);
+          pole.mesh.quaternion.premultiply(qStep);
+          pole.fallAngle += step;
+          pole.fallSpeed *= Math.exp(-1.2 * dt);
+        }
+      } else {
+        pole.groundTimer += dt;
+        if (pole.groundTimer >= pole.despawnDelay) {
+          const sinkT = (pole.groundTimer - pole.despawnDelay) / 1.2;
+          if (sinkT >= 1.0) {
+            pole.mesh.visible = false;
+            pole.despawned = true;
+          } else {
+            pole.mesh.position.y = pole.baseY + 0.10 - sinkT * 0.48;
+            pole.mesh.scale.setScalar(1.0 - sinkT * 0.25);
+          }
+        }
+      }
+    }
+  }
+
   private buildLandscape() {
     const grassMat = new THREE.MeshStandardMaterial({
       color: 0xFFFFFF,
-      map: Textures.createGrassTexture(28, 26),
-      roughness: 0.92,
-      metalness: 0.02
+      map: Textures.createGrassTexture(26, 25),
+      bumpMap: Textures.createGrassBumpTexture(26, 25),
+      bumpScale: 0.08,
+      roughness: 0.93,
+      metalness: 0.01
     });
 
     const townGround = new THREE.Mesh(new THREE.BoxGeometry(109, 0.4, 105), grassMat);
@@ -166,6 +326,12 @@ export class TownEnvironment {
     const onOuterE = x >= 37.0 && x <= 38.6 && z >= -28.0 && z <= 21.0;
     if (onOuterN || onOuterS || onOuterW || onOuterE) {
       return 0.10;
+    }
+
+    // 5. Expanded asymmetric curved roads & roundabouts
+    if (this.expandedRoads) {
+      const expH = this.expandedRoads.getGroundHeight(x, z);
+      if (expH !== null) return expH;
     }
 
     return null;
@@ -585,22 +751,20 @@ export class TownEnvironment {
    * Vacant Zoned Building Plots (Curbed & Marked Ready to Design Houses 1 by 1)
    */
   private buildZonedBuildingLots() {
-    const padMat = new THREE.MeshStandardMaterial({ color: 0x65A30D, roughness: 0.92 });
-    const borderMat = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.7 });
+    const borderMat = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.78 });
     const postMat = new THREE.MeshStandardMaterial({ color: 0xF59E0B, roughness: 0.5 });
 
     const zonedLots: Array<{ label: string; x1: number; x2: number; z1: number; z2: number }> = [
-      // South Block along Main Street (PLOT 03 developed as Modern Glass Car Garage)
-      { label: 'PLOT 01', x1: -24.5, x2: -15.5, z1: -22.5, z2: -12.0 },
-      { label: 'PLOT 02', x1: -13.5, x2: -4.5, z1: -22.5, z2: -12.0 },
-      // East of Case 1 along Main Street
-      { label: 'PLOT 04', x1: 6.0, x2: 9.2, z1: 1.0, z2: 9.0 },
-      // North Block facing Oakridge Blvd
-      { label: 'PLOT 05', x1: -24.5, x2: -12.0, z1: 11.5, z2: 19.0 },
-      { label: 'PLOT 06', x1: -9.0, x2: 8.5, z1: 11.5, z2: 19.0 },
-      // NE & SE City Blocks (east of 4-lane Blvd de l'Étoile)
-      { label: 'PLOT 07', x1: 23.0, x2: 29.2, z1: -1.5, z2: 18.5 },
-      { label: 'PLOT 08', x1: 23.0, x2: 29.2, z1: -22.5, z2: -12.0 }
+      // South Block along Main Street (PLOT 02: Hawthorne Residence + Attached Garage, PLOT 03: Apex Auto Garage)
+      { label: 'PLOT 01', x1: -24.8, x2: -18.8, z1: -22.5, z2: -12.0 },
+      // East of Case 1 along Main Street (inset inside East sidewalk at x = 8.6)
+      { label: 'PLOT 04', x1: 5.8, x2: 8.2, z1: 1.0, z2: 9.0 },
+      // North Block facing Oakridge Blvd (aligned with 1.6m sidewalk setback)
+      { label: 'PLOT 05', x1: -24.8, x2: -12.0, z1: 11.5, z2: 19.0 },
+      { label: 'PLOT 06', x1: -9.6, x2: 8.0, z1: 11.5, z2: 19.0 },
+      // NE & SE City Blocks (east of 4-lane Blvd de l'Étoile, clean sidewalk setbacks)
+      { label: 'PLOT 07', x1: 23.2, x2: 29.0, z1: -1.2, z2: 18.8 },
+      { label: 'PLOT 08', x1: 23.2, x2: 29.0, z1: -22.8, z2: -11.7 }
     ];
 
     zonedLots.forEach(lot => {
@@ -609,18 +773,30 @@ export class TownEnvironment {
       const cx = (lot.x1 + lot.x2) / 2;
       const cz = (lot.z1 + lot.z2) / 2;
 
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), padMat);
+      const rx = Math.max(1.5, Math.round(w / 3.2));
+      const ry = Math.max(1.5, Math.round(d / 3.2));
+      const lotGrassMat = new THREE.MeshStandardMaterial({
+        color: 0xe6f2cf,
+        map: Textures.createGrassTexture(rx, ry),
+        bumpMap: Textures.createGrassBumpTexture(rx, ry),
+        bumpScale: 0.065,
+        roughness: 0.94
+      });
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), lotGrassMat);
       pad.position.set(cx, 0.02, cz);
       pad.receiveShadow = true;
       this.scene.add(pad);
 
-      // Subtle low stone lot edge outline
+      // Clean full-perimeter stone lot edging
       const curbN = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.12), borderMat);
       curbN.position.set(cx, 0.04, lot.z2);
-      this.scene.add(curbN);
       const curbS = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.12), borderMat);
       curbS.position.set(cx, 0.04, lot.z1);
-      this.scene.add(curbS);
+      const curbW = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, d), borderMat);
+      curbW.position.set(lot.x1, 0.04, cz);
+      const curbE = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, d), borderMat);
+      curbE.position.set(lot.x2, 0.04, cz);
+      this.scene.add(curbN, curbS, curbW, curbE);
 
       // Corner surveyor stakes
       [[lot.x1, lot.z1], [lot.x2, lot.z1], [lot.x1, lot.z2], [lot.x2, lot.z2]].forEach(([sx, sz]) => {
@@ -654,16 +830,26 @@ export class TownEnvironment {
     walkToPorch.receiveShadow = true;
     this.scene.add(walkToPorch);
 
-    // White Picket Fence behind Case 1 Bakery
-    [-3.2, 3.2].forEach(fx => {
+    // White Picket Fence behind Case 1 Bakery (fragile destructible wood!)
+    [
+      { fx: -3.2, minX: -5.2, maxX: -1.2 },
+      { fx: 3.2, minX: 1.2, maxX: 5.2 }
+    ].forEach(({ fx, minX, maxX }) => {
       const fence = this.modelLoader.instantiate('fence_picket', {
         position: [fx, 0, 9.8],
         castShadow: true
-      });
+      }) as THREE.Group;
       this.scene.add(fence);
+      const col: BoundingBox2D = { minX, maxX, minZ: 9.6, maxZ: 10.0, maxY: 1.2 };
+      this.colliders.push(col);
+      this.fences.registerFence({
+        group: fence,
+        collider: col,
+        woodColor: 0xf1f5f9,
+        maxHp: 2,
+        breakSpeedMps: 2.2
+      });
     });
-    this.colliders.push({ minX: -5.2, maxX: -1.2, minZ: 9.6, maxZ: 10.0 });
-    this.colliders.push({ minX: 1.2, maxX: 5.2, minZ: 9.6, maxZ: 10.0 });
   }
 
   /**
@@ -676,11 +862,12 @@ export class TownEnvironment {
     const redGlow = new THREE.MeshStandardMaterial({ color: 0xEF4444, emissive: 0xDC2626, emissiveIntensity: 1.1 });
     const greenGlow = new THREE.MeshStandardMaterial({ color: 0x22C55E, emissive: 0x16A34A, emissiveIntensity: 1.2 });
 
+    // Placed on the outer street curb apron so sidewalk crosswalk corners stay completely unobstructed for NPCs
     [
-      { x: 9.2, z: -2.5, rotY: 0, isGreen: true },
-      { x: 22.2, z: -10.5, rotY: Math.PI, isGreen: true },
-      { x: 22.2, z: -2.5, rotY: -Math.PI / 2, isGreen: false },
-      { x: 9.2, z: -10.5, rotY: Math.PI / 2, isGreen: false }
+      { x: 9.95, z: -3.25, rotY: 0, isGreen: true },
+      { x: 21.45, z: -9.75, rotY: Math.PI, isGreen: true },
+      { x: 21.45, z: -3.25, rotY: -Math.PI / 2, isGreen: false },
+      { x: 9.95, z: -9.75, rotY: Math.PI / 2, isGreen: false }
     ].forEach(sig => {
       const g = new THREE.Group();
       g.position.set(sig.x, 0.10, sig.z);
@@ -707,10 +894,32 @@ export class TownEnvironment {
       g.add(lamp);
 
       this.cityDetailGroup.add(g);
-      this.colliders.push({ minX: sig.x - 0.3, maxX: sig.x + 0.3, minZ: sig.z - 0.3, maxZ: sig.z + 0.3 });
+      const sigCol: BoundingBox2D = { minX: sig.x - 0.3, maxX: sig.x + 0.3, minZ: sig.z - 0.3, maxZ: sig.z + 0.3, minY: 0, maxY: 4.8 };
+      this.colliders.push(sigCol);
+      this.breakablePoles.push({
+        kind: 'traffic_light',
+        mesh: g,
+        collider: sigCol,
+        lampBulb: lamp,
+        x: sig.x,
+        z: sig.z,
+        baseY: 0.10,
+        breakSpeedMps: 10.5, // ~38-40 km/h sturdy traffic light break threshold
+        broken: false,
+        despawned: false,
+        velX: 0,
+        velY: 0,
+        velZ: 0,
+        rotAxis: new THREE.Vector3(1, 0, 0),
+        fallAngle: 0,
+        fallSpeed: 0,
+        groundTimer: 0,
+        despawnDelay: 8.5,
+        bounced: false
+      });
     });
 
-    // 2. Streetlights Along All Main Avenues
+    // 2. Streetlights Along All Main Avenues (fragile ~20 km/h breakable GTA-style posts)
     const lampPositions: Array<[number, number, number]> = [
       [-22.0, 0, -2.5], [-12.5, 0, -2.5], [-2.8, 0, -2.5], [6.8, 0, -2.5],
       [-18.0, 0, -10.2], [8.8, 0, -10.2],
@@ -721,7 +930,28 @@ export class TownEnvironment {
     lampPositions.forEach(lp => {
       const lamp = this.modelLoader.instantiate('streetlight', { position: lp, castShadow: false });
       this.cityDetailGroup.add(lamp);
-      this.colliders.push({ minX: lp[0] - 0.25, maxX: lp[0] + 0.25, minZ: lp[2] - 0.25, maxZ: lp[2] + 0.25 });
+      const lampCol: BoundingBox2D = { minX: lp[0] - 0.25, maxX: lp[0] + 0.25, minZ: lp[2] - 0.25, maxZ: lp[2] + 0.25, minY: 0, maxY: 4.5 };
+      this.colliders.push(lampCol);
+      this.breakablePoles.push({
+        kind: 'streetlight',
+        mesh: lamp,
+        collider: lampCol,
+        x: lp[0],
+        z: lp[2],
+        baseY: lp[1],
+        breakSpeedMps: 5.2, // ~19-20 km/h fragile street lamp break threshold
+        broken: false,
+        despawned: false,
+        velX: 0,
+        velY: 0,
+        velZ: 0,
+        rotAxis: new THREE.Vector3(1, 0, 0),
+        fallAngle: 0,
+        fallSpeed: 0,
+        groundTimer: 0,
+        despawnDelay: 7.5,
+        bounced: false
+      });
     });
 
     // 3. Boulevard Trees along Road Medians & Sidewalk Corners
@@ -758,165 +988,165 @@ export class TownEnvironment {
       position: [number, number, number];
       heading: number;
     }> = [
-      // Sedans
-      {
-        id: 'car_bureau_cruiser',
-        name: 'Claims Bureau Inspector Cruiser (Sedan)',
-        modelKey: 'car_sedan_navy',
-        bodyType: 'sedan',
-        position: [-4.2, 0.03, -4.8],
-        heading: Math.PI / 2 // Facing East along Main Street toward speed bumps & crossroad
-      },
-      {
-        id: 'car_driveway_sedan',
-        name: "Pierre's Sport Sedan",
-        modelKey: 'car_sedan',
-        bodyType: 'sedan',
-        position: [-10.2, 0.07, -0.6],
-        heading: Math.PI
-      },
-      {
-        id: 'car_avenue_coupe',
-        name: 'Amber Town Sedan',
-        modelKey: 'car_sedan_cream',
-        bodyType: 'sedan',
-        position: [19.6, 0.03, -13.2],
-        heading: 0
-      },
-      {
-        id: 'car_harbor_sedan',
-        name: 'Silver Executive Sedan',
-        modelKey: 'car_sedan_silver',
-        bodyType: 'sedan',
-        position: [2.0, 0.03, -32.5],
-        heading: Math.PI / 2
-      },
-      // SUVs
-      {
-        id: 'car_urban_suv',
-        name: 'Pearl Urban Crossover SUV',
-        modelKey: 'car_suv_white',
-        bodyType: 'suv',
-        position: [17.1, 0.03, 2.0],
-        heading: 0
-      },
-      {
-        id: 'car_trail_suv',
-        name: 'Highland Trail 4x4 SUV',
-        modelKey: 'car_suv_green',
-        bodyType: 'suv',
-        position: [-21.5, 0.03, -8.2],
-        heading: -Math.PI / 2
-      },
-      {
-        id: 'car_dockside_suv',
-        name: 'Dockside Patrol 4x4 SUV',
-        modelKey: 'car_suv_charcoal',
-        bodyType: 'suv',
-        position: [32.6, 0.03, -16.5],
-        heading: Math.PI
-      },
-      {
-        id: 'car_ridge_ranger_suv',
-        name: 'Pinecrest Trailhead 4x4 SUV',
-        modelKey: 'car_suv_green',
-        bodyType: 'suv',
-        position: [41.5, 0.03, 22.3],
-        heading: Math.PI / 2 // Parked at Oakridge East Trailhead facing Mountain Bridge & Ridge
-      },
-      {
-        id: 'car_endeavour_red',
-        name: 'Sunset Red Endeavour 4x4 SUV',
-        modelKey: 'car_endeavour_red',
-        bodyType: 'endeavour',
-        position: [2.0, 0.03, 22.4],
-        heading: Math.PI / 2 // Parked along Oakridge Blvd
-      },
-      {
-        id: 'car_endeavour_black',
-        name: 'Obsidian Sport Endeavour 4x4 SUV',
-        modelKey: 'car_endeavour_black',
-        bodyType: 'endeavour',
-        position: [-28.4, 0.03, 8.5],
-        heading: 0 // Parked along West End Ave
-      },
-      // Small Hatchbacks
-      {
-        id: 'car_bakery_hatch',
-        name: 'Mint City Hatchback',
-        modelKey: 'car_hatchback_mint',
-        bodyType: 'hatchback',
-        position: [-0.8, 0.03, -8.2],
-        heading: -Math.PI / 2
-      },
-      {
-        id: 'car_pocket_hatch',
-        name: 'Sunburst Pocket Hatchback',
-        modelKey: 'car_hatchback_yellow',
-        bodyType: 'hatchback',
-        position: [11.6, 0.03, 15.2],
-        heading: Math.PI
-      },
-      {
-        id: 'car_oakridge_hatch',
-        name: 'Coral Compact Hatchback',
-        modelKey: 'car_hatchback_coral',
-        bodyType: 'hatchback',
-        position: [-16.0, 0.03, 22.4],
-        heading: Math.PI / 2
-      },
-      // Mini Cooper S (Openable Panoramic Sunroof)
-      {
-        id: 'car_mini_sunny',
-        name: 'Sunny Yellow Mini Cooper S',
-        modelKey: 'car_mini_sunny',
-        bodyType: 'mini',
-        position: [4.5, 0.03, -8.2],
-        heading: -Math.PI / 2
-      },
-      {
-        id: 'car_mini_sage',
-        name: 'British Sage Mini Cooper S',
-        modelKey: 'car_mini_sage',
-        bodyType: 'mini',
-        position: [11.8, 0.03, -15.5],
-        heading: Math.PI
-      },
-      // Classic 1st-Gen Mid-Engine Supercar (1991 Honda NSX NA1)
-      {
-        id: 'car_nsx_red',
-        name: '1991 Honda NSX (NA1)',
-        modelKey: 'car_nsx_red',
-        bodyType: 'nsx',
-        position: [-7.2, 0.03, -8.2],
-        heading: -Math.PI / 2
-      },
-      // Motorcycles (Proportioned 1:1 with Detective & Vehicles)
-      {
-        id: 'bike_garage_scrambler',
-        name: 'Apex Twin-800 Street Scrambler',
-        modelKey: 'bike_scrambler_crimson',
-        bodyType: 'motorcycle',
-        position: [4.6, 0.10, -10.9],
-        heading: -Math.PI / 2 // Parked cleanly on the Modern Glass Car Garage forecourt
-      },
-      {
-        id: 'bike_garage_h2',
-        name: 'Apex H2-R Supercharged Sportbike',
-        modelKey: 'bike_sportbike_h2',
-        bodyType: 'sportbike',
-        position: [7.0, 0.10, -10.9],
-        heading: -Math.PI * 0.72 // Angled heroically on the Modern Glass Car Garage showcase apron
-      },
-      {
-        id: 'bike_trail_scrambler',
-        name: 'Pinecrest Dual-Sport 800 Moto',
-        modelKey: 'bike_scrambler_slate',
-        bodyType: 'motorcycle',
-        position: [43.5, 0.04, 25.8],
-        heading: Math.PI / 2 // Parked at the Mountain Trailhead ready for offroad climbs
-      }
-    ];
+        // Sedans
+        {
+          id: 'car_bureau_cruiser',
+          name: 'Claims Bureau Inspector Cruiser (Sedan)',
+          modelKey: 'car_sedan_navy',
+          bodyType: 'sedan',
+          position: [-4.2, 0.03, -4.8],
+          heading: Math.PI / 2 // Facing East along Main Street toward speed bumps & crossroad
+        },
+        {
+          id: 'car_driveway_sedan',
+          name: "Pierre's Sport Sedan",
+          modelKey: 'car_sedan',
+          bodyType: 'sedan',
+          position: [-10.2, 0.07, -0.6],
+          heading: Math.PI
+        },
+        {
+          id: 'car_avenue_coupe',
+          name: 'Amber Town Sedan',
+          modelKey: 'car_sedan_cream',
+          bodyType: 'sedan',
+          position: [19.6, 0.03, -13.2],
+          heading: 0
+        },
+        {
+          id: 'car_harbor_sedan',
+          name: 'Silver Executive Sedan',
+          modelKey: 'car_sedan_silver',
+          bodyType: 'sedan',
+          position: [2.0, 0.03, -32.5],
+          heading: Math.PI / 2
+        },
+        // SUVs
+        {
+          id: 'car_urban_suv',
+          name: 'Pearl Urban Crossover SUV',
+          modelKey: 'car_suv_white',
+          bodyType: 'suv',
+          position: [17.1, 0.03, 2.0],
+          heading: 0
+        },
+        {
+          id: 'car_trail_suv',
+          name: 'Highland Trail 4x4 SUV',
+          modelKey: 'car_suv_green',
+          bodyType: 'suv',
+          position: [-21.5, 0.03, -8.2],
+          heading: -Math.PI / 2
+        },
+        {
+          id: 'car_dockside_suv',
+          name: 'Dockside Patrol 4x4 SUV',
+          modelKey: 'car_suv_charcoal',
+          bodyType: 'suv',
+          position: [32.6, 0.03, -16.5],
+          heading: Math.PI
+        },
+        {
+          id: 'car_ridge_ranger_suv',
+          name: 'Pinecrest Trailhead 4x4 SUV',
+          modelKey: 'car_suv_green',
+          bodyType: 'suv',
+          position: [41.5, 0.03, 22.3],
+          heading: Math.PI / 2 // Parked at Oakridge East Trailhead facing Mountain Bridge & Ridge
+        },
+        {
+          id: 'car_endeavour_red',
+          name: 'Sunset Red Endeavour 4x4 SUV',
+          modelKey: 'car_endeavour_red',
+          bodyType: 'endeavour',
+          position: [2.0, 0.03, 22.4],
+          heading: Math.PI / 2 // Parked along Oakridge Blvd
+        },
+        {
+          id: 'car_endeavour_black',
+          name: 'Obsidian Sport Endeavour 4x4 SUV',
+          modelKey: 'car_endeavour_black',
+          bodyType: 'endeavour',
+          position: [-28.4, 0.03, 8.5],
+          heading: 0 // Parked along West End Ave
+        },
+        // Small Hatchbacks
+        {
+          id: 'car_bakery_hatch',
+          name: 'Mint City Hatchback',
+          modelKey: 'car_hatchback_mint',
+          bodyType: 'hatchback',
+          position: [-0.8, 0.03, -8.2],
+          heading: -Math.PI / 2
+        },
+        {
+          id: 'car_pocket_hatch',
+          name: 'Sunburst Pocket Hatchback',
+          modelKey: 'car_hatchback_yellow',
+          bodyType: 'hatchback',
+          position: [11.6, 0.03, 15.2],
+          heading: Math.PI
+        },
+        {
+          id: 'car_oakridge_hatch',
+          name: 'Coral Compact Hatchback',
+          modelKey: 'car_hatchback_coral',
+          bodyType: 'hatchback',
+          position: [-16.0, 0.03, 22.4],
+          heading: Math.PI / 2
+        },
+        // Mini Cooper S (Openable Panoramic Sunroof)
+        {
+          id: 'car_mini_sunny',
+          name: 'Sunny Yellow Mini Cooper S',
+          modelKey: 'car_mini_sunny',
+          bodyType: 'mini',
+          position: [4.5, 0.03, -8.2],
+          heading: -Math.PI / 2
+        },
+        {
+          id: 'car_mini_sage',
+          name: 'British Sage Mini Cooper S',
+          modelKey: 'car_mini_sage',
+          bodyType: 'mini',
+          position: [11.8, 0.03, -15.5],
+          heading: Math.PI
+        },
+        // Classic 1st-Gen Mid-Engine Supercar (1991 Honda NSX NA1) — parked inside Hawthorne Residence attached garage
+        {
+          id: 'car_nsx_red',
+          name: '1991 Honda NSX (NA1)',
+          modelKey: 'car_nsx_red',
+          bodyType: 'nsx',
+          position: [-15.4, 0.14, -17.55],
+          heading: 0 // Facing North straight out the overhead carriage garage door onto Main Street
+        },
+        // Motorcycles (Proportioned 1:1 with Detective & Vehicles)
+        {
+          id: 'bike_garage_scrambler',
+          name: 'Apex Twin-800 Street Scrambler',
+          modelKey: 'bike_scrambler_crimson',
+          bodyType: 'motorcycle',
+          position: [4.6, 0.10, -10.9],
+          heading: -Math.PI / 2 // Parked cleanly on the Modern Glass Car Garage forecourt
+        },
+        {
+          id: 'bike_garage_h2',
+          name: 'Apex H2-R Supercharged Sportbike',
+          modelKey: 'bike_sportbike_h2',
+          bodyType: 'sportbike',
+          position: [7.0, 0.10, -10.9],
+          heading: -Math.PI * 0.72 // Angled heroically on the Modern Glass Car Garage showcase apron
+        },
+        {
+          id: 'bike_trail_scrambler',
+          name: 'Pinecrest Dual-Sport 800 Moto',
+          modelKey: 'bike_scrambler_slate',
+          bodyType: 'motorcycle',
+          position: [43.5, 0.04, 25.8],
+          heading: Math.PI / 2 // Parked at the Mountain Trailhead ready for offroad climbs
+        }
+      ];
 
     vehicleFleet.forEach((v) => {
       const carModel = this.modelLoader.instantiate(v.modelKey);
@@ -930,5 +1160,135 @@ export class TownEnvironment {
         heading: v.heading
       }));
     });
+  }
+
+  /**
+   * Single-draw-call InstancedMesh of ankle-high 3D grass blade tufts along sidewalk edges,
+   * vacant building plots, and empty outer meadow margins for crisp tactile ground depth.
+   */
+  private buildGrassTufts() {
+    // Build a crossed 2-card tapered grass clump geometry
+    const blade1 = new THREE.PlaneGeometry(0.42, 0.22);
+    blade1.translate(0, 0.10, 0);
+    const blade2 = blade1.clone();
+    blade2.rotateY(Math.PI / 2);
+    const blade3 = blade1.clone();
+    blade3.rotateY(Math.PI / 4);
+    const tuftGeo = mergeGeometries([blade1, blade2, blade3], false);
+    blade1.dispose();
+    blade2.dispose();
+    blade3.dispose();
+    if (!tuftGeo) return;
+
+    // Create delicate alpha-cutout grass blade texture safely (works headless without DOM)
+    let bladeTex: THREE.CanvasTexture | null = null;
+    if (typeof document !== 'undefined') {
+      const cvs = document.createElement('canvas');
+      cvs.width = 64;
+      cvs.height = 64;
+      const ctx = cvs.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, 64, 64);
+        const cols = ['#3A6B1A', '#4D8020', '#63962E', '#7AA83B', '#2F5616'];
+        for (let i = 0; i < 9; i++) {
+          const bx = 8 + i * 6 + ((i % 3) - 1) * 2;
+          const tipX = bx + ((i % 5) - 2) * 3.5;
+          const tipY = 8 + ((i * 7) % 18);
+          ctx.fillStyle = cols[i % cols.length];
+          ctx.beginPath();
+          ctx.moveTo(bx - 3, 64);
+          ctx.quadraticCurveTo((bx + tipX) * 0.5, 36, tipX, tipY);
+          ctx.quadraticCurveTo((bx + tipX) * 0.5 + 2, 38, bx + 3, 64);
+          ctx.closePath();
+          ctx.fill();
+        }
+        bladeTex = new THREE.CanvasTexture(cvs);
+        bladeTex.colorSpace = THREE.SRGBColorSpace;
+        bladeTex.needsUpdate = true;
+      }
+    }
+
+    const tuftMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: bladeTex,
+      alphaTest: bladeTex ? 0.35 : 0,
+      roughness: 0.90,
+      side: THREE.DoubleSide
+    });
+
+    const placements: Array<{ x: number; y: number; z: number; s: number; r: number; tint: number }> = [];
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const tints = [0xd9ecbe, 0xc8e29e, 0xe8f2c8, 0xbcd88e, 0xe2e8b0];
+
+    const addCluster = (x: number, y: number, z: number, scaleMin = 0.72, scaleMax = 1.28) => {
+      placements.push({
+        x, y, z,
+        s: scaleMin + rand() * (scaleMax - scaleMin),
+        r: rand() * Math.PI,
+        tint: tints[Math.floor(rand() * tints.length)]
+      });
+    };
+
+    // 1. Vacant building plot grass tufts
+    const lots: Array<[number, number, number, number, number]> = [
+      [-24.6, -19.0, -22.2, -12.3, 28], // PLOT 01
+      [6.0, 8.0, 1.3, 8.7, 12],         // PLOT 04
+      [-24.5, -12.3, 11.8, 18.7, 36],   // PLOT 05
+      [-9.3, 7.7, 11.8, 18.7, 42],      // PLOT 06
+      [23.5, 28.7, -0.9, 18.5, 38],     // PLOT 07
+      [23.5, 28.7, -22.5, -12.0, 26]    // PLOT 08
+    ];
+    for (const [x1, x2, z1, z2, count] of lots) {
+      for (let i = 0; i < count; i++) {
+        addCluster(x1 + rand() * (x2 - x1), 0.035, z1 + rand() * (z2 - z1), 0.75, 1.38);
+      }
+    }
+
+    // 2. Natural sidewalk edge tufts along inner block seams (skip driveways)
+    const edges: Array<{ x1: number; x2: number; z1: number; z2: number; n: number }> = [
+      { x1: -25.2, x2: -18.2, z1: -11.35, z2: -11.12, n: 18 }, // SW block Main St sidewalk edge (west of garage drive)
+      { x1: -25.2, x2: -18.6, z1: -23.35, z2: -23.05, n: 16 }, // SW block Harbor sidewalk edge
+      { x1: -25.2, x2: 8.2, z1: 19.1, z2: 19.35, n: 44 },      // NW block Oakridge sidewalk edge
+      { x1: -25.2, x2: -12.5, z1: -1.85, z2: -1.62, n: 22 },   // NW block Main St west of bakery
+      { x1: 23.0, x2: 29.2, z1: 19.05, z2: 19.32, n: 16 },     // NE block Oakridge edge
+      { x1: 23.0, x2: 29.2, z1: -23.35, z2: -23.05, n: 16 },   // SE block Harbor edge
+      { x1: -24.0, x2: 30.0, z1: 34.7, z2: 36.2, n: 48 },      // North outer sidewalk verge
+      { x1: -24.0, x2: 27.0, z1: -40.2, z2: -38.7, n: 44 },    // South outer sidewalk verge
+      { x1: -36.5, x2: -34.7, z1: -26.0, z2: 22.0, n: 36 },    // West outer sidewalk verge
+      { x1: 38.7, x2: 40.8, z1: -26.0, z2: 18.0, n: 32 }       // East outer sidewalk verge
+    ];
+    for (const e of edges) {
+      for (let i = 0; i < e.n; i++) {
+        addCluster(e.x1 + rand() * (e.x2 - e.x1), 0.01, e.z1 + rand() * (e.z2 - e.z1), 0.62, 1.15);
+      }
+    }
+
+    // 3. Soft grass tufts peeking near Hawthorne Residence picket fences
+    for (let x = -13.3; x <= -10.5; x += 0.68) addCluster(x, 0.03, -11.72 - rand() * 0.18, 0.55, 0.90);
+    for (let x = -7.4; x <= -4.7; x += 0.68) addCluster(x, 0.03, -11.72 - rand() * 0.18, 0.55, 0.90);
+
+    const inst = new THREE.InstancedMesh(tuftGeo, tuftMat, placements.length);
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    for (let i = 0; i < placements.length; i++) {
+      const p = placements[i];
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, p.r, 0);
+      dummy.scale.set(p.s, p.s * (0.85 + rand() * 0.35), p.s);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+      color.setHex(p.tint);
+      inst.setColorAt(i, color);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.receiveShadow = true;
+    inst.castShadow = false;
+    inst.userData.ignoreBullet = true;
+    this.cityDetailGroup.add(inst);
   }
 }

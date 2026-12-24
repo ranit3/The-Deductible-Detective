@@ -48,6 +48,12 @@ export interface CarSpecs {
   pitchC: number;
   rollK: number;
   rollC: number;
+  maxBumpTravel: number;
+  maxDroopTravel: number;
+  maxBodyHeave: number;
+  rollGain: number;
+  maxBodyRoll: number;
+  maxBodyPitch: number;
 }
 
 export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
@@ -77,7 +83,13 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     pitchK: 115.0,
     pitchC: 14.0,
     rollK: 125.0,
-    rollC: 14.5
+    rollC: 14.5,
+    maxBumpTravel: 0.048,
+    maxDroopTravel: 0.075,
+    maxBodyHeave: 0.045,
+    rollGain: 0.0072,
+    maxBodyRoll: 0.080,
+    maxBodyPitch: 0.055
   },
   suv: {
     mass: 2150,
@@ -105,7 +117,13 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     pitchK: 122.0,
     pitchC: 15.2,
     rollK: 132.0,
-    rollC: 16.0
+    rollC: 16.0,
+    maxBumpTravel: 0.085,
+    maxDroopTravel: 0.115,
+    maxBodyHeave: 0.072,
+    rollGain: 0.0112,
+    maxBodyRoll: 0.130,
+    maxBodyPitch: 0.075
   },
   endeavour: {
     mass: 2580,
@@ -133,7 +151,13 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     pitchK: 128.0,
     pitchC: 16.0,
     rollK: 145.0,
-    rollC: 17.5
+    rollC: 17.5,
+    maxBumpTravel: 0.105,
+    maxDroopTravel: 0.135,
+    maxBodyHeave: 0.085,
+    rollGain: 0.0126,
+    maxBodyRoll: 0.145,
+    maxBodyPitch: 0.082
   },
   hatchback: {
     mass: 1050,
@@ -161,7 +185,13 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     pitchK: 130.0,
     pitchC: 15.0,
     rollK: 140.0,
-    rollC: 15.5
+    rollC: 15.5,
+    maxBumpTravel: 0.040,
+    maxDroopTravel: 0.065,
+    maxBodyHeave: 0.038,
+    rollGain: 0.0066,
+    maxBodyRoll: 0.072,
+    maxBodyPitch: 0.052
   },
   mini: {
     mass: 1210,
@@ -189,7 +219,13 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     pitchK: 138.0,
     pitchC: 15.8,
     rollK: 152.0,
-    rollC: 16.5
+    rollC: 16.5,
+    maxBumpTravel: 0.032,
+    maxDroopTravel: 0.055,
+    maxBodyHeave: 0.030,
+    rollGain: 0.0046,
+    maxBodyRoll: 0.050,
+    maxBodyPitch: 0.042
   },
   nsx: {
     mass: 1370,
@@ -208,7 +244,7 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     brakeDecel: 19.8,
     rollingDrag: 0.44,
     aeroDrag: 0.0042,
-    maxSteerAngle: 0.56,
+    maxSteerAngle: 0.48,
     maxLatAccel: 11.8,
     steerRate: 1.92,
     steerReturnRate: 3.3,
@@ -217,7 +253,13 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     pitchK: 150.0,
     pitchC: 17.0,
     rollK: 168.0,
-    rollC: 18.0
+    rollC: 18.0,
+    maxBumpTravel: 0.022,
+    maxDroopTravel: 0.045,
+    maxBodyHeave: 0.020,
+    rollGain: 0.0028,
+    maxBodyRoll: 0.032,
+    maxBodyPitch: 0.030
   },
   motorcycle: {
     mass: 215,
@@ -245,7 +287,13 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     pitchK: 95.0,
     pitchC: 11.5,
     rollK: 110.0,
-    rollC: 13.0
+    rollC: 13.0,
+    maxBumpTravel: 0.14,
+    maxDroopTravel: 0.14,
+    maxBodyHeave: 0.10,
+    rollGain: 0.036,
+    maxBodyRoll: 0.46,
+    maxBodyPitch: 0.22
   },
   sportbike: {
     mass: 238,
@@ -273,7 +321,13 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     pitchK: 112.0,
     pitchC: 13.0,
     rollK: 128.0,
-    rollC: 14.2
+    rollC: 14.2,
+    maxBumpTravel: 0.12,
+    maxDroopTravel: 0.12,
+    maxBodyHeave: 0.08,
+    rollGain: 0.036,
+    maxBodyRoll: 0.48,
+    maxBodyPitch: 0.20
   }
 };
 
@@ -284,6 +338,7 @@ export interface CarConfig {
   model: THREE.Group;
   position: [number, number, number];
   heading: number; // Radians: 0 faces +Z, Math.PI faces -Z, Math.PI/2 faces +X
+  isDisplayLocked?: boolean;
 }
 
 /**
@@ -311,6 +366,7 @@ export class DrivableCar {
   public onGroundSurface: 'asphalt' | 'offroad' = 'asphalt';
   public steerAngle: number = 0;
   public isOccupied: boolean = false;
+  public isDisplayLocked: boolean = false;
 
   // Exposed suspension, crash impulse & damage state for telemetry & testing
   public suspPitch: number = 0;
@@ -386,6 +442,12 @@ export class DrivableCar {
   private readonly pitchC: number;
   private readonly rollK: number;
   private readonly rollC: number;
+  private readonly maxBumpTravel: number;
+  private readonly maxDroopTravel: number;
+  private readonly maxBodyHeave: number;
+  private readonly rollGain: number;
+  private readonly maxBodyRoll: number;
+  private readonly maxBodyPitch: number;
 
   private pitchVel: number = 0;
   private rollVel: number = 0;
@@ -476,6 +538,7 @@ export class DrivableCar {
     this.id = config.id;
     this.name = config.name;
     this.bodyType = config.bodyType ?? 'sedan';
+    this.isDisplayLocked = Boolean(config.isDisplayLocked);
     const specs = CAR_SPECS[this.bodyType];
     this.mass = specs.mass;
     this.invMass = 1 / specs.mass;
@@ -508,6 +571,12 @@ export class DrivableCar {
     this.pitchC = specs.pitchC;
     this.rollK = specs.rollK;
     this.rollC = specs.rollC;
+    this.maxBumpTravel = specs.maxBumpTravel;
+    this.maxDroopTravel = specs.maxDroopTravel;
+    this.maxBodyHeave = specs.maxBodyHeave;
+    this.rollGain = specs.rollGain;
+    this.maxBodyRoll = specs.maxBodyRoll;
+    this.maxBodyPitch = specs.maxBodyPitch;
 
     this.group = config.model;
     this.position = new THREE.Vector3(...config.position);
@@ -1452,6 +1521,10 @@ export class DrivableCar {
       (!this.abandonedInMotion || (this.isFallen && !this.isBeingPickedUp && Math.abs(this.suspRoll - this.fallSide * 1.28) < 0.03 && Math.abs(this.rollVel) < 0.02)) &&
       (!this.isFallen || this.isBeingPickedUp || (Math.abs(this.suspRoll - this.fallSide * 1.28) < 0.03 && Math.abs(this.rollVel) < 0.02)) &&
       this.autoCloseTimerFL <= 0 &&
+      Math.abs(this.doorFLAngle - (this.doorFLOpen ? 0.92 : 0)) < 0.01 &&
+      Math.abs(this.doorFRAngle - (this.doorFROpen ? 0.92 : 0)) < 0.01 &&
+      Math.abs(this.hoodAngle - (this.hoodOpen ? 0.72 : 0)) < 0.01 &&
+      Math.abs(this.trunkAngle - (this.trunkOpen ? 0.78 : 0)) < 0.01 &&
       Math.abs(this.roofOpenProgress - (this.roofOpen ? 1 : 0)) < 0.005 &&
       Math.abs(this.headlightPopProgress - (this.headlightsOn ? 1 : 0)) < 0.005 &&
       Math.abs(this.engineHatchAngle - (this.engineHatchOpen ? 0.88 : 0)) < 0.005 &&
@@ -1478,10 +1551,21 @@ export class DrivableCar {
     // Damage gently reduces top engine speed (still >= 62% so player never gets soft-locked)
     const effectiveMaxFwd = this.maxForwardSpeed * (1 - 0.38 * (this.damage * 0.01));
 
+    // Locked dealership display cars stay planted firmly on their pedestals (zero driving/rolling),
+    // while doors, hoods, trunks, engine hatches & panoramic roofs remain 100% interactive.
+    if (this.isDisplayLocked) {
+      this.isOccupied = false;
+      this.speed = 0;
+      this.lateralSpeed = 0;
+      this.impactVelX = 0;
+      this.impactVelZ = 0;
+      this.impactAngVel = 0;
+    }
+
     // 1. Progressive Throttle, Torque Curve, Braking, Coasting & Aerodynamic Drag
-    const canDrive = this.isOccupied && !this.isRolledOver;
+    const canDrive = !this.isDisplayLocked && this.isOccupied && !this.isRolledOver && !this.isFallen;
     const wantThrottle = canDrive && this.keys.w && !this.keys.space && this.speed >= -0.25 ? 1 : 0;
-    const wantBrake = this.isOccupied && (this.keys.space || (this.keys.s && this.speed > 0.25) || (this.keys.w && this.speed < -0.25)) ? 1 : 0;
+    const wantBrake = this.isOccupied && !this.isFallen && (this.keys.space || (this.keys.s && this.speed > 0.25) || (this.keys.w && this.speed < -0.25)) ? 1 : 0;
     const wantReverse = canDrive && this.keys.s && !this.keys.space && this.speed <= 0.25 ? 1 : 0;
 
     this.throttleInput += (wantThrottle - this.throttleInput) * Math.min(1.0, (wantThrottle > 0 ? 12.0 : 10.0) * dt);
@@ -1764,7 +1848,7 @@ export class DrivableCar {
             const intensity = Math.min(1, impactPower / 15.0);
             this.pitchVel += (fwdX * nx + fwdZ * nz) * intensity * 1.4;
             this.rollVel += (fwdX * nz - fwdZ * nx) * intensity * 1.4;
-            if (isMoto && (impactPower > 3.5 || (!this.isOccupied && this.abandonedInMotion))) {
+            if (isMoto && (impactPower > 8.5 || (!this.isOccupied && this.abandonedInMotion && impactPower > 2.2))) {
               const sideAlign = fwdX * nz - fwdZ * nx;
               this.fallSide = Math.abs(sideAlign) > 0.08 ? Math.sign(sideAlign) : (this.fallSide || -1);
               this.isFallen = true;
@@ -1904,13 +1988,19 @@ export class DrivableCar {
             force: number
           ) => {
             if (!bike.isTwoWheeler() || bike.isBeingPickedUp) return;
-            const threshold = bike.isOccupied ? 3.2 : 1.8;
-            if (force < threshold) return;
-            // Tip the bike AWAY from the hitting vehicle along its local lateral axis
+            const threshold = bike.isOccupied ? 7.5 : 3.2;
             const sideAlign = bFwdX * nz - bFwdZ * nx;
             const tipDir = Math.abs(sideAlign) > 0.08
               ? Math.sign(sideAlign) * dirSign
               : (bike.fallSide || -1);
+            if (force < threshold) {
+              // Mild bump: give a physical wobble/push without knocking the rider down
+              if (force > 1.0) {
+                bike.rollVel += tipDir * Math.min(2.6, force * 0.38);
+              }
+              return;
+            }
+            // Tip the bike AWAY from the hitting vehicle along its local lateral axis
             bike.fallSide = tipDir >= 0 ? 1 : -1;
             bike.isFallen = true;
             bike.abandonedInMotion = true;
@@ -1996,8 +2086,7 @@ export class DrivableCar {
       }
     } else {
       terrainRoll = Math.atan2(posXAvgH - negXAvgH, tw * 2);
-      const isSuv = this.bodyType === 'suv' || this.bodyType === 'endeavour';
-      cornerRoll = Math.max(-0.18, Math.min(0.18, latAccel * (isSuv ? 0.0135 : 0.0105)));
+      cornerRoll = Math.max(-this.maxBodyRoll, Math.min(this.maxBodyRoll, latAccel * this.rollGain));
     }
     const maxRollLimit = (isMoto && this.isFallen) ? 1.45 : 0.55;
     const targetRoll = Math.max(-maxRollLimit, Math.min(maxRollLimit, terrainRoll + cornerRoll));
@@ -2079,10 +2168,24 @@ export class DrivableCar {
         const pitchForce = (this.pitchK * 0.72) * (bodyPitchGoal - this.bodySuspPitch) - (this.pitchC * 0.85) * this.pitchVel;
         this.pitchVel += pitchForce * subDt;
         this.bodySuspPitch += this.pitchVel * subDt;
+        if (this.bodySuspPitch > this.maxBodyPitch) {
+          this.bodySuspPitch = this.maxBodyPitch;
+          if (this.pitchVel > 0) this.pitchVel = 0;
+        } else if (this.bodySuspPitch < -this.maxBodyPitch) {
+          this.bodySuspPitch = -this.maxBodyPitch;
+          if (this.pitchVel < 0) this.pitchVel = 0;
+        }
 
         const rollForce = (this.rollK * 0.62) * (bodyRollGoal - this.bodySuspRoll) - (this.rollC * 0.80) * this.rollVel;
         this.rollVel += rollForce * subDt;
         this.bodySuspRoll += this.rollVel * subDt;
+        if (this.bodySuspRoll > this.maxBodyRoll) {
+          this.bodySuspRoll = this.maxBodyRoll;
+          if (this.rollVel > 0) this.rollVel = 0;
+        } else if (this.bodySuspRoll < -this.maxBodyRoll) {
+          this.bodySuspRoll = -this.maxBodyRoll;
+          if (this.rollVel < 0) this.rollVel = 0;
+        }
 
         this.suspPitch = this.terrainPitchSmooth + this.bodySuspPitch;
         this.suspRoll = this.terrainRollSmooth + this.bodySuspRoll;
@@ -2144,7 +2247,7 @@ export class DrivableCar {
       } else {
         this.carBody.rotation.x = this.bodySuspPitch;
         this.carBody.rotation.z = this.bodySuspRoll;
-        const targetHeave = Math.max(-0.10, Math.min(0.10, (avgGroundY - this.position.y) * 0.55));
+        const targetHeave = Math.max(-this.maxBodyHeave, Math.min(this.maxBodyHeave, (avgGroundY - this.position.y) * 0.55));
         this.bodyHeaveOffset += (targetHeave - this.bodyHeaveOffset) * Math.min(1, 14.0 * dt);
         this.carBody.position.y = this.bodyHeaveOffset;
       }
@@ -2175,10 +2278,16 @@ export class DrivableCar {
     } else {
       const sinTP = Math.sin(this.terrainPitchSmooth);
       const sinTR = Math.sin(this.terrainRollSmooth);
+      const sinBP = Math.sin(this.bodySuspPitch);
+      const sinBR = Math.sin(this.bodySuspRoll);
+      const bodyDrop = Math.max(0, -this.bodyHeaveOffset);
       const setWheelTravel = (hub: THREE.Object3D | null, cornerH: number, lx: number, lz: number) => {
         if (!hub) return;
         const planeH = this.position.y - lz * sinTP + lx * sinTR;
-        const travelOffset = Math.max(-0.16, Math.min(0.16, cornerH - planeH));
+        // Subtract fender drop from body roll/pitch/heave so tires stay cleanly inside wheel arches
+        const fenderDropAtCorner = bodyDrop + Math.max(0, -lx * sinBR + lz * sinBP);
+        const effMaxBump = Math.max(-0.02, this.maxBumpTravel - fenderDropAtCorner);
+        const travelOffset = Math.max(-this.maxDroopTravel, Math.min(effMaxBump, cornerH - planeH));
         hub.position.y = this.wheelRadius + travelOffset;
       };
       setWheelTravel(this.wheelHubs.FL, hFL, -tw, halfWB);

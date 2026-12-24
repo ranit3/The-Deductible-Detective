@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DrivableCar } from './DrivableCar';
 import { WalkingNPC, WalkingNPCManager } from './WalkingNPCs';
+import type { BreakableFenceManager } from './BreakableFence';
 
 interface ActiveTracer {
   mesh: THREE.Mesh;
@@ -104,7 +105,8 @@ export class PistolSystem {
     muzzleWorldPos: THREE.Vector3,
     walkingNPCs: WalkingNPCManager,
     cars: DrivableCar[],
-    groundHeightFn: (x: number, z: number, y?: number) => number
+    groundHeightFn: (x: number, z: number, y?: number) => number,
+    fences?: BreakableFenceManager
   ): ShotResult {
     if (!this.canFire()) {
       return { fired: false, hitKind: 'none' };
@@ -154,6 +156,16 @@ export class PistolSystem {
             npcKilled: dmgRes.killed,
             hitPoint: endPoint
           };
+        } else if (npc && npc.isDowned) {
+          npc.applyDownedImpulse(this.raycaster.ray.direction.x, this.raycaster.ray.direction.z, 2.2, false);
+          this.spawnBloodBurst(endPoint, normal);
+          result = {
+            fired: true,
+            hitKind: 'npc',
+            npcHit: npc,
+            npcKilled: false,
+            hitPoint: endPoint
+          };
         }
       } else {
         // 2. Check if a DrivableCar was hit
@@ -168,14 +180,26 @@ export class PistolSystem {
             hitPoint: endPoint
           };
         } else {
-          // 3. Environment / Building / Ground hit
-          this.spawnSparks(endPoint, normal, 5);
-          this.spawnDustPuff(endPoint, normal, 4);
-          result = {
-            fired: true,
-            hitKind: 'world',
-            hitPoint: endPoint
-          };
+          // 2b. Check if a fragile wooden fence was hit
+          const fenceId = this.findFenceId(hit.object);
+          if (fenceId && fences) {
+            fences.applyBulletHit(fenceId, endPoint, this.raycaster.ray.direction);
+            this.spawnDustPuff(endPoint, normal, 7);
+            result = {
+              fired: true,
+              hitKind: 'world',
+              hitPoint: endPoint
+            };
+          } else {
+            // 3. Environment / Building / Ground hit
+            this.spawnSparks(endPoint, normal, 5);
+            this.spawnDustPuff(endPoint, normal, 4);
+            result = {
+              fired: true,
+              hitKind: 'world',
+              hitPoint: endPoint
+            };
+          }
         }
       }
     } else {
@@ -194,6 +218,17 @@ export class PistolSystem {
       cur = cur.parent;
     }
     return false;
+  }
+
+  private findFenceId(obj: THREE.Object3D | null): string | null {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (cur.userData && cur.userData.breakableFenceId) {
+        return cur.userData.breakableFenceId as string;
+      }
+      cur = cur.parent;
+    }
+    return null;
   }
 
   private findNpcId(obj: THREE.Object3D | null): string | null {

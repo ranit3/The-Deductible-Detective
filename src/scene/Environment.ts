@@ -84,6 +84,18 @@ export class Environment {
       return garageH;
     }
 
+    // 3c. Hawthorne Residence Two-Story Townhouse (PLOT 02: x in [-13.5, -4.5], z in [-22.5, -10.9])
+    const houseH = this.town?.house?.getGroundHeight(x, z, currentY);
+    if (houseH !== null && houseH !== undefined) {
+      return houseH;
+    }
+
+    // 3d. Auto Gallery Car Dealership behind Apex Auto Garage (x in [-15.2, 5.2], z in [-62.4, -48.6])
+    const dealerH = this.town?.dealership?.getGroundHeight(x, z);
+    if (dealerH !== null && dealerH !== undefined) {
+      return dealerH;
+    }
+
     // 4. Speed Bumps on Roadways (Smooth cylindrical arc profile for car suspension)
     if (this.town?.speedBumps) {
       for (const sb of this.town.speedBumps) {
@@ -123,6 +135,7 @@ export class Environment {
 
   public update(elapsedSeconds: number, delta: number, focusPos?: THREE.Vector3): void {
     this.mountain.update(elapsedSeconds, delta, focusPos);
+    this.town?.update(delta);
 
     if (focusPos) {
       // 1. Stream Bakery Interior Chunk (loads when approaching porch/doorway or inside; unloads when away)
@@ -142,6 +155,22 @@ export class Environment {
       const dzG = focusPos.z - (-17.2);
       const nearGarage = (dxG * dxG + dzG * dzG) <= 28 * 28;
       this.town?.garage?.setInteriorLoaded(nearGarage);
+
+      // 2b. Stream Hawthorne Residence + Attached Garage Interior & animate doors + fireplace glow
+      const dxH = focusPos.x - (-11.3);
+      const dzH = focusPos.z - (-17.8);
+      const nearHouse = (dxH * dxH + dzH * dzH) <= 32 * 32;
+      this.town?.house?.setInteriorLoaded(nearHouse);
+      this.town?.house?.update(elapsedSeconds, delta);
+
+      // 2c. Stream Auto Gallery Car Dealership interior, lighting & rotating NSX turntable when nearby
+      const dxD = focusPos.x - (-5.0);
+      const dzD = focusPos.z - (-57.3);
+      const nearDealer = (dxD * dxD + dzD * dzD) <= 42 * 42;
+      this.town?.dealership?.setInteriorLoaded(nearDealer);
+      if (nearDealer) {
+        this.town?.dealership?.update(delta);
+      }
 
       // 3. Cull secondary town street furniture when exploring the distant mountain ridge
       this.town?.setNearCity(focusPos.x < 105);
