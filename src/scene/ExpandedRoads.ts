@@ -140,25 +140,21 @@ export class ExpandedRoads {
   }
 
   private buildMeshes() {
-    const asphaltMat = new THREE.MeshStandardMaterial({
-      color: 0xFFFFFF,
-      map: Textures.createAsphaltTexture(0.24, 0.24),
-      roughness: 0.88,
-      metalness: 0.04,
-      side: THREE.DoubleSide
-    });
-    const curbMat = new THREE.MeshStandardMaterial({
-      color: 0xCBD5E1,
-      roughness: 0.78,
-      side: THREE.DoubleSide
-    });
-    const islandGrassMat = new THREE.MeshStandardMaterial({
-      color: 0xe2f0c8,
-      map: Textures.createGrassTexture(3, 3),
-      bumpMap: Textures.createGrassBumpTexture(3, 3),
-      bumpScale: 0.06,
-      roughness: 0.92
-    });
+    const asphaltMat = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.88, metalness: 0.04, side: THREE.DoubleSide },
+      Textures.createAsphaltTexture(0.24, 0.24),
+      { normalStrength: 2.3, minRough: 0.74, maxRough: 0.96 }
+    );
+    const curbMat = Textures.buildPBRMaterial(
+      { color: 0xCBD5E1, roughness: 0.78, side: THREE.DoubleSide },
+      Textures.createGraniteRockTexture(2, 2),
+      { normalStrength: 2.0, minRough: 0.68, maxRough: 0.92 }
+    );
+    const islandGrassMat = Textures.buildPBRMaterial(
+      { color: 0xe2f0c8, roughness: 0.92 },
+      Textures.createGrassTexture(3, 3),
+      { heightSource: Textures.createGrassBumpTexture(3, 3), normalStrength: 1.8, minRough: 0.80, maxRough: 0.98 }
+    );
     const yellowMat = new THREE.MeshBasicMaterial({ color: 0xFACC15 });
     const whiteMat = new THREE.MeshBasicMaterial({ color: 0xF8FAFC });
 
@@ -208,8 +204,16 @@ export class ExpandedRoads {
     }
 
     // Build Roundabouts with landscaped green central islands & stone planter curbs
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5C4033, roughness: 0.9 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x2F855A, roughness: 0.85 });
+    const trunkMat = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.9 },
+      Textures.createMountainBarkTexture(1, 3),
+      { normalStrength: 2.6, minRough: 0.74, maxRough: 0.96 }
+    );
+    const leafMat = Textures.buildPBRMaterial(
+      { color: 0x2F855A, roughness: 0.85 },
+      Textures.createFoliageTexture(2, 2),
+      { normalStrength: 1.8, minRough: 0.68, maxRough: 0.92 }
+    );
 
     for (const rb of this.roundabouts) {
       // Circulating asphalt ring

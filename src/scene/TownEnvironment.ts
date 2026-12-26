@@ -237,17 +237,41 @@ export class TownEnvironment {
   }
 
   private buildLandscape() {
-    const grassMat = new THREE.MeshStandardMaterial({
-      color: 0xFFFFFF,
-      map: Textures.createGrassTexture(26, 25),
-      bumpMap: Textures.createGrassBumpTexture(26, 25),
-      bumpScale: 0.08,
-      roughness: 0.93,
-      metalness: 0.01
-    });
+    const grassMat = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.93, metalness: 0.01 },
+      Textures.createGrassTexture(26, 25),
+      { heightSource: Textures.createGrassBumpTexture(26, 25), normalStrength: 1.9, minRough: 0.80, maxRough: 0.98 }
+    );
 
-    const townGround = new THREE.Mesh(new THREE.BoxGeometry(109, 0.4, 105), grassMat);
-    townGround.position.set(-1, -0.22, -2);
+    // Trim the city meadow slab cleanly behind Silverpine River's curved south bank
+    // so the NE corner never juts out over the carved river valley.
+    const shape = new THREE.Shape();
+    shape.moveTo(-55.5, -54.5);
+    shape.lineTo(53.5, -54.5);
+    shape.lineTo(53.5, 29.0);
+    // Smooth curve following inner bank of Silverpine River (leaves Oakridge exit x<=52, z<=28.5 supported)
+    shape.quadraticCurveTo(51.5, 37.5, 42.5, 44.0);
+    shape.quadraticCurveTo(35.0, 48.2, 24.0, 49.0);
+    shape.lineTo(-55.5, 49.0);
+    shape.closePath();
+
+    const groundGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.4, bevelEnabled: false });
+    groundGeo.rotateX(Math.PI / 2);
+    groundGeo.translate(0, -0.02, 0);
+
+    // Match original BoxGeometry(109, 0.4, 105) UV density so grass texture never stretches
+    const posAttr = groundGeo.getAttribute('position') as THREE.BufferAttribute;
+    const uvAttr = groundGeo.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < posAttr.count; i++) {
+      const vx = posAttr.getX(i);
+      const vz = posAttr.getZ(i);
+      uvAttr.setXY(i, (vx + 55.5) / 109.0, (vz + 54.5) / 105.0);
+    }
+    uvAttr.needsUpdate = true;
+    groundGeo.computeVertexNormals();
+
+    const townGround = new THREE.Mesh(groundGeo, grassMat);
+    townGround.name = 'TownGroundMeadow';
     townGround.receiveShadow = true;
     this.scene.add(townGround);
   }
@@ -344,27 +368,31 @@ export class TownEnvironment {
    *  - Rounded corners (R=2.4m) on all internal city blocks & sweeping R=9.0m outer bends
    */
   private buildRoadNetwork() {
-    const roadMat = new THREE.MeshStandardMaterial({
-      color: 0xFFFFFF,
-      map: Textures.createAsphaltTexture(18, 3),
-      roughness: 0.88
-    });
-    const roadVertMat = new THREE.MeshStandardMaterial({
-      color: 0xFFFFFF,
-      map: Textures.createAsphaltTexture(3, 18),
-      roughness: 0.88
-    });
-    const roadExtrudeMat = new THREE.MeshStandardMaterial({
-      color: 0xFFFFFF,
-      map: Textures.createAsphaltTexture(0.25, 0.25),
-      roughness: 0.88
-    });
-    const sidewalkMat = new THREE.MeshStandardMaterial({
-      color: 0xFFFFFF,
-      map: Textures.createSidewalkTexture(0.35, 0.35),
-      roughness: 0.78
-    });
-    const curbMat = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.72 });
+    const roadMat = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.88 },
+      Textures.createAsphaltTexture(18, 3),
+      { normalStrength: 2.3, minRough: 0.74, maxRough: 0.96 }
+    );
+    const roadVertMat = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.88 },
+      Textures.createAsphaltTexture(3, 18),
+      { normalStrength: 2.3, minRough: 0.74, maxRough: 0.96 }
+    );
+    const roadExtrudeMat = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.88 },
+      Textures.createAsphaltTexture(0.25, 0.25),
+      { normalStrength: 2.3, minRough: 0.74, maxRough: 0.96 }
+    );
+    const sidewalkMat = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.78 },
+      Textures.createSidewalkTexture(0.35, 0.35),
+      { normalStrength: 1.9, minRough: 0.68, maxRough: 0.92 }
+    );
+    const curbMat = Textures.buildPBRMaterial(
+      { color: 0x94A3B8, roughness: 0.72 },
+      Textures.createGraniteRockTexture(2, 2),
+      { normalStrength: 2.0, minRough: 0.68, maxRough: 0.92 }
+    );
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.45 });
     const yellowMat = new THREE.MeshStandardMaterial({ color: 0xFBBF24, roughness: 0.45 });
 
@@ -697,11 +725,11 @@ export class TownEnvironment {
     this.scene.add(neWalkMesh);
 
     // Oakridge Blvd East Asphalt Apron extending smoothly to Mountain Trailhead (x = 37 -> 47)
-    const eastExitMat = new THREE.MeshStandardMaterial({
-      color: 0xFFFFFF,
-      map: Textures.createAsphaltTexture(3, 3),
-      roughness: 0.88
-    });
+    const eastExitMat = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.88 },
+      Textures.createAsphaltTexture(3, 3),
+      { normalStrength: 2.3, minRough: 0.74, maxRough: 0.96 }
+    );
     const eastExitRoad = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.06, 6.0), eastExitMat);
     eastExitRoad.position.set(42.0, 0.03, 24.0);
     eastExitRoad.receiveShadow = true;
@@ -775,13 +803,11 @@ export class TownEnvironment {
 
       const rx = Math.max(1.5, Math.round(w / 3.2));
       const ry = Math.max(1.5, Math.round(d / 3.2));
-      const lotGrassMat = new THREE.MeshStandardMaterial({
-        color: 0xe6f2cf,
-        map: Textures.createGrassTexture(rx, ry),
-        bumpMap: Textures.createGrassBumpTexture(rx, ry),
-        bumpScale: 0.065,
-        roughness: 0.94
-      });
+      const lotGrassMat = Textures.buildPBRMaterial(
+        { color: 0xe6f2cf, roughness: 0.94 },
+        Textures.createGrassTexture(rx, ry),
+        { heightSource: Textures.createGrassBumpTexture(rx, ry), normalStrength: 1.8, minRough: 0.80, maxRough: 0.98 }
+      );
       const pad = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), lotGrassMat);
       pad.position.set(cx, 0.02, cz);
       pad.receiveShadow = true;
@@ -811,12 +837,16 @@ export class TownEnvironment {
    * Case 1 Bakery Front Driveway, Porch Walkway & Property Fences (keeps Case 1 playable)
    */
   private buildCase1SiteDetails() {
-    const asphaltMat = new THREE.MeshStandardMaterial({
-      color: 0xFFFFFF,
-      map: Textures.createAsphaltTexture(2, 2),
-      roughness: 0.85
-    });
-    const stonePathMat = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.75 });
+    const asphaltMat = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.85 },
+      Textures.createAsphaltTexture(2, 2),
+      { normalStrength: 2.3, minRough: 0.74, maxRough: 0.96 }
+    );
+    const stonePathMat = Textures.buildPBRMaterial(
+      { color: 0x94A3B8, roughness: 0.75 },
+      Textures.createGraniteRockTexture(2, 2),
+      { normalStrength: 2.2, minRough: 0.68, maxRough: 0.94 }
+    );
 
     // Driveway Apron connecting Main Street (z = -3.5) to Case 1 Garage/Lot (-10.2)
     const driveway = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.06, 5.4), asphaltMat);
@@ -857,7 +887,11 @@ export class TownEnvironment {
    */
   private buildStreetFurniture() {
     // 1. 4-Way Traffic Signal Gantries at Central Crossroad (15.7, -6.5)
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.4, metalness: 0.8 });
+    const poleMat = Textures.buildPBRMaterial(
+      { color: 0x1E293B, roughness: 0.4, metalness: 0.8 },
+      Textures.createBrushedMetalTexture(2, 2),
+      { normalStrength: 1.1, minRough: 0.30, maxRough: 0.56 }
+    );
     const housingMat = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.5 });
     const redGlow = new THREE.MeshStandardMaterial({ color: 0xEF4444, emissive: 0xDC2626, emissiveIntensity: 1.1 });
     const greenGlow = new THREE.MeshStandardMaterial({ color: 0x22C55E, emissive: 0x16A34A, emissiveIntensity: 1.2 });

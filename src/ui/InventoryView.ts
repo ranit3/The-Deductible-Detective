@@ -141,20 +141,14 @@ export class InventoryView {
           </button>
         </div>
 
-        <div class="inventory-section-title">FIELD SETTINGS & VEHICLE SERVICE</div>
-        <div class="inventory-actions-row">
-          <button class="btn" id="invBtnView" style="background:#FDE68A; color:#0F172A;">
-            <span>👁️</span> View: ${this.context.viewMode === 'fpp' ? 'FPP WORLD' : 'TPP FREE'} <span class="kbd">V</span>
-          </button>
-          <button class="btn" id="invBtnSound">
-            <span>${this.context.isMuted ? '🔇' : '🔊'}</span> Sound: ${this.context.isMuted ? 'MUTED' : 'ON'}
-          </button>
-          ${this.context.vehicleName ? `
+        ${this.context.vehicleName ? `
+          <div class="inventory-section-title">VEHICLE SERVICE</div>
+          <div class="inventory-actions-row">
             <button class="btn" id="invBtnRepair" style="background:${this.context.vehicleCanRepair ? '#BBF7D0' : '#E2E8F0'}; color:#0F172A;">
               <span>🔧</span> ${this.context.vehicleCanRepair ? `Repair ${this.context.vehicleName} (${Math.round(this.context.vehicleDamagePct)}%)` : `${this.context.vehicleName} Intact`} <span class="kbd">X</span>
             </button>
-          ` : ''}
-        </div>
+          </div>
+        ` : ''}
 
         <div class="inventory-checklist-box">
           <div class="inventory-section-title" style="margin-bottom:6px;">CASE CHECKLIST • ${currentCase.propertyAddress}</div>
@@ -181,8 +175,8 @@ export class InventoryView {
           <span><span class="kbd">Drag</span> Look 360°</span>
           <span><span class="kbd">F</span> Drive</span>
           <span><span class="kbd">O</span> Doors / Hood / Trunk</span>
-          <span><span class="kbd">X</span> Repair Car</span>
           <span><span class="kbd">I</span> / <span class="kbd">Tab</span> Inventory</span>
+          <span><span class="kbd">Esc</span> Game Menu &amp; Settings</span>
         </div>
       </div>
     `;

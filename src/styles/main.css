@@ -1375,20 +1375,47 @@ body {
   height: 100%;
   display: flex;
   align-items: center;
-  padding: 36px 52px;
+  padding: 20px 44px;
+  overflow: hidden;
 }
 
 .main-menu-panel {
   width: 100%;
   max-width: 440px;
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(15, 23, 42, 0.35) transparent;
   background: rgba(253, 251, 247, 0.96);
   border: 3.5px solid var(--ink);
   border-radius: 22px;
-  padding: 28px 28px 22px;
+  padding: 24px 24px 20px;
   box-shadow: 6px 8px 0px var(--ink);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
+}
+
+.main-menu-panel::-webkit-scrollbar {
+  width: 7px;
+}
+.main-menu-panel::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 12px 0;
+}
+.main-menu-panel::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.28);
+  border-radius: 99px;
+}
+.main-menu-panel::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.48);
+}
+
+.main-menu-settings-panel {
+  max-width: 540px;
+  padding: 20px 22px 16px;
+  gap: 11px;
 }
 
 .menu-eyebrow {
@@ -1590,10 +1617,11 @@ body {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .menu-settings-title {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 900;
   color: var(--ink);
 }
@@ -1601,7 +1629,7 @@ body {
 .menu-settings-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
 }
 
 .menu-setting-row {
@@ -1612,7 +1640,11 @@ body {
   background: var(--paper-cream);
   border: 2px solid #CBD5E1;
   border-radius: 12px;
-  padding: 10px 12px;
+  padding: 8px 11px;
+}
+
+.menu-settings-actions {
+  flex-shrink: 0;
 }
 
 .menu-setting-name {
@@ -1644,14 +1676,17 @@ body {
 
 .menu-controls-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px 10px;
-  font-size: 11.5px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 10px;
+  font-size: 11px;
   font-weight: 800;
   color: #334155;
 }
 
 @media (max-width: 640px) {
+  .menu-controls-grid {
+    grid-template-columns: 1fr 1fr;
+  }
   .main-menu-shell {
     padding: 20px;
     justify-content: center;

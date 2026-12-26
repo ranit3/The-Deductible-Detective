@@ -10,6 +10,14 @@ import { createCarMiniCooper } from './vehicles/MiniCooperCar';
 import { createCarHondaNSX } from './vehicles/HondaNSXCar';
 import { createAeroMirror, createSculptedHandle } from './vehicles/VehicleSculpt';
 import { optimizeVehicleHierarchy } from './vehicles/VehicleOptimizer';
+import {
+  createAeroWiperBladeGroup,
+  createHelicalCoilSpringGeo,
+  createProceduralOak,
+  createProceduralPine,
+  createSculptedAlloySpokeGeo,
+  createSculptedCaliperGeo
+} from './ProceduralModels';
 
 export interface ModelInstanceOptions {
   position?: THREE.Vector3 | [number, number, number];
@@ -36,51 +44,51 @@ export class ModelLoader {
   private cache: Map<string, THREE.Group> = new Map();
   private loadingPromises: Map<string, Promise<THREE.Group>> = new Map();
 
-  // Shared stylized textured material palette (Kenney aesthetic + procedural canvas PBR)
-  private palette = {
-    asphalt: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createAsphaltTexture(2, 2), roughness: 0.88 }),
-    curb: new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.72 }),
-    sidewalk: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createSidewalkTexture(4, 1), roughness: 0.78 }),
-    roadMarkingWhite: new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.5 }),
-    roadMarkingYellow: new THREE.MeshStandardMaterial({ color: 0xFBBF24, roughness: 0.5 }),
-    grass: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createGrassTexture(8, 8), roughness: 0.92 }),
-    woodFence: new THREE.MeshStandardMaterial({ color: 0xF8FAFC, map: Textures.createWoodPlankTexture('#F1F5F9', 2, 1), roughness: 0.7 }),
-    woodTrim: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createWoodPlankTexture('#78350F', 1, 1), roughness: 0.65 }),
-    brickRed: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createBrickTexture('#991B1B', '#D6D3D1', 3, 3), roughness: 0.82 }),
-    wallSage: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createClapboardTexture('#4E6E58', 3, 2), roughness: 0.75 }),
-    wallCream: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createClapboardTexture('#FEF3C7', 3, 2), roughness: 0.72 }),
-    wallBlue: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createClapboardTexture('#1E3A8A', 3, 2), roughness: 0.75 }),
-    wallWhite: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createClapboardTexture('#F8FAFC', 2, 2), roughness: 0.72 }),
-    roofRed: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createRoofShingleTexture('#991B1B', 4, 3), roughness: 0.72 }),
-    roofSlate: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createRoofShingleTexture('#1E293B', 4, 3), roughness: 0.68 }),
-    roofBrown: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createRoofShingleTexture('#5C3A21', 4, 3), roughness: 0.72 }),
-    awningBlue: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createAwningStripeTexture('#2563EB', '#F8FAFC', 4, 1), roughness: 0.55 }),
-    awningRed: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createAwningStripeTexture('#B91C1C', '#FEF3C7', 4, 1), roughness: 0.55 }),
-    glass: new THREE.MeshStandardMaterial({ color: 0x7DD3FC, roughness: 0.12, metalness: 0.25, transparent: true, opacity: 0.72 }),
-    warmWindowGlow: new THREE.MeshStandardMaterial({ color: 0xFEF08A, emissive: 0xF59E0B, emissiveIntensity: 0.35, roughness: 0.2 }),
-    doorBrown: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createWoodPlankTexture('#78350F', 1, 2), roughness: 0.6 }),
-    metalIron: new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.4, metalness: 0.75 }),
-    metalChrome: new THREE.MeshStandardMaterial({ color: 0xE2E8F0, roughness: 0.2, metalness: 0.85 }),
-    treeTrunk: new THREE.MeshStandardMaterial({ color: 0xFFFFFF, map: Textures.createWoodPlankTexture('#5C3A21', 1, 2), roughness: 0.85 }),
-    treeLeaves1: new THREE.MeshStandardMaterial({ color: 0x15803D, roughness: 0.78 }),
-    treeLeaves2: new THREE.MeshStandardMaterial({ color: 0x22C55E, roughness: 0.75 }),
-    treeLeavesPine: new THREE.MeshStandardMaterial({ color: 0x14532D, roughness: 0.8 }),
-    hydrantRed: new THREE.MeshStandardMaterial({ color: 0xDC2626, roughness: 0.38, metalness: 0.25 }),
-    brass: new THREE.MeshStandardMaterial({ color: 0xF59E0B, roughness: 0.3, metalness: 0.8 }),
-    carBodyRed: new THREE.MeshStandardMaterial({ color: 0xDC2626, roughness: 0.25, metalness: 0.45 }),
-    carTire: (() => {
-      const tex = Textures.createTireTreadTexture();
-      return new THREE.MeshStandardMaterial({
-        color: 0xFFFFFF,
-        map: tex,
-        bumpMap: tex,
-        bumpScale: 0.022,
-        roughness: 0.84,
-        metalness: 0.04
-      });
-    })(),
-    lampGlow: new THREE.MeshStandardMaterial({ color: 0xFEF08A, emissive: 0xFDE047, emissiveIntensity: 1.5 })
-  };
+  // Shared stylized textured material palette (procedural albedo + tangent-space normalMap + roughnessMap)
+  private palette = (() => {
+    const texGranite = Textures.createGraniteRockTexture(2, 2);
+    const texMetal = Textures.createBrushedMetalTexture(2, 2);
+    const texFoliage = Textures.createFoliageTexture(2, 2);
+    const texFlake = Textures.createMetallicFlakeBumpTexture(8, 8);
+    const texTire = Textures.createTireTreadTexture();
+    const texGrass = Textures.createGrassTexture(8, 8);
+    const texGrassBump = Textures.createGrassBumpTexture(8, 8);
+
+    return {
+      asphalt: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.88 }, Textures.createAsphaltTexture(2, 2), { normalStrength: 2.2, minRough: 0.76, maxRough: 0.96 }),
+      curb: Textures.buildPBRMaterial({ color: 0x94A3B8, roughness: 0.78 }, texGranite, { normalStrength: 2.0, minRough: 0.68, maxRough: 0.92 }),
+      sidewalk: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.78 }, Textures.createSidewalkTexture(4, 1), { normalStrength: 1.8, minRough: 0.66, maxRough: 0.92 }),
+      roadMarkingWhite: new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.5 }),
+      roadMarkingYellow: new THREE.MeshStandardMaterial({ color: 0xFBBF24, roughness: 0.5 }),
+      grass: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.92 }, texGrass, { heightSource: texGrassBump, normalStrength: 1.8, minRough: 0.80, maxRough: 0.98 }),
+      woodFence: Textures.buildPBRMaterial({ color: 0xF8FAFC, roughness: 0.7 }, Textures.createWoodPlankTexture('#F1F5F9', 2, 1), { normalStrength: 2.2, minRough: 0.60, maxRough: 0.90 }),
+      woodTrim: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.65 }, Textures.createWoodPlankTexture('#78350F', 1, 1), { normalStrength: 2.2, minRough: 0.56, maxRough: 0.88 }),
+      brickRed: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.82 }, Textures.createBrickTexture('#991B1B', '#D6D3D1', 3, 3), { normalStrength: 2.6, minRough: 0.68, maxRough: 0.96 }),
+      wallSage: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.75 }, Textures.createClapboardTexture('#4E6E58', 3, 2), { normalStrength: 2.0, minRough: 0.62, maxRough: 0.90 }),
+      wallCream: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.72 }, Textures.createClapboardTexture('#FEF3C7', 3, 2), { normalStrength: 2.0, minRough: 0.62, maxRough: 0.90 }),
+      wallBlue: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.75 }, Textures.createClapboardTexture('#1E3A8A', 3, 2), { normalStrength: 2.0, minRough: 0.62, maxRough: 0.90 }),
+      wallWhite: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.72 }, Textures.createClapboardTexture('#F8FAFC', 2, 2), { normalStrength: 2.0, minRough: 0.62, maxRough: 0.90 }),
+      roofRed: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.72 }, Textures.createRoofShingleTexture('#991B1B', 4, 3), { normalStrength: 2.6, minRough: 0.64, maxRough: 0.94 }),
+      roofSlate: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.68 }, Textures.createRoofShingleTexture('#1E293B', 4, 3), { normalStrength: 2.6, minRough: 0.58, maxRough: 0.90 }),
+      roofBrown: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.72 }, Textures.createRoofShingleTexture('#5C3A21', 4, 3), { normalStrength: 2.6, minRough: 0.64, maxRough: 0.94 }),
+      awningBlue: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.55 }, Textures.createAwningStripeTexture('#2563EB', '#F8FAFC', 4, 1), { normalStrength: 1.2, minRough: 0.58, maxRough: 0.86 }),
+      awningRed: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.55 }, Textures.createAwningStripeTexture('#B91C1C', '#FEF3C7', 4, 1), { normalStrength: 1.2, minRough: 0.58, maxRough: 0.86 }),
+      glass: new THREE.MeshStandardMaterial({ color: 0x7DD3FC, roughness: 0.12, metalness: 0.25, transparent: true, opacity: 0.72 }),
+      warmWindowGlow: new THREE.MeshStandardMaterial({ color: 0xFEF08A, emissive: 0xF59E0B, emissiveIntensity: 0.35, roughness: 0.2 }),
+      doorBrown: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.6 }, Textures.createWoodPlankTexture('#78350F', 1, 2), { normalStrength: 2.2, minRough: 0.50, maxRough: 0.82 }),
+      metalIron: Textures.buildPBRMaterial({ color: 0x1E293B, roughness: 0.42, metalness: 0.76 }, texMetal, { normalStrength: 1.2, minRough: 0.34, maxRough: 0.58 }),
+      metalChrome: Textures.buildPBRMaterial({ color: 0xE2E8F0, roughness: 0.20, metalness: 0.86 }, texMetal, { normalStrength: 0.8, minRough: 0.16, maxRough: 0.34 }),
+      treeTrunk: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.88 }, Textures.createMountainBarkTexture(1, 3), { normalStrength: 2.8, minRough: 0.72, maxRough: 0.96 }),
+      treeLeaves1: Textures.buildPBRMaterial({ color: 0x15803D, roughness: 0.78 }, texFoliage, { normalStrength: 1.8, minRough: 0.68, maxRough: 0.92 }),
+      treeLeaves2: Textures.buildPBRMaterial({ color: 0x22C55E, roughness: 0.75 }, texFoliage, { normalStrength: 1.8, minRough: 0.68, maxRough: 0.92 }),
+      treeLeavesPine: Textures.buildPBRMaterial({ color: 0x14532D, roughness: 0.80 }, texFoliage, { normalStrength: 1.8, minRough: 0.70, maxRough: 0.94 }),
+      hydrantRed: Textures.buildPBRMaterial({ color: 0xDC2626, roughness: 0.38, metalness: 0.28 }, texMetal, { heightSource: texFlake, normalStrength: 0.7, minRough: 0.28, maxRough: 0.50 }),
+      brass: Textures.buildPBRMaterial({ color: 0xF59E0B, roughness: 0.30, metalness: 0.82 }, texMetal, { normalStrength: 0.9, minRough: 0.20, maxRough: 0.42 }),
+      carBodyRed: Textures.buildPBRMaterial({ color: 0xDC2626, roughness: 0.24, metalness: 0.46 }, texFlake, { useAlbedo: false, normalStrength: 0.45, minRough: 0.14, maxRough: 0.28 }),
+      carTire: Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.84, metalness: 0.04 }, texTire, { normalStrength: 2.6, minRough: 0.70, maxRough: 0.94 }),
+      lampGlow: new THREE.MeshStandardMaterial({ color: 0xFEF08A, emissive: 0xFDE047, emissiveIntensity: 1.5 })
+    };
+  })();
 
   public constructor() {
     this.loader = new GLTFLoader();
@@ -777,56 +785,14 @@ export class ModelLoader {
    * Stylized Low-Poly Tree (Oak or Pine)
    */
   private createTree(type: 'oak' | 'pine'): THREE.Group {
-    const root = new THREE.Group();
-
+    const barkTex = Textures.createMountainBarkTexture(1, 3);
+    const barkOpts: THREE.MeshStandardMaterialParameters = { color: 0xFFFFFF, roughness: 0.90 };
+    if (barkTex) barkOpts.map = barkTex;
+    const barkMat = new THREE.MeshStandardMaterial(barkOpts);
     if (type === 'oak') {
-      // Oak Trunk
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.38, 2.2, 8), this.palette.treeTrunk);
-      trunk.position.y = 1.1;
-      trunk.castShadow = true;
-      root.add(trunk);
-
-      // Tiered Polygonal Foliage (layered icosahedrons / dodecahedrons)
-      const mat1 = this.palette.treeLeaves1;
-      const mat2 = this.palette.treeLeaves2;
-
-      const clump1 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.4, 0), mat1);
-      clump1.position.set(0, 2.8, 0);
-      clump1.castShadow = true;
-      root.add(clump1);
-
-      const clump2 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.1, 0), mat2);
-      clump2.position.set(-0.5, 3.4, 0.4);
-      clump2.castShadow = true;
-      root.add(clump2);
-
-      const clump3 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.9, 0), mat1);
-      clump3.position.set(0.4, 3.7, -0.3);
-      clump3.castShadow = true;
-      root.add(clump3);
-    } else {
-      // Pine Trunk
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.30, 2.0, 8), this.palette.treeTrunk);
-      trunk.position.y = 1.0;
-      trunk.castShadow = true;
-      root.add(trunk);
-
-      // 3 Conical Foliage Tiers
-      const tiers = [
-        { y: 2.2, r: 1.5, h: 1.8 },
-        { y: 3.2, r: 1.2, h: 1.6 },
-        { y: 4.2, r: 0.8, h: 1.4 }
-      ];
-
-      tiers.forEach(t => {
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(t.r, t.h, 7), this.palette.treeLeavesPine);
-        cone.position.y = t.y;
-        cone.castShadow = true;
-        root.add(cone);
-      });
+      return createProceduralOak(barkMat, 3.7);
     }
-
-    return root;
+    return createProceduralPine(barkMat, 5.1);
   }
 
   /**
@@ -926,15 +892,24 @@ export class ModelLoader {
   }
 
   private createVehicleMaterials(paintHex: number) {
+    const flakeBump = Textures.createMetallicFlakeBumpTexture(8, 8);
+    const trimBump = Textures.createAutoTrimBumpTexture(6, 6);
     return {
-      paintMat: new THREE.MeshStandardMaterial({
-        color: paintHex,
-        roughness: 0.18,
-        metalness: 0.28,
-        envMapIntensity: 1.35
-      }),
-      trimDarkMat: new THREE.MeshStandardMaterial({ color: 0x11161F, roughness: 0.65, metalness: 0.18 }),
-      claddingMat: new THREE.MeshStandardMaterial({ color: 0x1A202B, roughness: 0.78, metalness: 0.10 }),
+      paintMat: Textures.buildPBRMaterial(
+        { color: paintHex, roughness: 0.18, metalness: 0.28, envMapIntensity: 1.35 },
+        flakeBump,
+        { useAlbedo: false, normalStrength: 0.42, minRough: 0.14, maxRough: 0.26 }
+      ),
+      trimDarkMat: Textures.buildPBRMaterial(
+        { color: 0x11161F, roughness: 0.65, metalness: 0.18 },
+        trimBump,
+        { useAlbedo: false, normalStrength: 1.3, minRough: 0.56, maxRough: 0.80 }
+      ),
+      claddingMat: Textures.buildPBRMaterial(
+        { color: 0x1A202B, roughness: 0.78, metalness: 0.10 },
+        trimBump,
+        { useAlbedo: false, normalStrength: 1.6, minRough: 0.66, maxRough: 0.90 }
+      ),
       glassTintMat: new THREE.MeshStandardMaterial({
         color: 0x0E1726,
         roughness: 0.06,
@@ -1022,11 +997,10 @@ export class ModelLoader {
   }
 
   private addWindshieldWipers(bodyGroup: THREE.Group, trimDarkMat: THREE.Material, y: number, z: number, span: number) {
-    [-span * 0.28, span * 0.24].forEach(wx => {
-      const wiper = new THREE.Mesh(new THREE.BoxGeometry(span * 0.42, 0.018, 0.025), trimDarkMat);
+    [-span * 0.42, span * 0.04].forEach(wx => {
+      const wiper = createAeroWiperBladeGroup(span, trimDarkMat);
       wiper.position.set(wx, y, z);
-      wiper.rotation.z = 0.08;
-      wiper.rotation.y = -0.14;
+      wiper.rotation.y = -0.10;
       bodyGroup.add(wiper);
     });
   }
@@ -1384,7 +1358,7 @@ export class ModelLoader {
     lipGeo.rotateY(Math.PI / 2);
     const spokeThick = Math.max(0.020, tireRadius * 0.072);
     const spokeLen = barrelRadius * 1.94;
-    const spokeGeo = new THREE.BoxGeometry(0.026, spokeLen, spokeThick);
+    const spokeGeo = createSculptedAlloySpokeGeo(spokeLen, spokeThick * 1.12, spokeThick * 0.72);
     const centerCapGeo = new THREE.CylinderGeometry(tireRadius * 0.20, tireRadius * 0.22, 0.046, 12);
     centerCapGeo.rotateZ(Math.PI / 2);
     const badgeDotGeo = new THREE.CylinderGeometry(tireRadius * 0.09, tireRadius * 0.09, 0.052, 8);
@@ -1393,9 +1367,9 @@ export class ModelLoader {
     lugGeo.rotateZ(Math.PI / 2);
     const rotorGeo = new THREE.CylinderGeometry(tireRadius * 0.50, tireRadius * 0.50, 0.032, 14);
     rotorGeo.rotateZ(Math.PI / 2);
-    const caliperGeo = new THREE.BoxGeometry(0.062, tireRadius * 0.28, tireRadius * 0.18);
+    const caliperGeo = createSculptedCaliperGeo(tireRadius);
     const strutGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.36, 6);
-    const coilGeo = new THREE.CylinderGeometry(0.062, 0.062, 0.22, 8);
+    const coilGeo = createHelicalCoilSpringGeo(0.058, 0.22, 4.5, 0.011);
     const armGeo = new THREE.BoxGeometry(0.32, 0.045, 0.12);
 
     const wheelSpecs: Array<{ name: string; hubName: string; steerName?: string; x: number; y: number; z: number }> = [
@@ -1481,7 +1455,8 @@ export class ModelLoader {
       rotor.position.x = dirSign * (tireWidth * 0.08);
 
       const caliper = new THREE.Mesh(caliperGeo, coilMat);
-      caliper.position.set(dirSign * (tireWidth * 0.10), tireRadius * 0.14, -tireRadius * 0.32);
+      caliper.position.set(dirSign * (tireWidth * 0.10), 0, 0);
+      caliper.rotation.x = -0.35;
 
       if (ws.steerName) {
         const steerPivot = new THREE.Group();

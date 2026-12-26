@@ -1,7 +1,10 @@
 export interface MenuSettingsState {
   isMuted: boolean;
   viewMode: 'tpp' | 'fpp';
+  graphicsQuality: 'fast' | 'balanced' | 'high';
   shadowsEnabled: boolean;
+  ambientOcclusionEnabled: boolean;
+  noiseEnabled: boolean;
 }
 
 /**
@@ -11,19 +14,29 @@ export interface MenuSettingsState {
 export class MainMenuView {
   private el: HTMLElement;
   public isOpen: boolean = false;
+  private isPausedMode: boolean = false;
   private activeScreen: 'main' | 'settings' = 'main';
   private statusMessage: string = '';
   private settings: MenuSettingsState = {
     isMuted: false,
     viewMode: 'tpp',
-    shadowsEnabled: true
+    graphicsQuality: 'balanced',
+    shadowsEnabled: true,
+    ambientOcclusionEnabled: true,
+    noiseEnabled: true
   };
 
   public onExplore?: () => void;
+  public onResume?: () => void;
+  public onReturnToTitle?: () => void;
+  public onQuitGame?: () => void;
   public onContinueStory?: () => void;
   public onToggleSound?: () => boolean;
   public onChangeViewMode?: (mode: 'tpp' | 'fpp') => void;
+  public onCycleGraphicsQuality?: () => 'fast' | 'balanced' | 'high';
   public onToggleShadows?: () => boolean;
+  public onToggleAmbientOcclusion?: () => boolean;
+  public onToggleNoise?: () => boolean;
 
   constructor() {
     this.el = document.createElement('div');
@@ -39,12 +52,38 @@ export class MainMenuView {
     }
   }
 
-  public show() {
+  public show(pausedMode: boolean = false) {
     this.isOpen = true;
+    this.isPausedMode = pausedMode;
     this.activeScreen = 'main';
     this.statusMessage = '';
     this.render();
     this.el.classList.add('open');
+  }
+
+  public openPauseMenu() {
+    this.show(true);
+  }
+
+  /**
+   * Handles Escape while the menu overlay is open:
+   *  - On Settings screen -> returns to main/pause menu root
+   *  - On Pause menu root -> resumes gameplay
+   * Returns true if Escape was consumed.
+   */
+  public handleEscape(): boolean {
+    if (!this.isOpen) return false;
+    if (this.activeScreen === 'settings') {
+      this.activeScreen = 'main';
+      this.render();
+      return true;
+    }
+    if (this.isPausedMode) {
+      this.hide();
+      this.onResume?.();
+      return true;
+    }
+    return true;
   }
 
   public hide() {
@@ -69,48 +108,98 @@ export class MainMenuView {
       <div class="main-menu-shell">
         <div class="main-menu-panel">
           <div class="menu-eyebrow">
-            <span class="menu-pill">OPEN WORLD</span>
-            <span class="menu-edition">CITY SANDBOX • v1.0</span>
+            <span class="menu-pill">${this.isPausedMode ? 'GAME PAUSED' : 'OPEN WORLD'}</span>
+            <span class="menu-edition">${this.isPausedMode ? 'ESC MENU • LIVE WORLD' : 'CITY SANDBOX • v1.0'}</span>
           </div>
 
           <h1 class="menu-logo-title">
-            THE DEDUCTIBLE<br>
-            <span class="menu-logo-accent">DETECTIVE</span>
+            ${this.isPausedMode
+              ? 'GAME<br><span class="menu-logo-accent">MENU</span>'
+              : 'THE DEDUCTIBLE<br><span class="menu-logo-accent">DETECTIVE</span>'}
           </h1>
           <p class="menu-tagline">
-            Roam the open city, drive vehicles across town &amp; Pinecrest Ridge, or investigate high-stakes insurance claims.
+            ${this.isPausedMode
+              ? 'Adjust settings, resume your investigation, return to the title screen, or quit the game.'
+              : 'Roam the open city, drive vehicles across town &amp; Pinecrest Ridge, or investigate high-stakes insurance claims.'}
           </p>
 
-          <nav class="menu-nav" aria-label="Main Menu">
-            <button class="menu-btn menu-btn-primary" id="btnMenuExplore">
-              <div class="menu-btn-icon">🌆</div>
-              <div class="menu-btn-copy">
-                <span class="menu-btn-title">EXPLORE</span>
-                <span class="menu-btn-sub">Enter the open world &amp; roam freely</span>
-              </div>
-              <span class="menu-btn-arrow">→</span>
-            </button>
+          <nav class="menu-nav" aria-label="${this.isPausedMode ? 'Pause Menu' : 'Main Menu'}">
+            ${this.isPausedMode ? `
+              <button class="menu-btn menu-btn-primary" id="btnMenuResume">
+                <div class="menu-btn-icon">▶</div>
+                <div class="menu-btn-copy">
+                  <span class="menu-btn-title">RESUME GAME</span>
+                  <span class="menu-btn-sub">Continue playing right where you left off</span>
+                </div>
+                <span class="menu-btn-arrow">→</span>
+              </button>
 
-            <button class="menu-btn menu-btn-secondary" id="btnMenuContinue">
-              <div class="menu-btn-icon">📖</div>
-              <div class="menu-btn-copy">
-                <span class="menu-btn-title">
-                  CONTINUE STORY
-                  <span class="menu-soon-tag">SOON</span>
-                </span>
-                <span class="menu-btn-sub">Resume active casualty case campaign</span>
-              </div>
-              <span class="menu-btn-arrow">›</span>
-            </button>
+              <button class="menu-btn menu-btn-secondary" id="btnMenuSettings">
+                <div class="menu-btn-icon">⚙️</div>
+                <div class="menu-btn-copy">
+                  <span class="menu-btn-title">SETTINGS</span>
+                  <span class="menu-btn-sub">Audio, camera perspective, graphics &amp; controls</span>
+                </div>
+                <span class="menu-btn-arrow">›</span>
+              </button>
 
-            <button class="menu-btn menu-btn-secondary" id="btnMenuSettings">
-              <div class="menu-btn-icon">⚙️</div>
-              <div class="menu-btn-copy">
-                <span class="menu-btn-title">SETTINGS</span>
-                <span class="menu-btn-sub">Audio, camera perspective, graphics &amp; controls</span>
-              </div>
-              <span class="menu-btn-arrow">›</span>
-            </button>
+              <button class="menu-btn menu-btn-secondary" id="btnMenuTitle">
+                <div class="menu-btn-icon">🏠</div>
+                <div class="menu-btn-copy">
+                  <span class="menu-btn-title">MAIN MENU</span>
+                  <span class="menu-btn-sub">Return to the title flyover screen</span>
+                </div>
+                <span class="menu-btn-arrow">›</span>
+              </button>
+
+              <button class="menu-btn menu-btn-secondary" id="btnMenuQuit">
+                <div class="menu-btn-icon">🚪</div>
+                <div class="menu-btn-copy">
+                  <span class="menu-btn-title">QUIT GAME</span>
+                  <span class="menu-btn-sub">Exit The Deductible Detective</span>
+                </div>
+                <span class="menu-btn-arrow">✕</span>
+              </button>
+            ` : `
+              <button class="menu-btn menu-btn-primary" id="btnMenuExplore">
+                <div class="menu-btn-icon">🌆</div>
+                <div class="menu-btn-copy">
+                  <span class="menu-btn-title">EXPLORE</span>
+                  <span class="menu-btn-sub">Enter the open world &amp; roam freely</span>
+                </div>
+                <span class="menu-btn-arrow">→</span>
+              </button>
+
+              <button class="menu-btn menu-btn-secondary" id="btnMenuContinue">
+                <div class="menu-btn-icon">📖</div>
+                <div class="menu-btn-copy">
+                  <span class="menu-btn-title">
+                    CONTINUE STORY
+                    <span class="menu-soon-tag">SOON</span>
+                  </span>
+                  <span class="menu-btn-sub">Resume active casualty case campaign</span>
+                </div>
+                <span class="menu-btn-arrow">›</span>
+              </button>
+
+              <button class="menu-btn menu-btn-secondary" id="btnMenuSettings">
+                <div class="menu-btn-icon">⚙️</div>
+                <div class="menu-btn-copy">
+                  <span class="menu-btn-title">SETTINGS</span>
+                  <span class="menu-btn-sub">Audio, camera perspective, graphics &amp; controls</span>
+                </div>
+                <span class="menu-btn-arrow">›</span>
+              </button>
+
+              <button class="menu-btn menu-btn-secondary" id="btnMenuQuit">
+                <div class="menu-btn-icon">🚪</div>
+                <div class="menu-btn-copy">
+                  <span class="menu-btn-title">QUIT GAME</span>
+                  <span class="menu-btn-sub">Exit The Deductible Detective</span>
+                </div>
+                <span class="menu-btn-arrow">✕</span>
+              </button>
+            `}
           </nav>
 
           ${this.statusMessage ? `
@@ -118,10 +207,10 @@ export class MainMenuView {
           ` : ''}
 
           <div class="menu-footer-hints">
-            <span><span class="kbd">WASD</span> Move / Drive</span>
-            <span><span class="kbd">F</span> Enter Vehicle</span>
-            <span><span class="kbd">V</span> Camera</span>
+            <span><span class="kbd">Esc</span> Game Menu</span>
             <span><span class="kbd">I</span> Inventory</span>
+            <span><span class="kbd">F</span> Drive</span>
+            <span><span class="kbd">WASD</span> Move</span>
           </div>
         </div>
 
@@ -131,6 +220,26 @@ export class MainMenuView {
         </div>
       </div>
     `;
+
+    this.el.querySelector('#btnMenuResume')?.addEventListener('click', () => {
+      this.hide();
+      this.onResume?.();
+    });
+
+    this.el.querySelector('#btnMenuTitle')?.addEventListener('click', () => {
+      this.isPausedMode = false;
+      this.statusMessage = '';
+      this.render();
+      this.onReturnToTitle?.();
+    });
+
+    this.el.querySelector('#btnMenuQuit')?.addEventListener('click', () => {
+      if (this.onQuitGame) {
+        this.onQuitGame();
+      } else {
+        window.close();
+      }
+    });
 
     this.el.querySelector('#btnMenuExplore')?.addEventListener('click', () => {
       if (this.onExplore) this.onExplore();
@@ -184,11 +293,43 @@ export class MainMenuView {
 
             <div class="menu-setting-row">
               <div class="menu-setting-info">
+                <div class="menu-setting-name">⚡ Graphics Quality</div>
+                <div class="menu-setting-desc">FAST bypasses post-processing for peak 60 FPS on any PC</div>
+              </div>
+              <button class="btn btn-primary" id="btnSettingQuality">
+                ${this.settings.graphicsQuality === 'fast'
+                  ? '⚡ FAST (MAX FPS)'
+                  : (this.settings.graphicsQuality === 'balanced' ? '⚖️ BALANCED' : '✨ HIGH')}
+              </button>
+            </div>
+
+            <div class="menu-setting-row">
+              <div class="menu-setting-info">
                 <div class="menu-setting-name">🌤️ Dynamic Shadows</div>
                 <div class="menu-setting-desc">Real-time directional sun shadows across the city</div>
               </div>
               <button class="btn ${this.settings.shadowsEnabled ? 'btn-primary' : ''}" id="btnSettingShadows">
                 ${this.settings.shadowsEnabled ? '✨ HIGH (ON)' : '⚡ FAST (OFF)'}
+              </button>
+            </div>
+
+            <div class="menu-setting-row">
+              <div class="menu-setting-info">
+                <div class="menu-setting-name">🌗 Ambient Occlusion</div>
+                <div class="menu-setting-desc">Real-time GTAO contact shadows under cars, curbs &amp; corners</div>
+              </div>
+              <button class="btn ${this.settings.ambientOcclusionEnabled ? 'btn-primary' : ''}" id="btnSettingAO">
+                ${this.settings.ambientOcclusionEnabled ? '✨ GTAO (ON)' : '⚡ OFF'}
+              </button>
+            </div>
+
+            <div class="menu-setting-row">
+              <div class="menu-setting-info">
+                <div class="menu-setting-name">🎞️ Procedural Grain</div>
+                <div class="menu-setting-desc">Cinematic film grain, anti-banding dither &amp; micro surface noise</div>
+              </div>
+              <button class="btn ${this.settings.noiseEnabled ? 'btn-primary' : ''}" id="btnSettingNoise">
+                ${this.settings.noiseEnabled ? '✨ FILM (ON)' : '🧼 CLEAN (OFF)'}
               </button>
             </div>
           </div>
@@ -211,12 +352,13 @@ export class MainMenuView {
               <div><span class="kbd">K</span> Kick NPC</div>
               <div><span class="kbd">V</span> Toggle TPP / FPP</div>
               <div><span class="kbd">I</span> Field Inventory</div>
+              <div><span class="kbd">Esc</span> Game Menu</div>
             </div>
           </div>
 
           <div class="menu-settings-actions">
             <button class="btn btn-primary btn-large" id="btnSettingsDone" style="width:100%; justify-content:center;">
-              ← BACK TO MAIN MENU
+              ${this.isPausedMode ? '← BACK TO GAME MENU' : '← BACK TO MAIN MENU'}
             </button>
           </div>
         </div>
@@ -250,9 +392,32 @@ export class MainMenuView {
       this.render();
     });
 
+    this.el.querySelector('#btnSettingQuality')?.addEventListener('click', () => {
+      if (this.onCycleGraphicsQuality) {
+        this.settings.graphicsQuality = this.onCycleGraphicsQuality();
+        this.settings.ambientOcclusionEnabled = this.settings.graphicsQuality !== 'fast';
+        this.settings.noiseEnabled = this.settings.graphicsQuality !== 'fast';
+        this.render();
+      }
+    });
+
     this.el.querySelector('#btnSettingShadows')?.addEventListener('click', () => {
       if (this.onToggleShadows) {
         this.settings.shadowsEnabled = this.onToggleShadows();
+        this.render();
+      }
+    });
+
+    this.el.querySelector('#btnSettingAO')?.addEventListener('click', () => {
+      if (this.onToggleAmbientOcclusion) {
+        this.settings.ambientOcclusionEnabled = this.onToggleAmbientOcclusion();
+        this.render();
+      }
+    });
+
+    this.el.querySelector('#btnSettingNoise')?.addEventListener('click', () => {
+      if (this.onToggleNoise) {
+        this.settings.noiseEnabled = this.onToggleNoise();
         this.render();
       }
     });

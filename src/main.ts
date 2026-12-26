@@ -81,7 +81,10 @@ class App {
     this.ui.mainMenuView.setSettings({
       isMuted: this.sound.muted,
       viewMode: this.sceneManager.cameraModePreference,
-      shadowsEnabled: this.sceneManager.renderer.shadowMap.enabled
+      graphicsQuality: this.sceneManager.graphicsQuality,
+      shadowsEnabled: this.sceneManager.renderer.shadowMap.enabled,
+      ambientOcclusionEnabled: this.sceneManager.ambientOcclusionEnabled,
+      noiseEnabled: this.sceneManager.proceduralNoiseEnabled
     });
     this.ui.mainMenuView.show();
 
@@ -92,7 +95,31 @@ class App {
       this.sceneManager.setMenuCameraActive(false);
       this.ui.setHudVisible(true);
       this.caseManager.setPhase('investigation');
-      this.ui.showToast('🌆 Open World Ready! Click View for Free Mouse Look • WASD: Move • G: Pistol • F: Drive');
+      this.ui.showToast('🌆 Open World Ready! Esc: Game Menu & Settings • I: Inventory • WASD: Move • F: Drive');
+    };
+
+    this.ui.mainMenuView.onResume = () => {
+      this.sound.playPageFlip();
+      this.ui.setHudVisible(true);
+    };
+
+    this.ui.mainMenuView.onReturnToTitle = () => {
+      this.hasEnteredWorld = false;
+      this.sound.playPageFlip();
+      this.sceneManager.releasePointerLock();
+      this.ui.setHudVisible(false);
+      this.sceneManager.setMenuCameraActive(true);
+    };
+
+    this.ui.mainMenuView.onQuitGame = () => {
+      this.sound.playPageFlip();
+      this.sceneManager.releasePointerLock();
+      try {
+        window.close();
+      } catch {
+        // Fallback notice for standard browser tabs that disallow programmatic window.close()
+      }
+      this.ui.mainMenuView.showStatusNotice('👋 Thanks for playing! You can safely close this game window.');
     };
 
     this.ui.mainMenuView.onContinueStory = () => {
@@ -111,9 +138,26 @@ class App {
       this.ui.setViewModeLabel(mode);
     };
 
+    this.ui.mainMenuView.onCycleGraphicsQuality = () => {
+      this.sound.playPageFlip();
+      const order: Array<'fast' | 'balanced' | 'high'> = ['fast', 'balanced', 'high'];
+      const next = order[(order.indexOf(this.sceneManager.graphicsQuality) + 1) % order.length];
+      return this.sceneManager.setGraphicsQuality(next);
+    };
+
     this.ui.mainMenuView.onToggleShadows = () => {
       this.sound.playPageFlip();
       return this.sceneManager.setShadowsEnabled(!this.sceneManager.renderer.shadowMap.enabled);
+    };
+
+    this.ui.mainMenuView.onToggleAmbientOcclusion = () => {
+      this.sound.playPageFlip();
+      return this.sceneManager.setAmbientOcclusionEnabled(!this.sceneManager.ambientOcclusionEnabled);
+    };
+
+    this.ui.mainMenuView.onToggleNoise = () => {
+      this.sound.playPageFlip();
+      return this.sceneManager.setProceduralNoiseEnabled(!this.sceneManager.proceduralNoiseEnabled);
     };
 
     // 3D Scene Event Callbacks
@@ -582,15 +626,45 @@ class App {
 
   private bindEvents() {
     window.addEventListener('keydown', (e) => {
-      // If modal is open, ESC closes it (and I/Tab toggles Inventory)
+      // ESC: Close active modal first, back out of Settings, or toggle the Game / Pause Menu
       if (e.code === 'Escape') {
-        this.ui.hideClueCard();
-        if (this.ui.inventoryView.isOpen) this.ui.inventoryView.hide();
-        if (this.ui.cityMapView.isOpen) this.ui.cityMapView.hide();
-        if (this.ui.cameraView.isOpen) this.ui.cameraView.close();
-        if (this.ui.notebookView.isOpen) this.ui.notebookView.hide();
-        if (this.ui.dialogueView.isOpen) this.ui.dialogueView.close();
-        if (this.ui.reportView.isOpen) this.ui.reportView.hide();
+        e.preventDefault();
+        if (this.ui.mainMenuView.isOpen) {
+          this.sound.playPageFlip();
+          this.ui.mainMenuView.handleEscape();
+          return;
+        }
+        if (this.ui.dealershipView.isOpen) {
+          // DealershipView handles its own Escape close listener
+          return;
+        }
+        let closedModal = false;
+        const clueCard = document.getElementById('clueInspectCard');
+        if (clueCard && clueCard.classList.contains('open')) {
+          this.ui.hideClueCard();
+          closedModal = true;
+        }
+        if (this.ui.inventoryView.isOpen) { this.ui.inventoryView.hide(); closedModal = true; }
+        if (this.ui.cityMapView.isOpen) { this.ui.cityMapView.hide(); closedModal = true; }
+        if (this.ui.cameraView.isOpen) { this.ui.cameraView.close(); closedModal = true; }
+        if (this.ui.notebookView.isOpen) { this.ui.notebookView.hide(); closedModal = true; }
+        if (this.ui.dialogueView.isOpen) { this.ui.dialogueView.close(); closedModal = true; }
+        if (this.ui.reportView.isOpen) { this.ui.reportView.hide(); closedModal = true; }
+        if (closedModal) return;
+
+        // Open Pause / Game Menu from anywhere in gameplay
+        this.sound.playPageFlip();
+        this.sceneManager.releasePointerLock();
+        this.ui.mainMenuView.setSettings({
+          isMuted: this.sound.muted,
+          viewMode: this.sceneManager.cameraModePreference,
+          graphicsQuality: this.sceneManager.graphicsQuality,
+          shadowsEnabled: this.sceneManager.renderer.shadowMap.enabled,
+          ambientOcclusionEnabled: this.sceneManager.ambientOcclusionEnabled,
+          noiseEnabled: this.sceneManager.proceduralNoiseEnabled
+        });
+        this.ui.setHudVisible(false);
+        this.ui.mainMenuView.openPauseMenu();
         return;
       }
 

@@ -14,8 +14,11 @@ import { SkyAndClouds } from './SkyAndClouds';
 import { WalkingNPCManager } from './WalkingNPCs';
 import { PistolSystem, ShotResult } from './PistolSystem';
 import { DriftEffects } from './vehicles/DriftEffects';
+import { createProceduralNoisePipeline, ProceduralNoisePipeline } from './ProceduralNoisePass';
+import { VolumetricLighting } from './VolumetricLighting';
 
 export type CameraViewMode = 'tpp' | 'fpp';
+export type GraphicsQuality = 'fast' | 'balanced' | 'high';
 
 /**
  * LAYER 2: 3D SCENE MANAGER
@@ -31,6 +34,7 @@ export class SceneManager {
 
   public environment: Environment;
   public sky: SkyAndClouds;
+  public volumetricLighting: VolumetricLighting;
   public player: PlayerCharacter;
   public claimantNPC: NPCClaimant;
   public walkingNPCs: WalkingNPCManager;
@@ -66,6 +70,11 @@ export class SceneManager {
   private activeClues: Clue[] = [];
   private dustPoints: THREE.Points | null = null;
   private sunLight!: THREE.DirectionalLight;
+  private noisePipeline: ProceduralNoisePipeline | null = null;
+  public graphicsQuality: GraphicsQuality = 'balanced';
+  public ambientOcclusionEnabled: boolean = true;
+  public proceduralNoiseEnabled: boolean = true;
+  private readonly onResizeBound = this.onResize.bind(this);
   private combinedPlayerColliders: BoundingBox2D[] = [];
   private currentBuildingZone: 'bakery' | 'garage' | 'house' | 'dealership' | null = null;
   private centerRaycaster = new THREE.Raycaster();
@@ -132,6 +141,7 @@ export class SceneManager {
     this.scene.background = new THREE.Color(0xcbe9fc); // Horizon-matched fallback
     this.scene.fog = new THREE.FogExp2(0xcbe9fc, 0.0038);
     this.sky = new SkyAndClouds(this.scene, new THREE.Vector3(22, 42, -18), 0xcbe9fc);
+    this.volumetricLighting = new VolumetricLighting(this.scene);
 
     // 2. GTA-Style Third-Person Free Camera (starts behind detective facing bakery)
     this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 700);
@@ -146,6 +156,9 @@ export class SceneManager {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
+
+    // 3b. HDR-Safe Post-Processing: ACES OutputPass + Procedural Noise / Film Grain
+    this.noisePipeline = createProceduralNoisePipeline(this.renderer, this.scene, this.camera);
 
     // 4. OrbitControls: Full 360° GTA-style free look (drag stays at user's chosen angle)
     this.orbitControls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -213,7 +226,7 @@ export class SceneManager {
     this.physics = new DecorativePhysics(this.scene);
 
     // 9. Event Handlers
-    window.addEventListener('resize', this.onResize.bind(this));
+    window.addEventListener('resize', this.onResizeBound);
     this.bindFPPEvents();
     this.bindPistolClickEvents();
 
@@ -627,6 +640,89 @@ export class SceneManager {
   }
 
   /**
+   * Switches overall graphics preset (FAST bypasses post-processing for maximum 60 FPS).
+   */
+  public setGraphicsQuality(preset: GraphicsQuality): GraphicsQuality {
+    this.graphicsQuality = preset;
+    if (preset === 'fast') {
+      this.setAmbientOcclusionEnabled(false);
+      this.setProceduralNoiseEnabled(false);
+      this.volumetricLighting.setEnabled(false);
+      this.setPlanarReflectionsEnabled(false);
+    } else if (preset === 'balanced') {
+      this.setAmbientOcclusionEnabled(true);
+      this.setProceduralNoiseEnabled(true);
+      this.volumetricLighting.setEnabled(true);
+      this.setPlanarReflectionsEnabled(true);
+      this.noisePipeline?.gtaoPass.applyQuality('balanced');
+    } else {
+      this.setAmbientOcclusionEnabled(true);
+      this.setProceduralNoiseEnabled(true);
+      this.volumetricLighting.setEnabled(true);
+      this.setPlanarReflectionsEnabled(true);
+      this.noisePipeline?.gtaoPass.applyQuality('high');
+    }
+    return this.graphicsQuality;
+  }
+
+  /**
+   * Toggles real-time planar reflections on Pinecrest Pond and Auto Gallery showroom floor.
+   */
+  public setPlanarReflectionsEnabled(enabled: boolean): void {
+    this.environment.mountain.planarReflectionsEnabled = enabled;
+    this.environment.town?.dealership?.setReflectionsEnabled(enabled);
+  }
+
+  /**
+   * Toggles half-resolution Ground-Truth Ambient Occlusion (GTAO) at runtime (used by Settings).
+   */
+  public setAmbientOcclusionEnabled(enabled: boolean): boolean {
+    this.ambientOcclusionEnabled = enabled;
+    if (this.noisePipeline) {
+      this.noisePipeline.gtaoPass.enabled = enabled;
+    }
+    return this.ambientOcclusionEnabled;
+  }
+
+  /**
+   * Adjusts GTAO contact shadow blend intensity (0.0 = off, ~0.72 = default balanced daytime AO).
+   */
+  public setAmbientOcclusionIntensity(intensity: number) {
+    if (this.noisePipeline) {
+      this.noisePipeline.gtaoPass.blendIntensity = Math.max(0, Math.min(1.5, intensity));
+    }
+  }
+
+  /**
+   * Toggles the screen-space procedural noise / film grain pass at runtime (used by Settings).
+   */
+  public setProceduralNoiseEnabled(enabled: boolean): boolean {
+    this.proceduralNoiseEnabled = enabled;
+    if (this.noisePipeline) {
+      this.noisePipeline.noisePass.uniforms.uEnabled.value = enabled ? 1.0 : 0.0;
+    }
+    return this.proceduralNoiseEnabled;
+  }
+
+  /**
+   * Adjusts procedural film grain strength (0.0 = clean, ~0.044 = default cinematic grain).
+   */
+  public setProceduralNoiseStrength(strength: number) {
+    if (this.noisePipeline) {
+      this.noisePipeline.noisePass.uniforms.uStrength.value = Math.max(0, Math.min(0.2, strength));
+    }
+  }
+
+  private renderFrame(timeSec: number = performance.now() * 0.001) {
+    if (this.noisePipeline && (this.ambientOcclusionEnabled || this.proceduralNoiseEnabled)) {
+      this.noisePipeline.noisePass.uniforms.uTime.value = timeSec;
+      this.noisePipeline.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  /**
    * Positions the orbit camera behind a given world point and heading (e.g. after case dispatch).
    */
   public resetOrbitBehindPlayer(heading: number = 0) {
@@ -700,7 +796,7 @@ export class SceneManager {
   }
 
   public captureViewportSnapshot(): string {
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
     return this.renderer.domElement.toDataURL('image/jpeg', 0.85);
   }
 
@@ -708,6 +804,7 @@ export class SceneManager {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.noisePipeline?.resize(window.innerWidth, window.innerHeight, this.renderer.getPixelRatio());
   }
 
   /**
@@ -895,13 +992,30 @@ export class SceneManager {
       this.sunLight.position.set(24, 44, -24);
       this.sunLight.target.updateMatrixWorld();
 
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame(now * 0.001);
       return;
     }
 
-    // 1. Update Drivable Vehicles in Town (zero per-frame array/closure allocation)
+    // 1. Update Drivable Vehicles in Town (sleep stationary/unoccupied vehicles far outside interaction range)
+    const preFocus = this.activeCar ? this.activeCar.position : this.player.position;
     for (let i = 0; i < cars.length; i++) {
-      cars[i].update(delta, this.environment.colliders, this.carGroundHeightFn, cars, this.offroadFn);
+      const c = cars[i];
+      const dx = c.position.x - preFocus.x;
+      const dz = c.position.z - preFocus.z;
+      const distSq = dx * dx + dz * dz;
+      const needsUpdate =
+        c === this.activeCar ||
+        c.isOccupied ||
+        Math.abs(c.speed) > 0.05 ||
+        Math.abs(c.lateralSpeed) > 0.05 ||
+        distSq <= 46 * 46;
+      if (needsUpdate) {
+        c.update(delta, this.environment.colliders, this.carGroundHeightFn, cars, this.offroadFn);
+      }
+      // Hide very distant non-driven city cars outside visual range (display cars remain managed by dealership)
+      if (!c.isDisplayLocked && c !== this.activeCar) {
+        c.group.visible = distSq <= 125 * 125;
+      }
     }
     this.driftEffects.update(delta, cars);
 
@@ -1115,7 +1229,12 @@ export class SceneManager {
         this.combinedPlayerColliders.push(staticCols[i]);
       }
       for (let i = 0; i < cars.length; i++) {
-        this.combinedPlayerColliders.push(cars[i].getCollider());
+        const c = cars[i];
+        const dx = c.position.x - this.player.position.x;
+        const dz = c.position.z - this.player.position.z;
+        if (dx * dx + dz * dz <= 32 * 32) {
+          this.combinedPlayerColliders.push(c.getCollider());
+        }
       }
       this.walkingNPCs.appendColliders(this.combinedPlayerColliders);
       if (this.activeHouseSeat) {
@@ -1126,13 +1245,18 @@ export class SceneManager {
         if (this.onNearCar) this.onNearCar(this.findNearestCar());
       }
       if (this.onNearHouseAction) {
-        const houseTarget = this.activeHouseSeat
+        const hx = this.player.position.x - (-11.3);
+        const hz = this.player.position.z - (-17.8);
+        const houseTarget = (this.activeHouseSeat || hx * hx + hz * hz > 24 * 24)
           ? null
           : (this.environment.town?.house?.findNearestInteractable(this.player.position) ?? null);
         this.onNearHouseAction(houseTarget, this.activeHouseSeat);
       }
       if (this.onNearDealershipDesk) {
-        const nearDesk = !this.activeHouseSeat && Boolean(this.environment.town?.dealership?.isNearReceptionDesk(this.player.position));
+        const ddx = this.player.position.x - (-5.0);
+        const ddz = this.player.position.z - (-57.3);
+        const nearDesk = !this.activeHouseSeat && (ddx * ddx + ddz * ddz <= 22 * 22) &&
+          Boolean(this.environment.town?.dealership?.isNearReceptionDesk(this.player.position));
         this.onNearDealershipDesk(nearDesk);
       }
     }
@@ -1149,6 +1273,7 @@ export class SceneManager {
     const focusPos = this.activeCar ? this.activeCar.position : this.player.position;
     this.environment.update(now * 0.001, delta, focusPos);
     this.sky.update(now * 0.001, this.camera.position);
+    this.volumetricLighting.update(now * 0.001, focusPos);
 
     // Distance-cull vehicle shadow casting outside the active 26m directional shadow frustum
     for (let i = 0; i < cars.length; i++) {
@@ -1217,29 +1342,37 @@ export class SceneManager {
     this.sunLight.position.set(sx + 24, focusPos.y + 44, sz - 18);
     this.sunLight.target.updateMatrixWorld();
 
-    // 4. Update Clue Markers & Proximity Detection (disabled while inside car)
-    const nearbyClue = this.activeCar ? null : this.clueMarkers.update(now * 0.001, this.player.position);
+    // 4. Update Clue Markers & Proximity Detection (only when near bakery & on foot)
+    const nearbyClue = (!this.activeCar && bakeryActive)
+      ? this.clueMarkers.update(now * 0.001, this.player.position)
+      : null;
     if (this.onNearClue) {
       this.onNearClue(nearbyClue);
     }
 
-    // 5. Update NPC Claimant Proximity & Walking City Pedestrians
-    const isNearNPC = this.activeCar ? false : this.claimantNPC.update(now * 0.001, this.player.position);
+    // 5. Update NPC Claimant Proximity (only near bakery) & Walking City Pedestrians (only in town)
+    const isNearNPC = (!this.activeCar && bakeryActive)
+      ? this.claimantNPC.update(now * 0.001, this.player.position)
+      : false;
     if (this.onNearNPC) {
       this.onNearNPC(isNearNPC, this.claimantNPC.name);
     }
-    this.walkingNPCs.update(
-      delta,
-      this.groundHeightFn,
-      this.activeCar ? undefined : this.player.position,
-      cars,
-      this.environment.colliders,
-      this.camera.position
-    );
+    if (focusPos.x < 95) {
+      this.walkingNPCs.update(
+        delta,
+        this.groundHeightFn,
+        this.activeCar ? undefined : this.player.position,
+        cars,
+        this.environment.colliders,
+        this.camera.position
+      );
+    }
     this.pistolSystem.update(delta, this.onPistolReloaded ?? undefined);
 
-    // 6. Update Decorative Rapier Physics (Step 8)
-    this.physics.update(delta, this.player.position);
+    // 6. Update Decorative Rapier Physics only when near town/bakery core
+    if (focusPos.x < 38 && focusPos.z > -20 && focusPos.z < 30) {
+      this.physics.update(delta, this.player.position);
+    }
 
     // 6b. Drift atmospheric dust motes gently (only when Bakery interior is streamed in)
     if (this.dustPoints) {
@@ -1256,7 +1389,7 @@ export class SceneManager {
     }
 
     // 7. Render
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame(now * 0.001);
   }
 
   /**
@@ -1679,6 +1812,8 @@ export class SceneManager {
   public dispose() {
     this.isRunning = false;
     this.sky.dispose();
-    window.removeEventListener('resize', this.onResize.bind(this));
+    this.noisePipeline?.dispose();
+    this.noisePipeline = null;
+    window.removeEventListener('resize', this.onResizeBound);
   }
 }

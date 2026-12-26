@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
 import { ModelLoader } from './ModelLoader';
@@ -114,6 +115,8 @@ export class CarDealership {
   private northGlassMat!: THREE.MeshStandardMaterial;
   private showroomLightA: THREE.PointLight | null = null;
   private showroomLightB: THREE.PointLight | null = null;
+  private floorReflector: Reflector | null = null;
+  private reflectionsEnabled: boolean = true;
   private turntableGroup: THREE.Group | null = null;
   private heroCar: DrivableCar | null = null;
   private purchaseCount = 0;
@@ -145,9 +148,19 @@ export class CarDealership {
     this.buildDealership();
   }
 
+  public setReflectionsEnabled(enabled: boolean): void {
+    this.reflectionsEnabled = enabled;
+    if (this.floorReflector) {
+      this.floorReflector.visible = enabled && this.interiorGroup.visible;
+    }
+  }
+
   public setInteriorLoaded(loaded: boolean): void {
     if (this.interiorGroup.visible !== loaded) {
       this.interiorGroup.visible = loaded;
+    }
+    if (this.floorReflector) {
+      this.floorReflector.visible = loaded && this.reflectionsEnabled;
     }
     if (this.showroomLightA) {
       this.showroomLightA.visible = loaded;
@@ -244,7 +257,11 @@ export class CarDealership {
       color: 0xffffff,
       map: Textures.createEpoxyGarageFloorTexture(5, 3),
       roughness: 0.22,
-      metalness: 0.20
+      metalness: 0.20,
+      transparent: true,
+      opacity: 0.74,
+      polygonOffset: true,
+      polygonOffsetFactor: -1
     });
     const plazaMat = new THREE.MeshStandardMaterial({
       color: 0xd8dee6,
@@ -297,6 +314,21 @@ export class CarDealership {
     floorSlab.position.set(cx, floorY - 0.03, cz); // top strictly at 0.14
     floorSlab.receiveShadow = true;
     this.scene.add(floorSlab);
+
+    // Real-time 512x512 planar floor reflection (inside interiorGroup so it renders ONLY when nearby!)
+    const reflGeo = new THREE.PlaneGeometry(w - 0.12, d - 0.12);
+    const reflector = new Reflector(reflGeo, {
+      clipBias: 0.004,
+      textureWidth: 512,
+      textureHeight: 512,
+      color: 0x6b7688
+    });
+    reflector.name = 'DealershipFloorReflector';
+    reflector.rotation.x = -Math.PI / 2;
+    reflector.position.set(cx, floorY - 0.002, cz);
+    reflector.userData.ignoreAO = true;
+    this.floorReflector = reflector;
+    this.interiorGroup.add(reflector);
 
     // Gently sloped paved display plaza facing South Bay Drive (z = -52.2 .. -48.6)
     const plazaW = b.plazaMaxX - b.plazaMinX;

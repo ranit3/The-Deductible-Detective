@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { WORLD_BOUNDS } from './MountainOffroad';
+import { Textures } from './Textures';
 
 export interface BoundingBox2D {
   minX: number;
@@ -148,20 +149,27 @@ export class PlayerCharacter {
   private buildProceduralDetective(): THREE.Group {
     const root = new THREE.Group();
 
-    const matJacket = new THREE.MeshStandardMaterial({ color: 0x33475F, roughness: 0.76, metalness: 0.05 });
-    const matJacketDark = new THREE.MeshStandardMaterial({ color: 0x1E2C3D, roughness: 0.80, metalness: 0.06 });
-    const matAccent = new THREE.MeshStandardMaterial({ color: 0xBE123C, roughness: 0.54, metalness: 0.08 });
-    const matTee = new THREE.MeshStandardMaterial({ color: 0xE8ECF1, roughness: 0.84, metalness: 0.02 });
-    const matJeans = new THREE.MeshStandardMaterial({ color: 0x2B3E59, roughness: 0.86, metalness: 0.03 });
-    const matLeather = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.42, metalness: 0.14 });
-    const matSneakerUpper = new THREE.MeshStandardMaterial({ color: 0x26303D, roughness: 0.62, metalness: 0.06 });
-    const matSoleWhite = new THREE.MeshStandardMaterial({ color: 0xF1F5F9, roughness: 0.52, metalness: 0.02 });
-    const matSoleDark = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.75 });
+    const texFabric = Textures.createFabricTexture(3, 3);
+    const texDenim = Textures.createDenimTexture(3, 3);
+    const texLeather = Textures.createLeatherTexture(2, 2);
+    const texHair = Textures.createHairTexture(3, 2);
+    const texMetal = Textures.createBrushedMetalTexture(2, 2);
+    const texSoleBump = Textures.createAutoTrimBumpTexture(4, 4);
+
+    const matJacket = Textures.buildPBRMaterial({ color: 0x33475F, roughness: 0.76, metalness: 0.05 }, texFabric, { normalStrength: 1.5, minRough: 0.72, maxRough: 0.94 });
+    const matJacketDark = Textures.buildPBRMaterial({ color: 0x1E2C3D, roughness: 0.80, metalness: 0.06 }, texFabric, { normalStrength: 1.5, minRough: 0.76, maxRough: 0.96 });
+    const matAccent = Textures.buildPBRMaterial({ color: 0xBE123C, roughness: 0.54, metalness: 0.08 }, texFabric, { normalStrength: 1.2, minRough: 0.50, maxRough: 0.78 });
+    const matTee = Textures.buildPBRMaterial({ color: 0xE8ECF1, roughness: 0.84, metalness: 0.02 }, texFabric, { normalStrength: 1.3, minRough: 0.78, maxRough: 0.96 });
+    const matJeans = Textures.buildPBRMaterial({ color: 0x2B3E59, roughness: 0.86, metalness: 0.03 }, texDenim, { normalStrength: 1.7, minRough: 0.78, maxRough: 0.98 });
+    const matLeather = Textures.buildPBRMaterial({ color: 0x111827, roughness: 0.42, metalness: 0.14 }, texLeather, { normalStrength: 1.6, minRough: 0.36, maxRough: 0.62 });
+    const matSneakerUpper = Textures.buildPBRMaterial({ color: 0x26303D, roughness: 0.62, metalness: 0.06 }, texLeather, { normalStrength: 1.4, minRough: 0.54, maxRough: 0.82 });
+    const matSoleWhite = Textures.buildPBRMaterial({ color: 0xF1F5F9, roughness: 0.52, metalness: 0.02 }, texSoleBump, { useAlbedo: false, normalStrength: 1.0, minRough: 0.48, maxRough: 0.72 });
+    const matSoleDark = Textures.buildPBRMaterial({ color: 0x0F172A, roughness: 0.75 }, texSoleBump, { useAlbedo: false, normalStrength: 1.4, minRough: 0.68, maxRough: 0.90 });
     const matSkin = new THREE.MeshStandardMaterial({ color: 0xDEB089, roughness: 0.56, metalness: 0.02 });
-    const matHair = new THREE.MeshStandardMaterial({ color: 0x221916, roughness: 0.82, metalness: 0.04 });
-    const matMetal = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.25, metalness: 0.85 });
+    const matHair = Textures.buildPBRMaterial({ color: 0x221916, roughness: 0.82, metalness: 0.04 }, texHair, { normalStrength: 1.5, minRough: 0.68, maxRough: 0.92 });
+    const matMetal = Textures.buildPBRMaterial({ color: 0x94A3B8, roughness: 0.25, metalness: 0.85 }, texMetal, { normalStrength: 0.9, minRough: 0.18, maxRough: 0.38 });
     const matGlasses = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.22, metalness: 0.68 });
-    const matBrass = new THREE.MeshStandardMaterial({ color: 0xD97706, roughness: 0.28, metalness: 0.82 });
+    const matBrass = Textures.buildPBRMaterial({ color: 0xD97706, roughness: 0.28, metalness: 0.82 }, texMetal, { normalStrength: 0.9, minRough: 0.20, maxRough: 0.42 });
     const matSclera = new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.25 });
     const matIris = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.18 });
     const matMouth = new THREE.MeshStandardMaterial({ color: 0xA46952, roughness: 0.72 });
@@ -1972,10 +1980,12 @@ export class PlayerCharacter {
 
   private buildPistolMesh(): THREE.Group {
     const gun = new THREE.Group();
-    const matSlide = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.30, metalness: 0.82 });
-    const matFrame = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.62, metalness: 0.25 });
-    const matGrip = new THREE.MeshStandardMaterial({ color: 0x27272A, roughness: 0.88, metalness: 0.08 });
-    const matBarrel = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.22, metalness: 0.92 });
+    const pMetal = Textures.createBrushedMetalTexture(2, 2);
+    const pGrip = Textures.createAutoTrimBumpTexture(5, 5);
+    const matSlide = Textures.buildPBRMaterial({ color: 0x1E293B, roughness: 0.30, metalness: 0.82 }, pMetal, { normalStrength: 0.9, minRough: 0.22, maxRough: 0.44 });
+    const matFrame = Textures.buildPBRMaterial({ color: 0x0F172A, roughness: 0.62, metalness: 0.25 }, pGrip, { useAlbedo: false, normalStrength: 1.2, minRough: 0.54, maxRough: 0.78 });
+    const matGrip = Textures.buildPBRMaterial({ color: 0x27272A, roughness: 0.88, metalness: 0.08 }, pGrip, { useAlbedo: false, normalStrength: 1.8, minRough: 0.74, maxRough: 0.95 });
+    const matBarrel = Textures.buildPBRMaterial({ color: 0x94A3B8, roughness: 0.22, metalness: 0.92 }, pMetal, { normalStrength: 0.7, minRough: 0.16, maxRough: 0.34 });
     const matSight = new THREE.MeshStandardMaterial({ color: 0x22C55E, emissive: 0x16A34A, emissiveIntensity: 0.65 });
 
     // Lower polymer/steel frame + dust cover

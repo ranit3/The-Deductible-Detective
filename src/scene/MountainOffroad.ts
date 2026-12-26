@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
+import { CampingArea, FootbridgeConfig, PondConfig } from './CampingArea';
 
 export const WORLD_BOUNDS = {
   minX: -48,
@@ -121,9 +123,18 @@ export class MountainOffroad {
   private readonly mainTrailSegments: SampledTrailSegment[] = [];
   private readonly offroadLoopSegments: SampledTrailSegment[] = [];
   private readonly creekPoints: THREE.Vector3[] = [];
+  private readonly silverpineRiverPoints: THREE.Vector3[] = [];
 
   private waterMaterial: THREE.ShaderMaterial | null = null;
   private waterMesh: THREE.Mesh | null = null;
+  private riverWaterMaterial: THREE.ShaderMaterial | null = null;
+  private riverWaterMesh: THREE.Mesh | null = null;
+  private pondWaterMaterial: THREE.ShaderMaterial | null = null;
+  private pondWaterMesh: THREE.Mesh | null = null;
+  private pondReflector: Reflector | null = null;
+  public planarReflectionsEnabled: boolean = true;
+  public campingArea: CampingArea | null = null;
+  private terrainUniformTime = { value: 0 };
   private grassUniformTime = { value: 0 };
   private grassMesh: THREE.InstancedMesh | null = null;
   private mountainPropsGroup: THREE.Group = new THREE.Group();
@@ -140,6 +151,30 @@ export class MountainOffroad {
     deckY: 2.75
   };
 
+  // Arched footbridge spanning Silverpine River (links North Ridge Pkwy directly to the camping area)
+  private readonly footbridge: FootbridgeConfig = {
+    minX: 11.4,
+    maxX: 16.6,
+    minZ: 50.2,
+    maxZ: 62.6,
+    baseY: 0.42,
+    archHeight: 0.92
+  };
+
+  // Pinecrest Pond & lakeside camping terrace bounds (north of Silverpine River)
+  private readonly pond: PondConfig = {
+    x: 6.5,
+    z: 76.5,
+    rx: 7.4,
+    rz: 5.4,
+    waterY: 0.55
+  };
+  private readonly campCenter = {
+    x: 15.8,
+    z: 75.5,
+    terraceY: 0.88
+  };
+
   constructor(scene: THREE.Scene) {
     this.scene = scene;
     this.cols = Math.floor((this.gridMaxX - this.gridMinX) / this.cellSize) + 1;
@@ -152,9 +187,18 @@ export class MountainOffroad {
     this.buildTerrain();
     this.buildCanyonBridge();
     this.buildCreekWater();
+    this.buildSilverpineRiverAndPondWater();
     this.buildTrailheadAndOverlook();
     this.buildGuardrails();
     this.populateBouldersAndTrees();
+    this.campingArea = new CampingArea(
+      this.scene,
+      (x, z, curY) => this.getGroundHeight(x, z, curY),
+      this.footbridge,
+      this.pond,
+      this.silverpineRiverPoints
+    );
+    this.colliders.push(...this.campingArea.colliders);
   }
 
   private initSplines(): void {
@@ -215,6 +259,21 @@ export class MountainOffroad {
     const creekCurve = new THREE.CatmullRomCurve3(creekControl, false, 'catmullrom', 0.5);
     const sampled = creekCurve.getPoints(160);
     this.creekPoints.push(...sampled);
+
+    // 4. Silverpine River Spline (winds directly between the city ring road & offroad foothills, joining the creek)
+    const riverControl = [
+      new THREE.Vector3(-44.0, -0.80, 64.5),
+      new THREE.Vector3(-24.0, -0.92, 60.5),
+      new THREE.Vector3(-4.0, -1.04, 57.5),
+      new THREE.Vector3(14.0, -1.16, 56.4), // Beneath Silverpine Arched Footbridge
+      new THREE.Vector3(32.0, -1.30, 56.0),
+      new THREE.Vector3(47.5, -1.46, 51.8),
+      new THREE.Vector3(59.0, -1.68, 43.0),
+      new THREE.Vector3(66.5, -1.94, 34.0),
+      new THREE.Vector3(69.2, -2.12, 27.5) // Merges into Canyon Creek right below the bridge
+    ];
+    const riverCurve = new THREE.CatmullRomCurve3(riverControl, false, 'catmullrom', 0.5);
+    this.silverpineRiverPoints.push(...riverCurve.getPoints(120));
   }
 
   private sampleTrailCurve(
@@ -325,6 +384,54 @@ export class MountainOffroad {
     return { dist: Math.sqrt(minDistSq), bedY: bestY };
   }
 
+  private closestRiverSample(x: number, z: number): { dist: number; bedY: number } {
+    let minDistSq = Infinity;
+    let bestY = -1.0;
+    for (let i = 0; i < this.silverpineRiverPoints.length; i++) {
+      const p = this.silverpineRiverPoints[i];
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < minDistSq) {
+        minDistSq = dSq;
+        bestY = p.y;
+      }
+    }
+    return { dist: Math.sqrt(minDistSq), bedY: bestY };
+  }
+
+  /**
+   * Signed normalized distance to the organic kidney-shaped Pinecrest Pond (< 1.0 = inside basin).
+   */
+  private pondNormDist(x: number, z: number): number {
+    const dx = (x - this.pond.x) / this.pond.rx;
+    const dz = (z - this.pond.z) / this.pond.rz;
+    const angle = Math.atan2(dz, dx);
+    // Subtle organic kidney indentation on north/south edges
+    const wobble = 1.0 + 0.11 * Math.sin(angle * 2.0 + 0.6) - 0.06 * Math.cos(angle * 3.0);
+    return Math.hypot(dx, dz) / wobble;
+  }
+
+  /**
+   * Returns true if (x, z) is inside the river, pond, or camping clearing footprint.
+   */
+  private isNearWaterOrCamp(x: number, z: number, extraPad: number = 0): boolean {
+    if (this.closestRiverSample(x, z).dist < 6.4 + extraPad) return true;
+    if (this.pondNormDist(x, z) < 1.32 + extraPad * 0.12) return true;
+    const cdx = (x - this.campCenter.x) / (13.8 + extraPad);
+    const cdz = (z - this.campCenter.z) / (10.5 + extraPad);
+    if (cdx * cdx + cdz * cdz < 1.0) return true;
+    if (
+      x >= this.footbridge.minX - 2.0 - extraPad &&
+      x <= this.footbridge.maxX + 2.0 + extraPad &&
+      z >= this.footbridge.minZ - 2.0 - extraPad &&
+      z <= this.footbridge.maxZ + 2.0 + extraPad
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   /**
    * Computes sculpted mountain elevation + carved creek canyon + graded switchback roads at (x, z).
    */
@@ -385,6 +492,34 @@ export class MountainOffroad {
       const channelDepth = creek.bedY - 0.2 + smoothstep(1.6, 5.2, creek.dist) * 1.1;
       rawH = rawH * (1 - canyonT * 0.92) + channelDepth * (canyonT * 0.92);
       wetWeight = 1.0 - smoothstep(1.2, 4.4, creek.dist);
+    }
+
+    // 3b. Flatten gentle lakeside clearing for the Silverpine Camping Area & Pond terrace
+    const campDx = (x - this.campCenter.x) / 18.5;
+    const campDz = (z - this.campCenter.z) / 13.5;
+    const campEll = Math.hypot(campDx, campDz);
+    if (campEll < 1.35) {
+      const campBlend = 1.0 - smoothstep(0.68, 1.32, campEll);
+      rawH = rawH * (1 - campBlend) + this.campCenter.terraceY * campBlend;
+    }
+
+    // 3c. Carve Silverpine River channel directly between the city outer ring road & offroad hills
+    const river = this.closestRiverSample(x, z);
+    if (river.dist < 11.5) {
+      const bankT = 1.0 - smoothstep(3.2, 10.8, river.dist);
+      const bankShelf = smoothstep(2.8, 7.2, river.dist);
+      const riverTargetY = river.bedY + bankShelf * 1.35;
+      rawH = rawH * (1 - bankT * 0.96) + riverTargetY * (bankT * 0.96);
+      wetWeight = Math.max(wetWeight, 1.0 - smoothstep(2.8, 6.2, river.dist));
+    }
+
+    // 3d. Carve Pinecrest Pond basin cleanly inside the lakeside camping terrace
+    const pondD = this.pondNormDist(x, z);
+    if (pondD < 1.38) {
+      const pondBlend = 1.0 - smoothstep(0.55, 1.32, pondD);
+      const pondTargetY = -0.38 + smoothstep(0.25, 1.05, pondD) * 1.24;
+      rawH = rawH * (1 - pondBlend) + pondTargetY * pondBlend;
+      wetWeight = Math.max(wetWeight, 1.0 - smoothstep(0.82, 1.20, pondD));
     }
 
     // 4. Carve Drivable Trails (Main Switchback Pass + 4x4 Boulder Creek Loop)
@@ -473,6 +608,8 @@ export class MountainOffroad {
     const cAlpineMeadow = new THREE.Color(0x637e34);
     const cForestFloor = new THREE.Color(0x3a5622);
     const cGravelTrail = new THREE.Color(0x8e795e);
+    const cRiverSand = new THREE.Color(0x9a8c6e);
+    const cRiverBed = new THREE.Color(0x4b4a3e);
     const cAsphalt = new THREE.Color(0x374151);
     const cRockCliff = new THREE.Color(0x696d73);
     const cHighPeak = new THREE.Color(0x9ca3af);
@@ -509,7 +646,11 @@ export class MountainOffroad {
         tmpCol.lerp(cAsphalt, asphaltW);
 
         if (wetW > 0.01) {
-          tmpCol.multiplyScalar(1.0 - wetW * 0.32);
+          // Sandy shore pebbles blending into dark wet river/pond bed beneath translucent water
+          const bedBlend = smoothstep(0.12, 0.72, wetW);
+          const bedCol = cRiverSand.clone().lerp(cRiverBed, smoothstep(0.35, 0.95, wetW));
+          tmpCol.lerp(bedCol, bedBlend * 0.92);
+          tmpCol.multiplyScalar(1.0 - wetW * 0.16);
         }
 
         colors[idx * 3] = tmpCol.r;
@@ -529,8 +670,9 @@ export class MountainOffroad {
       metalness: 0.04
     });
 
-    // Lightweight 3-tap Triplanar rock strata & meadow/gravel shader (3x faster than 9-tap version)
+    // Lightweight 3-tap Triplanar rock strata & meadow/gravel shader + underwater Voronoi caustics
     terrainMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uCausticTime = this.terrainUniformTime;
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
@@ -558,12 +700,18 @@ export class MountainOffroad {
           '#include <common>',
           /* glsl */ `
           #include <common>
+          uniform float uCausticTime;
           varying vec3 vTerrainWorldPos;
           varying vec3 vTerrainWorldNorm;
           varying vec4 vTerrainData;
 
           float tHash(vec2 p) {
             return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+          }
+
+          vec2 tHash2(vec2 p) {
+            p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+            return fract(sin(p) * 43758.5453123);
           }
 
           float tNoise(vec2 p) {
@@ -576,6 +724,15 @@ export class MountainOffroad {
               u.y
             );
           }
+
+          // Fast zero-loop trigonometric interference caustic web (~10x faster than nested Voronoi loops!)
+          float tVoronoiEdge(vec2 uv, float t) {
+            vec2 p = uv * 2.4;
+            float a = sin(p.x + sin(p.y * 1.15 + t * 0.9)) + cos(p.y - sin(p.x * 0.85 - t * 0.8));
+            float b = sin(p.x * 1.37 - p.y * 0.92 + t * 0.7) + cos(p.x * 0.65 + p.y * 1.41 - t * 1.05);
+            float ridge = 1.0 - min(abs(a), abs(b)) * 0.52;
+            return pow(clamp(ridge, 0.0, 1.0), 3.4);
+          }
           `
         )
         .replace(
@@ -585,6 +742,7 @@ export class MountainOffroad {
           vec3 wp = vTerrainWorldPos;
           float trailW = vTerrainData.x;
           float rockW = vTerrainData.y;
+          float wetW = vTerrainData.z;
           float asphaltW = vTerrainData.w;
 
           // Fast 3-tap procedural detail (strata + triplanar rock grain + ground speckle)
@@ -599,6 +757,18 @@ export class MountainOffroad {
           float detailNoise = mix(groundGrain, tNoise(wp.xz * 5.2), 0.42);
           float meadowOrTrail = max((1.0 - rockW) * (1.0 - trailW), max(0.0, trailW - asphaltW));
           diffuseColor.rgb *= mix(1.0, 0.84 + detailNoise * 0.32, meadowOrTrail);
+
+          // Projected underwater Voronoi caustics on submerged river & pond beds (skipped on dry land!)
+          if (wetW > 0.25 && vTerrainWorldNorm.y > 0.35) {
+            float cMask = smoothstep(0.28, 0.78, wetW) * smoothstep(0.35, 0.80, vTerrainWorldNorm.y);
+            vec2 cUvA = wp.xz * 0.82 + vec2(uCausticTime * 0.18, -uCausticTime * 0.12);
+            vec2 cUvB = wp.xz * 1.35 - vec2(uCausticTime * 0.14, uCausticTime * 0.11);
+            float c1 = tVoronoiEdge(cUvA, uCausticTime * 1.35);
+            float c2 = tVoronoiEdge(cUvB, uCausticTime * 0.95 + 2.1);
+            float cWeb = c1 * 0.65 + c2 * 0.55;
+            vec3 cTint = mix(vec3(0.28, 0.88, 0.96), vec3(0.95, 1.0, 0.86), clamp(cWeb, 0.0, 1.0));
+            diffuseColor.rgb += cTint * (cWeb * 0.72 * cMask);
+          }
           `
         )
         .replace(
@@ -712,6 +882,17 @@ export class MountainOffroad {
       return this.bridge.deckY;
     }
 
+    // 1b. Check Silverpine Arched Footbridge Deck (links city edge to camping area)
+    if (
+      x >= this.footbridge.minX &&
+      x <= this.footbridge.maxX &&
+      z >= this.footbridge.minZ &&
+      z <= this.footbridge.maxZ &&
+      (currentY === undefined || currentY >= -0.05)
+    ) {
+      return CampingArea.getFootbridgeDeckY(z, this.footbridge);
+    }
+
     // 2. Barycentric triangle lookup matching the exact BufferGeometry split
     const fxTotal = (x - this.gridMinX) / this.cellSize;
     const fzTotal = (z - this.gridMinZ) / this.cellSize;
@@ -756,13 +937,11 @@ export class MountainOffroad {
     const group = new THREE.Group();
     group.name = 'CanyonTimberBridge';
 
-    const timberMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: Textures.createWeatheredTimberTexture(4, 1),
-      roughness: 0.84,
-      transparent: false,
-      opacity: 1.0
-    });
+    const timberMat = Textures.buildPBRMaterial(
+      { color: 0xffffff, roughness: 0.84, transparent: false, opacity: 1.0 },
+      Textures.createWeatheredTimberTexture(4, 1),
+      { normalStrength: 2.5, minRough: 0.64, maxRough: 0.94 }
+    );
     const underDeckMat = new THREE.MeshStandardMaterial({
       color: 0x2c221b,
       roughness: 0.9,
@@ -774,12 +953,12 @@ export class MountainOffroad {
       roughness: 0.48,
       metalness: 0.72
     });
-    const stoneMat = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
-      roughness: 0.92,
-      transparent: false,
-      opacity: 1.0
-    });
+    const brStoneTex = Textures.createGraniteRockTexture(2, 2);
+    const stoneMat = Textures.buildPBRMaterial(
+      { color: 0x768394, roughness: 0.92, transparent: false, opacity: 1.0 },
+      brStoneTex,
+      { normalStrength: 2.5, minRough: 0.74, maxRough: 0.96 }
+    );
 
     const spanLen = this.bridge.maxX - this.bridge.minX;
     const deckWidth = this.bridge.maxZ - this.bridge.minZ;
@@ -942,7 +1121,8 @@ export class MountainOffroad {
         const b = vIdx + 1;
         const c = vIdx + 2;
         const d = vIdx + 3;
-        indices.push(a, c, b, b, c, d);
+        // CCW winding from above (+Y normal) so water is visible from camera above
+        indices.push(a, b, c, b, d, c);
       }
     }
 
@@ -955,6 +1135,7 @@ export class MountainOffroad {
     this.waterMaterial = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
+      side: THREE.DoubleSide,
       uniforms: {
         uTime: { value: 0 },
         uShallowColor: { value: new THREE.Color(0x38bdf8) },
@@ -991,6 +1172,11 @@ export class MountainOffroad {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
         }
 
+        vec2 wHash2(vec2 p) {
+          p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+          return fract(sin(p) * 43758.5453123);
+        }
+
         float wNoise(vec2 p) {
           vec2 i = floor(p);
           vec2 f = fract(p);
@@ -1002,6 +1188,13 @@ export class MountainOffroad {
           );
         }
 
+        float wCaustic(vec2 uv, float t) {
+          vec2 p = uv * 2.2;
+          float a = sin(p.x + sin(p.y * 1.2 + t * 0.9)) + cos(p.y - sin(p.x * 0.85 - t * 0.8));
+          float b = sin(p.x * 1.35 - p.y * 0.95 + t * 0.7) + cos(p.x * 0.65 + p.y * 1.4 - t * 1.05);
+          return pow(clamp(1.0 - min(abs(a), abs(b)) * 0.52, 0.0, 1.0), 3.4);
+        }
+
         void main() {
           float bankDist = abs(vUv.x - 0.5) * 2.0; // 0 center, 1 bank
           vec2 flowUv = vec2(vUv.x * 3.5, vUv.y * 1.4 - uTime * 1.15);
@@ -1009,17 +1202,29 @@ export class MountainOffroad {
           float ripple2 = wNoise(flowUv * 9.0 + vec2(uTime * 0.35, -uTime * 0.8));
           float ripples = ripple1 * 0.6 + ripple2 * 0.4;
 
+          // Dual-layer Voronoi caustic filaments drifting downstream
+          float c1 = wCaustic(vec2(vUv.x * 5.2, vUv.y * 2.4 - uTime * 0.65), uTime * 1.3);
+          float c2 = wCaustic(vec2(vUv.x * 8.4 + 1.7, vUv.y * 3.8 - uTime * 0.92), uTime * 0.95 + 1.9);
+          float caustic = (c1 * 0.65 + c2 * 0.55) * (1.0 - bankDist * 0.42);
+
+          vec3 N = normalize(vNormalW + vec3((ripple1 - 0.5) * 0.18, 0.0, (ripple2 - 0.5) * 0.18));
           vec3 viewDir = normalize(cameraPosition - vWorldPos);
-          float fresnel = pow(1.0 - max(dot(viewDir, normalize(vNormalW)), 0.0), 3.0);
+          float fresnel = pow(1.0 - max(dot(viewDir, N), 0.0), 3.0);
 
           vec3 baseCol = mix(uDeepColor, uShallowColor, bankDist * 0.75 + ripples * 0.25);
-          vec3 waterCol = mix(baseCol, uSkyColor, clamp(fresnel * 0.75 + 0.08, 0.0, 0.82));
+          baseCol += mix(vec3(0.18, 0.52, 0.62), vec3(0.75, 0.96, 0.92), clamp(caustic, 0.0, 1.0)) * (caustic * 0.85);
+          vec3 waterCol = mix(baseCol, uSkyColor, clamp(fresnel * 0.70 + 0.08, 0.0, 0.80));
+
+          // Crisp sun specular sparkle aligned with directional sun
+          vec3 sunDir = normalize(vec3(22.0, 42.0, -18.0));
+          float spec = pow(max(dot(reflect(-sunDir, N), viewDir), 0.0), 72.0);
+          waterCol += vec3(1.0, 0.97, 0.88) * spec * 0.75;
 
           // Whitewater foam along banks & riffles
           float foam = smoothstep(0.66, 0.88, ripples + bankDist * 0.28);
           waterCol = mix(waterCol, vec3(0.95, 0.98, 1.0), foam * 0.55);
 
-          float alpha = (1.0 - smoothstep(0.76, 1.0, bankDist)) * (0.72 + foam * 0.2);
+          float alpha = (1.0 - smoothstep(0.78, 1.0, bankDist)) * (0.68 + foam * 0.22 + caustic * 0.08);
           gl_FragColor = vec4(waterCol, alpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -1035,15 +1240,304 @@ export class MountainOffroad {
   }
 
   /**
+   * Builds the wide flowing Silverpine River (between city ring road & offroad foothills)
+   * and the calm glassy Pinecrest Pond inside the lakeside camping clearing.
+   */
+  private buildSilverpineRiverAndPondWater(): void {
+    // --- 1. Silverpine River Ribbon ---
+    const pts = this.silverpineRiverPoints;
+    const count = pts.length;
+    const positions = new Float32Array(count * 2 * 3);
+    const uvs = new Float32Array(count * 2 * 2);
+    const indices: number[] = [];
+
+    for (let i = 0; i < count; i++) {
+      const p = pts[i];
+      const next = pts[Math.min(count - 1, i + 1)];
+      const prev = pts[Math.max(0, i - 1)];
+      const tx = next.x - prev.x;
+      const tz = next.z - prev.z;
+      const len = Math.hypot(tx, tz) || 1;
+      const nx = -tz / len;
+      const nz = tx / len;
+
+      const t = i / (count - 1);
+      // Generous scenic river width (8.4m – 10.6m bank-to-bank)
+      const halfW = 4.2 + Math.sin(t * Math.PI) * 1.1;
+      const waterY = p.y + 0.72;
+
+      const vIdx = i * 2;
+      positions[vIdx * 3] = p.x - nx * halfW;
+      positions[vIdx * 3 + 1] = waterY;
+      positions[vIdx * 3 + 2] = p.z - nz * halfW;
+
+      positions[(vIdx + 1) * 3] = p.x + nx * halfW;
+      positions[(vIdx + 1) * 3 + 1] = waterY;
+      positions[(vIdx + 1) * 3 + 2] = p.z + nz * halfW;
+
+      uvs[vIdx * 2] = 0;
+      uvs[vIdx * 2 + 1] = t * 22.0;
+      uvs[(vIdx + 1) * 2] = 1;
+      uvs[(vIdx + 1) * 2 + 1] = t * 22.0;
+
+      if (i < count - 1) {
+        const a = vIdx;
+        const b = vIdx + 1;
+        const c = vIdx + 2;
+        const d = vIdx + 3;
+        // CCW winding from above (+Y normal) so water surface faces sky & reflects properly
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+
+    const rGeo = new THREE.BufferGeometry();
+    rGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    rGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    rGeo.setIndex(indices);
+    rGeo.computeVertexNormals();
+
+    this.riverWaterMaterial = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: { value: 0 },
+        uShallowColor: { value: new THREE.Color(0x38bdf8) },
+        uDeepColor: { value: new THREE.Color(0x0b4f6c) },
+        uSkyColor: { value: new THREE.Color(0xd0ecff) }
+      },
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        varying vec3 vNormalW;
+        void main() {
+          vUv = uv;
+          vec3 pos = position;
+          pos.y += sin(uv.y * 4.2 - uTime * 2.4 + uv.x * 5.0) * 0.022;
+          vec4 wp = modelMatrix * vec4(pos, 1.0);
+          vWorldPos = wp.xyz;
+          vNormalW = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uShallowColor;
+        uniform vec3 uDeepColor;
+        uniform vec3 uSkyColor;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        varying vec3 vNormalW;
+
+        float rHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        vec2 rHash2(vec2 p) {
+          p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+          return fract(sin(p) * 43758.5453123);
+        }
+        float rNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(rHash(i), rHash(i + vec2(1.0, 0.0)), u.x),
+            mix(rHash(i + vec2(0.0, 1.0)), rHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+        float rCaustic(vec2 uv, float t) {
+          vec2 p = uv * 2.2;
+          float a = sin(p.x + sin(p.y * 1.18 + t * 0.9)) + cos(p.y - sin(p.x * 0.88 - t * 0.8));
+          float b = sin(p.x * 1.36 - p.y * 0.94 + t * 0.72) + cos(p.x * 0.66 + p.y * 1.42 - t * 1.05);
+          return pow(clamp(1.0 - min(abs(a), abs(b)) * 0.52, 0.0, 1.0), 3.4);
+        }
+
+        void main() {
+          float bankDist = abs(vUv.x - 0.5) * 2.0;
+          vec2 flow1 = vec2(vUv.x * 3.8, vUv.y * 1.25 - uTime * 0.92);
+          vec2 flow2 = vec2(vUv.x * 5.5 + 1.3, vUv.y * 1.9 - uTime * 1.35);
+          float rip1 = rNoise(flow1 * 4.0);
+          float rip2 = rNoise(flow2 * 5.5);
+          float ripples = rip1 * 0.55 + rip2 * 0.45;
+
+          // Interconnected shimmering Voronoi caustic web scrolling downstream
+          float c1 = rCaustic(vec2(vUv.x * 4.8, vUv.y * 2.1 - uTime * 0.52), uTime * 1.25);
+          float c2 = rCaustic(vec2(vUv.x * 7.8 + 2.3, vUv.y * 3.5 - uTime * 0.78), uTime * 0.88 + 1.7);
+          float caustics = (c1 * 0.65 + c2 * 0.55) * (1.0 - bankDist * 0.35);
+
+          vec3 N = normalize(vNormalW + vec3((rip1 - 0.5) * 0.16, 0.0, (rip2 - 0.5) * 0.16));
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          float fresnel = pow(1.0 - max(dot(viewDir, N), 0.0), 3.0);
+
+          vec3 baseCol = mix(uDeepColor, uShallowColor, clamp(bankDist * 0.8 + ripples * 0.25, 0.0, 1.0));
+          // Subtle cyan-to-warm-white refracted caustic glow
+          vec3 cColor = mix(vec3(0.20, 0.70, 0.82), vec3(0.92, 1.0, 0.94), clamp(caustics, 0.0, 1.0));
+          baseCol += cColor * (caustics * 0.82);
+          vec3 col = mix(baseCol, uSkyColor, clamp(fresnel * 0.68 + 0.08, 0.0, 0.78));
+
+          // Crisp sunlit water sparkles
+          vec3 sunDir = normalize(vec3(22.0, 42.0, -18.0));
+          float spec = pow(max(dot(reflect(-sunDir, N), viewDir), 0.0), 68.0);
+          col += vec3(1.0, 0.96, 0.86) * spec * 0.78;
+
+          float foam = smoothstep(0.68, 0.90, ripples + bankDist * 0.28);
+          col = mix(col, vec3(0.95, 0.98, 1.0), foam * 0.52);
+
+          float alpha = (1.0 - smoothstep(0.80, 1.0, bankDist)) * (0.76 + foam * 0.18 + caustics * 0.06);
+          gl_FragColor = vec4(col, alpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `
+    });
+
+    this.riverWaterMesh = new THREE.Mesh(rGeo, this.riverWaterMaterial);
+    this.riverWaterMesh.name = 'SilverpineRiverWater';
+    this.riverWaterMesh.renderOrder = 2;
+    this.scene.add(this.riverWaterMesh);
+
+    // --- 2. Organic Kidney-Shaped Pinecrest Pond ---
+    const pGeo = new THREE.CircleGeometry(1.0, 48);
+    pGeo.rotateX(-Math.PI / 2);
+    const pPos = pGeo.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < pPos.count; i++) {
+      const lx = pPos.getX(i);
+      const lz = pPos.getZ(i);
+      const angle = Math.atan2(lz, lx);
+      const wobble = 1.0 + 0.11 * Math.sin(angle * 2.0 + 0.6) - 0.06 * Math.cos(angle * 3.0);
+      pPos.setXYZ(i, lx * this.pond.rx * wobble * 1.12, 0, lz * this.pond.rz * wobble * 1.12);
+    }
+    pGeo.computeVertexNormals();
+
+    this.pondWaterMaterial = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: { value: 0 },
+        uShallowColor: { value: new THREE.Color(0x5eead4) },
+        uDeepColor: { value: new THREE.Color(0x0f5257) },
+        uSkyColor: { value: new THREE.Color(0xcbe9fc) }
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uShallowColor;
+        uniform vec3 uDeepColor;
+        uniform vec3 uSkyColor;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+
+        float pHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        vec2 pHash2(vec2 p) {
+          p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+          return fract(sin(p) * 43758.5453123);
+        }
+        float pNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(pHash(i), pHash(i + vec2(1.0, 0.0)), u.x),
+            mix(pHash(i + vec2(0.0, 1.0)), pHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+        float pCaustic(vec2 uv, float t) {
+          vec2 p = uv * 2.3;
+          float a = sin(p.x + sin(p.y * 1.18 + t * 0.9)) + cos(p.y - sin(p.x * 0.85 - t * 0.78));
+          float b = sin(p.x * 1.34 - p.y * 0.92 + t * 0.7) + cos(p.x * 0.64 + p.y * 1.38 - t * 1.02);
+          return pow(clamp(1.0 - min(abs(a), abs(b)) * 0.52, 0.0, 1.0), 3.4);
+        }
+
+        void main() {
+          vec2 c = (vUv - 0.5) * 2.0;
+          float r = length(c);
+          float ring = sin(r * 24.0 - uTime * 2.1) * 0.5 + 0.5;
+          float n1 = pNoise(vWorldPos.xz * 0.9 + vec2(uTime * 0.08, -uTime * 0.06));
+          float n2 = pNoise(vWorldPos.xz * 2.3 - vec2(uTime * 0.14, uTime * 0.10));
+          float n = n1 * 0.6 + n2 * 0.4;
+
+          // Gentle calm-pond Voronoi caustic web drifting organically
+          float c1 = pCaustic(vWorldPos.xz * 0.62 + vec2(uTime * 0.08, -uTime * 0.06), uTime * 0.95);
+          float c2 = pCaustic(vWorldPos.xz * 1.05 - vec2(uTime * 0.05, uTime * 0.07), uTime * 0.72 + 2.4);
+          float caustics = (c1 * 0.62 + c2 * 0.52) * (1.0 - smoothstep(0.68, 0.98, r));
+
+          vec3 N = normalize(vec3((n1 - 0.5) * 0.12, 1.0, (n2 - 0.5) * 0.12));
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          float fresnel = pow(1.0 - max(dot(viewDir, N), 0.0), 2.8);
+
+          vec3 baseCol = mix(uDeepColor, uShallowColor, clamp(r * 0.72 + n * 0.25, 0.0, 1.0));
+          vec3 cColor = mix(vec3(0.24, 0.80, 0.78), vec3(0.92, 1.0, 0.90), clamp(caustics, 0.0, 1.0));
+          baseCol += cColor * (caustics * 0.78 + ring * 0.05);
+          vec3 col = mix(baseCol, uSkyColor, clamp(fresnel * 0.72 + 0.10, 0.0, 0.82));
+
+          // Sun specular sparkle across pond ripples
+          vec3 sunDir = normalize(vec3(22.0, 42.0, -18.0));
+          float spec = pow(max(dot(reflect(-sunDir, N), viewDir), 0.0), 76.0);
+          col += vec3(1.0, 0.97, 0.88) * spec * 0.72;
+
+          float shoreFoam = smoothstep(0.78, 0.95, r + n * 0.08);
+          col = mix(col, vec3(0.92, 0.97, 0.96), shoreFoam * 0.38);
+
+          float alpha = (1.0 - smoothstep(0.84, 1.0, r)) * (0.54 + caustics * 0.10);
+          gl_FragColor = vec4(col, alpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `
+    });
+
+    this.pondWaterMesh = new THREE.Mesh(pGeo, this.pondWaterMaterial);
+    this.pondWaterMesh.name = 'PinecrestPondWater';
+    this.pondWaterMesh.position.set(this.pond.x, this.pond.waterY, this.pond.z);
+    this.pondWaterMesh.renderOrder = 2;
+    this.scene.add(this.pondWaterMesh);
+
+    // Real-time 512x512 planar water reflection beneath translucent ripples & caustics
+    const reflGeo = pGeo.clone();
+    reflGeo.rotateX(Math.PI / 2); // Reflector expects XY plane before rotating flat to XZ
+    const pondReflector = new Reflector(reflGeo, {
+      clipBias: 0.004,
+      textureWidth: 512,
+      textureHeight: 512,
+      color: 0x7cb4c4
+    });
+    pondReflector.name = 'PinecrestPondReflector';
+    pondReflector.rotation.x = -Math.PI / 2;
+    pondReflector.position.set(this.pond.x, this.pond.waterY - 0.015, this.pond.z);
+    pondReflector.userData.ignoreAO = true;
+    this.pondReflector = pondReflector;
+    this.scene.add(pondReflector);
+  }
+
+  /**
    * Rustic Timber Trailhead Gateway (at Oakridge East exit) & Eagle's Crest Summit Overlook Platform.
    */
   private buildTrailheadAndOverlook(): void {
-    const timberMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: Textures.createWeatheredTimberTexture(2, 1),
-      roughness: 0.85
-    });
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.75 });
+    const timberMat = Textures.buildPBRMaterial(
+      { color: 0xffffff, roughness: 0.85 },
+      Textures.createWeatheredTimberTexture(2, 1),
+      { normalStrength: 2.4, minRough: 0.64, maxRough: 0.94 }
+    );
+    const steelMat = Textures.buildPBRMaterial(
+      { color: 0x475569, roughness: 0.45, metalness: 0.75 },
+      Textures.createBrushedMetalTexture(2, 2),
+      { normalStrength: 1.1, minRough: 0.30, maxRough: 0.56 }
+    );
 
     // --- 1. Trailhead Welcome Sign & Log Archway at (46.5, y, 24.2) ---
     const thY = this.getGroundHeight(46.5, 24.2, 0);
@@ -1161,11 +1655,11 @@ export class MountainOffroad {
    * Weathered timber cliff-edge safety barriers along exposed ridge hairpins.
    */
   private buildGuardrails(): void {
-    const timberMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: Textures.createWeatheredTimberTexture(2, 1),
-      roughness: 0.85
-    });
+    const timberMat = Textures.buildPBRMaterial(
+      { color: 0xffffff, roughness: 0.85 },
+      Textures.createWeatheredTimberTexture(2, 1),
+      { normalStrength: 2.4, minRough: 0.64, maxRough: 0.94 }
+    );
 
     // Place rustic log guardrail arcs on outer cliff edges (West ridge shelf & Hairpin 1 outer bend)
     const guardrailArcs: Array<Array<[number, number]>> = [
@@ -1207,12 +1701,13 @@ export class MountainOffroad {
    * and wind-swaying grass tufts, instanced cleanly across the mountain biome.
    */
   private populateBouldersAndTrees(): void {
-    // --- 1. Sculpted Stratified Boulders (4 procedural archetypes, non-basic fracture geometry) ---
-    const boulderMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.92,
-      metalness: 0.04
-    });
+    // --- 1. Sculpted Stratified Boulders (4 procedural archetypes + granite rock PBR maps) ---
+    const rockTex = Textures.createGraniteRockTexture(2, 2);
+    const boulderMat = Textures.buildPBRMaterial(
+      { vertexColors: true, roughness: 0.92, metalness: 0.04 },
+      rockTex,
+      { normalStrength: 2.8, minRough: 0.74, maxRough: 0.97 }
+    );
 
     const boulderGeos = [1, 2, 3, 4].map(seed => this.createSculptedBoulderGeo(seed));
     const boulderBatches: Array<Array<{ pos: THREE.Vector3; scale: THREE.Vector3; rotY: number; rotX: number }>> = [[], [], [], []];
@@ -1224,9 +1719,10 @@ export class MountainOffroad {
 
       const main = this.closestTrailSample(rx, rz, this.mainTrailSegments);
       const loop = this.closestTrailSample(rx, rz, this.offroadLoopSegments);
-      // Keep drivable trail surfaces clear, allow boulders along shoulders & creek banks
+      // Keep drivable trail surfaces, river, pond & camping clearing clear
       if (main.dist < main.halfWidth + 1.35 || loop.dist < loop.halfWidth + 1.35) continue;
       if (rx > this.bridge.minX - 2 && rx < this.bridge.maxX + 2 && Math.abs(rz - 25.0) < 6.0) continue;
+      if (this.isNearWaterOrCamp(rx, rz, 0.2)) continue;
 
       const y = this.getGroundHeight(rx, rz, 0);
       const creek = this.closestCreekSample(rx, rz);
@@ -1281,16 +1777,17 @@ export class MountainOffroad {
     });
 
     // --- 2. Organic Alpine Conifers (3 multi-branch curved-trunk variants, NO basic cones!) ---
-    const barkMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: Textures.createMountainBarkTexture(1, 3),
-      roughness: 0.92
-    });
-    const needleMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.82,
-      side: THREE.DoubleSide
-    });
+    const barkMat = Textures.buildPBRMaterial(
+      { color: 0xffffff, roughness: 0.92 },
+      Textures.createMountainBarkTexture(1, 3),
+      { normalStrength: 2.8, minRough: 0.72, maxRough: 0.96 }
+    );
+    const pineTex = Textures.createFoliageTexture(2, 2);
+    const needleMat = Textures.buildPBRMaterial(
+      { vertexColors: true, roughness: 0.82, side: THREE.DoubleSide },
+      pineTex,
+      { normalStrength: 1.9, minRough: 0.70, maxRough: 0.94 }
+    );
 
     const treePrototypes = [0, 1, 2].map(v => this.createOrganicConiferParts(v));
     const treeBatches: Array<Array<{ pos: THREE.Vector3; scale: number; rotY: number; leanX: number; leanZ: number }>> = [[], [], []];
@@ -1305,6 +1802,7 @@ export class MountainOffroad {
 
       const creek = this.closestCreekSample(tx, tz);
       if (creek.dist < 3.6) continue;
+      if (this.isNearWaterOrCamp(tx, tz, 1.5)) continue;
 
       const y = this.getGroundHeight(tx, tz, 0);
       // Trees thrive between foothills (0.1m) and subalpine timberline (~30m), avoiding sheer cliffs
@@ -1334,6 +1832,32 @@ export class MountainOffroad {
 
       if (treeBatches[0].length + treeBatches[1].length + treeBatches[2].length >= 210) break;
     }
+
+    // Add a scenic backdrop ring of pine conifers framing the Silverpine Camping Area & Pond
+    const campRingTrees: Array<[number, number, number]> = [
+      [-5.5, 72.0, 0.95], [-6.8, 82.0, 1.15], [-2.5, 89.0, 1.05], [6.5, 91.5, 1.25],
+      [16.0, 91.2, 1.08], [26.5, 89.5, 1.18], [32.0, 82.5, 1.02], [32.8, 72.0, 1.12],
+      [30.5, 64.5, 0.92], [-12.5, 68.0, 1.08], [-19.5, 71.5, 1.22], [-27.0, 74.0, 1.05],
+      [42.5, 64.0, 1.10], [49.5, 62.5, 1.00]
+    ];
+    campRingTrees.forEach(([tx, tz, scale], idx) => {
+      const y = this.getGroundHeight(tx, tz, 0.5);
+      treeBatches[idx % 3].push({
+        pos: new THREE.Vector3(tx, y - 0.12, tz),
+        scale,
+        rotY: idx * 1.9,
+        leanX: 0,
+        leanZ: 0
+      });
+      this.colliders.push({
+        minX: tx - 0.45 * scale,
+        maxX: tx + 0.45 * scale,
+        minZ: tz - 0.45 * scale,
+        maxZ: tz + 0.45 * scale,
+        minY: y - 0.5,
+        maxY: y + 4.5 * scale
+      });
+    });
 
     treePrototypes.forEach((proto, v) => {
       const list = treeBatches[v];
@@ -1389,6 +1913,7 @@ export class MountainOffroad {
       const main = this.closestTrailSample(gx, gz, this.mainTrailSegments);
       const loop = this.closestTrailSample(gx, gz, this.offroadLoopSegments);
       if (main.dist < main.halfWidth + 0.5 || loop.dist < loop.halfWidth + 0.5) continue;
+      if (this.isNearWaterOrCamp(gx, gz, 0.0)) continue;
 
       const y = this.getGroundHeight(gx, gz, 0);
       if (y < 0.0 || y > 26.0) continue;
@@ -1684,35 +2209,66 @@ export class MountainOffroad {
     const fx = focusPos ? focusPos.x : 0;
     const fz = focusPos ? focusPos.z : 0;
 
-    // Spatial chunk streaming & distance-based shadow culling
+    // Spatial chunk streaming & distance-based shadow culling (load only visually available chunks)
     for (let i = 0; i < this.terrainChunks.length; i++) {
       const c = this.terrainChunks[i];
       const dx = c.cx - fx;
       const dz = c.cz - fz;
       const distSq = dx * dx + dz * dz;
-      c.mesh.visible = distSq <= 240 * 240;
-      c.mesh.castShadow = distSq <= 82 * 82;
-      c.mesh.receiveShadow = distSq <= 165 * 165;
+      c.mesh.visible = distSq <= 195 * 195;
+      c.mesh.castShadow = distSq <= 58 * 58;
+      c.mesh.receiveShadow = distSq <= 130 * 130;
     }
 
-    // Stream mountain flora, animated grass tufts & creek water only when approaching/in mountain biome
-    const nearMountain = fx > 12;
-    this.mountainPropsGroup.visible = fx > -15;
+    // Stream mountain flora, animated grass tufts, water bodies & camping area by proximity
+    const nearMountain = fx > 24;
+    const showRiver = fz > -18 || fx > -10;
+    const showPond = fz > 6 && fx < 75;
+    const campDx = fx - 16.0;
+    const campDz = fz - 72.0;
+    const campDistSq = campDx * campDx + campDz * campDz;
+    const showCamp = campDistSq <= 95 * 95;
+
+    this.mountainPropsGroup.visible = fx > -55;
     if (this.grassMesh) {
-      this.grassMesh.visible = fx > 28;
+      this.grassMesh.visible = fx > 34;
     }
     if (this.waterMesh) {
-      this.waterMesh.visible = nearMountain;
+      this.waterMesh.visible = fx > -10;
     }
-    const castFloraShadows = fx > 24;
+    if (this.riverWaterMesh) {
+      this.riverWaterMesh.visible = showRiver;
+    }
+    if (this.pondWaterMesh) {
+      this.pondWaterMesh.visible = showPond;
+    }
+    if (this.pondReflector) {
+      this.pondReflector.visible = showPond && this.planarReflectionsEnabled;
+    }
+    if (this.riverWaterMaterial && showRiver) {
+      this.riverWaterMaterial.uniforms.uTime.value = elapsedSeconds;
+    }
+    if (this.pondWaterMaterial && showPond) {
+      this.pondWaterMaterial.uniforms.uTime.value = elapsedSeconds;
+    }
+    if (this.campingArea) {
+      this.campingArea.group.visible = showCamp;
+      if (showCamp && campDistSq <= 82 * 82) {
+        this.campingArea.update(elapsedSeconds, delta, focusPos);
+      }
+    }
+    const castFloraShadows = fx > 28;
     for (let i = 0; i < this.shadowFloraMeshes.length; i++) {
       this.shadowFloraMeshes[i].castShadow = castFloraShadows;
     }
 
+    if (this.waterMaterial && this.waterMesh?.visible) {
+      this.waterMaterial.uniforms.uTime.value = elapsedSeconds;
+    }
+    if (showRiver || showPond || this.waterMesh?.visible) {
+      this.terrainUniformTime.value = elapsedSeconds;
+    }
     if (nearMountain) {
-      if (this.waterMaterial) {
-        this.waterMaterial.uniforms.uTime.value = elapsedSeconds;
-      }
       if (this.grassMesh?.visible) {
         this.grassUniformTime.value = elapsedSeconds;
       }

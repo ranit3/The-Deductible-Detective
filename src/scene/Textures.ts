@@ -14,11 +14,12 @@ export class Textures {
     height: number,
     draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
     repeatX: number = 1,
-    repeatY: number = 1
+    repeatY: number = 1,
+    isLinear: boolean = false
   ): THREE.CanvasTexture | null {
     if (typeof document === 'undefined') return null;
 
-    const fullKey = `${key}_${repeatX}_${repeatY}`;
+    const fullKey = `${key}_${repeatX}_${repeatY}_${isLinear ? 'lin' : 'srgb'}`;
     if (this.cache.has(fullKey)) {
       return this.cache.get(fullKey)!;
     }
@@ -35,11 +36,197 @@ export class Textures {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeatX, repeatY);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.colorSpace = isLinear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
     tex.needsUpdate = true;
 
     this.cache.set(fullKey, tex);
     return tex;
+  }
+
+  /**
+   * Generates a tile-seamless tangent-space RGB normal map from any cached height/albedo canvas
+   * texture via a 3x3 Sobel filter. Safely returns null in headless Node/tsx environments.
+   */
+  public static createNormalMapFromTexture(
+    source: THREE.CanvasTexture | null,
+    strength: number = 2.0
+  ): THREE.CanvasTexture | null {
+    if (!source || typeof document === 'undefined') return null;
+    const srcCanvas = source.image as HTMLCanvasElement | undefined;
+    if (!srcCanvas || !srcCanvas.getContext) return null;
+
+    const key = `nrm_${source.uuid}_${strength.toFixed(2)}`;
+    if (this.cache.has(key)) return this.cache.get(key)!;
+
+    // Cap baked normal size at 256px for fast startup & low VRAM bandwidth
+    const w = Math.min(256, srcCanvas.width);
+    const h = Math.min(256, srcCanvas.height);
+
+    const tmp = document.createElement('canvas');
+    tmp.width = w;
+    tmp.height = h;
+    const tCtx = tmp.getContext('2d');
+    if (!tCtx) return null;
+    tCtx.drawImage(srcCanvas, 0, 0, w, h);
+    const srcData = tCtx.getImageData(0, 0, w, h).data;
+
+    const lum = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      const idx = i * 4;
+      lum[i] = (srcData[idx] * 0.299 + srcData[idx + 1] * 0.587 + srcData[idx + 2] * 0.114) / 255.0;
+    }
+
+    const outCvs = document.createElement('canvas');
+    outCvs.width = w;
+    outCvs.height = h;
+    const outCtx = outCvs.getContext('2d');
+    if (!outCtx) return null;
+    const outImg = outCtx.createImageData(w, h);
+    const out = outImg.data;
+
+    const sample = (x: number, y: number) => lum[(((y % h) + h) % h) * w + (((x % w) + w) % w)];
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        // 3x3 Sobel gradients (tile-wrapped)
+        const tl = sample(x - 1, y - 1);
+        const t  = sample(x,     y - 1);
+        const tr = sample(x + 1, y - 1);
+        const l  = sample(x - 1, y);
+        const r  = sample(x + 1, y);
+        const bl = sample(x - 1, y + 1);
+        const b  = sample(x,     y + 1);
+        const br = sample(x + 1, y + 1);
+
+        const dX = (tr + 2 * r + br) - (tl + 2 * l + bl);
+        const dY = (bl + 2 * b + br) - (tl + 2 * t + tr);
+
+        let nx = -dX * strength;
+        let ny = -dY * strength;
+        let nz = 1.0;
+        const inv = 1.0 / Math.hypot(nx, ny, nz);
+        nx *= inv;
+        ny *= inv;
+        nz *= inv;
+
+        const idx = (y * w + x) * 4;
+        out[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+        out[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        out[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        out[idx + 3] = 255;
+      }
+    }
+    outCtx.putImageData(outImg, 0, 0);
+
+    const tex = new THREE.CanvasTexture(outCvs);
+    tex.wrapS = source.wrapS;
+    tex.wrapT = source.wrapT;
+    tex.repeat.copy(source.repeat);
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.needsUpdate = true;
+
+    this.cache.set(key, tex);
+    return tex;
+  }
+
+  /**
+   * Generates a linear grayscale roughness map calibrated to [minRough, maxRough]
+   * from a cached procedural texture (invert=true maps brighter ridges to glossier low roughness).
+   */
+  public static createRoughnessMapFromTexture(
+    source: THREE.CanvasTexture | null,
+    minRough: number = 0.45,
+    maxRough: number = 0.92,
+    invert: boolean = true
+  ): THREE.CanvasTexture | null {
+    if (!source || typeof document === 'undefined') return null;
+    const srcCanvas = source.image as HTMLCanvasElement | undefined;
+    if (!srcCanvas || !srcCanvas.getContext) return null;
+
+    const key = `rgh_${source.uuid}_${minRough.toFixed(2)}_${maxRough.toFixed(2)}_${invert ? 1 : 0}`;
+    if (this.cache.has(key)) return this.cache.get(key)!;
+
+    const w = Math.min(256, srcCanvas.width);
+    const h = Math.min(256, srcCanvas.height);
+
+    const tmp = document.createElement('canvas');
+    tmp.width = w;
+    tmp.height = h;
+    const tCtx = tmp.getContext('2d');
+    if (!tCtx) return null;
+    tCtx.drawImage(srcCanvas, 0, 0, w, h);
+    const srcData = tCtx.getImageData(0, 0, w, h).data;
+
+    const outCvs = document.createElement('canvas');
+    outCvs.width = w;
+    outCvs.height = h;
+    const outCtx = outCvs.getContext('2d');
+    if (!outCtx) return null;
+    const outImg = outCtx.createImageData(w, h);
+    const out = outImg.data;
+
+    const span = maxRough - minRough;
+    for (let i = 0; i < w * h; i++) {
+      const idx = i * 4;
+      let lum = (srcData[idx] * 0.299 + srcData[idx + 1] * 0.587 + srcData[idx + 2] * 0.114) / 255.0;
+      if (invert) lum = 1.0 - lum;
+      const val = Math.max(0, Math.min(255, Math.round((minRough + lum * span) * 255)));
+      out[idx] = val;
+      out[idx + 1] = val;
+      out[idx + 2] = val;
+      out[idx + 3] = 255;
+    }
+    outCtx.putImageData(outImg, 0, 0);
+
+    const tex = new THREE.CanvasTexture(outCvs);
+    tex.wrapS = source.wrapS;
+    tex.wrapT = source.wrapT;
+    tex.repeat.copy(source.repeat);
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.needsUpdate = true;
+
+    this.cache.set(key, tex);
+    return tex;
+  }
+
+  /**
+   * Builds a MeshStandardMaterial with synchronized albedo, tangent-space normalMap, and roughnessMap.
+   * Sets roughness = 1.0 whenever a roughnessMap is attached so map values control exact PBR response.
+   * Safely skips missing maps in headless Node/tsx test environments.
+   */
+  public static buildPBRMaterial(
+    opts: THREE.MeshStandardMaterialParameters,
+    albedo: THREE.CanvasTexture | null,
+    pbr?: {
+      heightSource?: THREE.CanvasTexture | null;
+      normalStrength?: number;
+      normalScale?: number;
+      minRough?: number;
+      maxRough?: number;
+      invertRough?: boolean;
+      useAlbedo?: boolean;
+    }
+  ): THREE.MeshStandardMaterial {
+    const finalOpts: THREE.MeshStandardMaterialParameters = { ...opts };
+    const src = pbr?.heightSource ?? albedo;
+    const useAlbedo = pbr?.useAlbedo !== false;
+    if (useAlbedo && albedo) {
+      finalOpts.map = albedo;
+    }
+    const nrm = this.createNormalMapFromTexture(src, pbr?.normalStrength ?? 2.0);
+    if (nrm) {
+      finalOpts.normalMap = nrm;
+      const ns = pbr?.normalScale ?? 1.0;
+      finalOpts.normalScale = new THREE.Vector2(ns, ns);
+    }
+    if (pbr?.minRough !== undefined && pbr?.maxRough !== undefined) {
+      const rgh = this.createRoughnessMapFromTexture(src, pbr.minRough, pbr.maxRough, pbr.invertRough ?? true);
+      if (rgh) {
+        finalOpts.roughnessMap = rgh;
+        finalOpts.roughness = 1.0;
+      }
+    }
+    return new THREE.MeshStandardMaterial(finalOpts);
   }
 
   public static createKitchenTile(rx: number = 4, ry: number = 3): THREE.CanvasTexture | null {
@@ -70,14 +257,72 @@ export class Textures {
   }
 
   public static createAsphaltTexture(rx: number = 4, ry: number = 2): THREE.CanvasTexture | null {
-    return this.makeCanvas('asphalt', 256, 256, (ctx) => {
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(0, 0, 256, 256);
-      for (let i = 0; i < 900; i++) {
-        const x = (i * 73) % 256;
-        const y = (i * 137) % 256;
-        ctx.fillStyle = i % 3 === 0 ? '#475569' : '#1E293B';
-        ctx.fillRect(x, y, 2, 2);
+    return this.makeCanvas('asphalt_v2', 512, 512, (ctx, w, h) => {
+      // Deterministic tileable hash for seamless procedural value noise
+      const hash = (ix: number, iy: number, period: number, seed: number) => {
+        const x = ((ix % period) + period) % period;
+        const y = ((iy % period) + period) % period;
+        const n = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453123;
+        return n - Math.floor(n);
+      };
+      const tileNoise = (u: number, v: number, freq: number, seed: number) => {
+        const x = u * freq;
+        const y = v * freq;
+        const ix = Math.floor(x);
+        const iy = Math.floor(y);
+        const fx = x - ix;
+        const fy = y - iy;
+        const ux = fx * fx * (3 - 2 * fx);
+        const uy = fy * fy * (3 - 2 * fy);
+        const a = hash(ix, iy, freq, seed);
+        const b = hash(ix + 1, iy, freq, seed);
+        const c = hash(ix, iy + 1, freq, seed);
+        const d = hash(ix + 1, iy + 1, freq, seed);
+        return (a + (b - a) * ux) + ((c - a) + (a - b - c + d) * ux) * uy;
+      };
+
+      const img = ctx.createImageData(w, h);
+      const data = img.data;
+      for (let py = 0; py < h; py++) {
+        const v = py / h;
+        for (let px = 0; px < w; px++) {
+          const u = px / w;
+          // 4-octave seamless procedural asphalt noise (macro patch -> fine grit)
+          const n1 = tileNoise(u, v, 4, 1.0);
+          const n2 = tileNoise(u, v, 12, 2.0);
+          const n3 = tileNoise(u, v, 32, 3.0);
+          const n4 = tileNoise(u, v, 96, 4.0);
+          const grain = hash(px, py, 512, 5.0);
+          const fbm = n1 * 0.30 + n2 * 0.24 + n3 * 0.20 + n4 * 0.14 + grain * 0.12;
+
+          // Subtle crushed quartz/stone mineral flecks
+          const fleck = grain > 0.968 ? 28 : (grain < 0.03 ? -12 : 0);
+          const shade = (fbm - 0.5) * 44 + fleck;
+
+          // Slate-charcoal base matched to original palette (#334155)
+          const idx = (py * w + px) * 4;
+          data[idx] = Math.max(0, Math.min(255, Math.round(52 + shade * 0.92)));
+          data[idx + 1] = Math.max(0, Math.min(255, Math.round(64 + shade * 0.96)));
+          data[idx + 2] = Math.max(0, Math.min(255, Math.round(80 + shade * 1.02)));
+          data[idx + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+
+      // Subtle weathered tar micro-cracks (seamless low-alpha strokes)
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+      ctx.lineWidth = 1.25;
+      for (let i = 0; i < 6; i++) {
+        let cx = (i * 97 + 41) % w;
+        let cy = (i * 151 + 29) % h;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        for (let s = 0; s < 10; s++) {
+          cx += (hash(i, s, 64, 9.0) - 0.45) * 18;
+          cy += (hash(s, i, 64, 13.0) - 0.45) * 18;
+          ctx.lineTo(cx, cy);
+        }
+        ctx.stroke();
       }
     }, rx, ry);
   }
@@ -994,5 +1239,251 @@ export class Textures {
         });
       }
     }, 1, 1);
+  }
+
+  /**
+   * Neutral grayscale woven cloth fabric (multiplies cleanly with any garment color).
+   */
+  public static createFabricTexture(rx: number = 4, ry: number = 4, isLinear: boolean = false): THREE.CanvasTexture | null {
+    return this.makeCanvas('fabric_weave', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#EAEAEA';
+      ctx.fillRect(0, 0, w, h);
+      for (let y = 0; y < h; y += 4) {
+        const shade = 222 + ((y * 13) % 18);
+        ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
+        ctx.fillRect(0, y, w, 2);
+      }
+      for (let x = 0; x < w; x += 4) {
+        ctx.fillStyle = x % 8 === 0 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.06)';
+        ctx.fillRect(x, 0, 2, h);
+      }
+      for (let i = 0; i < 650; i++) {
+        const x = (i * 73) % w;
+        const y = (i * 139) % h;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.045)' : 'rgba(255,255,255,0.05)';
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }, rx, ry, isLinear);
+  }
+
+  /**
+   * Neutral diagonal twill denim weave with subtle vertical slub streaks.
+   */
+  public static createDenimTexture(rx: number = 3, ry: number = 3): THREE.CanvasTexture | null {
+    return this.makeCanvas('denim_twill', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#E4E6EB';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(0,0,0,0.075)';
+      ctx.lineWidth = 1.2;
+      for (let i = -h; i < w + h; i += 5) {
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + h, h); ctx.stroke();
+      }
+      for (let i = 0; i < 420; i++) {
+        const x = (i * 59) % w;
+        const y = (i * 107) % h;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.06)';
+        ctx.fillRect(x, y, 1, 8 + (i % 6));
+      }
+    }, rx, ry);
+  }
+
+  /**
+   * Neutral pebbled full-grain leather texture for shoes, belts, briefcases & bags.
+   */
+  public static createLeatherTexture(rx: number = 3, ry: number = 3, isLinear: boolean = false): THREE.CanvasTexture | null {
+    return this.makeCanvas('leather_grain', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#E2E2E2';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 950; i++) {
+        const x = (i * 83 + (i % 13) * 7) % w;
+        const y = (i * 151 + (i % 11) * 5) % h;
+        const r = 2.0 + (i % 4) * 1.1;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.10)';
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(0,0,0,0.06)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 16; i++) {
+        const y = (i * 37) % h;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.quadraticCurveTo(w * 0.5, y + (i % 2 === 0 ? 10 : -10), w, y); ctx.stroke();
+      }
+    }, rx, ry, isLinear);
+  }
+
+  /**
+   * Neutral fine directional hair strand texture for player & NPC hair.
+   */
+  public static createHairTexture(rx: number = 3, ry: number = 2): THREE.CanvasTexture | null {
+    return this.makeCanvas('hair_strands', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#E0E0E0';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 340; i++) {
+        const x = (i * 17) % w;
+        ctx.strokeStyle = i % 2 === 0 ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.16)';
+        ctx.lineWidth = 1 + (i % 2) * 0.8;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.bezierCurveTo(x + 6, h * 0.35, x - 6, h * 0.65, x, h);
+        ctx.stroke();
+      }
+    }, rx, ry);
+  }
+
+  /**
+   * Neutral linear brushed metal texture for chrome, alloy rims, iron poles & firearm slides.
+   */
+  public static createBrushedMetalTexture(rx: number = 2, ry: number = 2, isLinear: boolean = false): THREE.CanvasTexture | null {
+    return this.makeCanvas('brushed_metal', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#E8EAED';
+      ctx.fillRect(0, 0, w, h);
+      for (let y = 0; y < h; y++) {
+        const v = 224 + ((Math.sin(y * 1.7) * 0.5 + 0.5) * 24) | 0;
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(0, y, w, 1);
+      }
+      for (let i = 0; i < 180; i++) {
+        const y = (i * 29) % h;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.12)';
+        ctx.fillRect(0, y, w, 1);
+      }
+    }, rx, ry, isLinear);
+  }
+
+  /**
+   * Linear fine pebble-grain bump texture for automotive matte plastic trim, bumpers & grips.
+   */
+  public static createAutoTrimBumpTexture(rx: number = 6, ry: number = 6): THREE.CanvasTexture | null {
+    return this.makeCanvas('auto_trim_bump', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 3200; i++) {
+        const x = (i * 67 + (i % 17) * 9) % w;
+        const y = (i * 113 + (i % 19) * 5) % h;
+        const v = 90 + ((i * 23) % 85);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }, rx, ry, true);
+  }
+
+  /**
+   * Subtle metallic flake micro-relief for automotive clearcoat paint.
+   */
+  public static createMetallicFlakeBumpTexture(rx: number = 8, ry: number = 8): THREE.CanvasTexture | null {
+    return this.makeCanvas('metallic_flake', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 2400; i++) {
+        const x = (i * 97 + (i % 23) * 13) % w;
+        const y = (i * 163 + (i % 29) * 7) % h;
+        const v = 112 + ((i * 31) % 36);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }, rx, ry, true);
+  }
+
+  /**
+   * Neutral speckled granite / weathered concrete texture for boulders, curbs, rocks & abutments.
+   */
+  public static createGraniteRockTexture(rx: number = 2, ry: number = 2, isLinear: boolean = false): THREE.CanvasTexture | null {
+    return this.makeCanvas('granite_rock', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#D8DCE0';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 36; i++) {
+        const px = (i * 89 + (i % 7) * 17) % w;
+        const py = (i * 131 + (i % 5) * 23) % h;
+        const rad = 16 + (i % 5) * 12;
+        const grad = ctx.createRadialGradient(px, py, 2, px, py, rad);
+        grad.addColorStop(0, i % 2 === 0 ? 'rgba(60,65,72,0.16)' : 'rgba(255,255,255,0.16)');
+        grad.addColorStop(1, 'rgba(128,128,128,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.fill();
+      }
+      for (let i = 0; i < 2800; i++) {
+        const x = (i * 71 + (i % 13) * 11) % w;
+        const y = (i * 149 + (i % 11) * 19) % h;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.28)' : (i % 2 === 0 ? 'rgba(30,35,42,0.20)' : 'rgba(110,115,122,0.18)');
+        ctx.fillRect(x, y, 2, 2);
+      }
+      ctx.strokeStyle = 'rgba(25,30,36,0.16)';
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 5; i++) {
+        let cx = (i * 61 + 20) % w;
+        let cy = (i * 97 + 15) % h;
+        ctx.beginPath(); ctx.moveTo(cx, cy);
+        for (let s = 0; s < 6; s++) {
+          cx += ((i * 19 + s * 37) % 28) - 12;
+          cy += ((i * 29 + s * 17) % 26) - 10;
+          ctx.lineTo(cx, cy);
+        }
+        ctx.stroke();
+      }
+    }, rx, ry, isLinear);
+  }
+
+  /**
+   * Neutral organic dappled leaf / pine needle cluster texture for tree canopies & boughs.
+   */
+  public static createFoliageTexture(rx: number = 2, ry: number = 2, isLinear: boolean = false): THREE.CanvasTexture | null {
+    return this.makeCanvas('foliage_dapple', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#E0E6DC';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 900; i++) {
+        const x = (i * 79 + (i % 13) * 17) % w;
+        const y = (i * 157 + (i % 11) * 13) % h;
+        const rot = ((i * 43) % 360) * (Math.PI / 180);
+        const shade = i % 3 === 0 ? 'rgba(255,255,255,0.22)' : (i % 2 === 0 ? 'rgba(20,38,18,0.18)' : 'rgba(60,95,48,0.14)');
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rot);
+        ctx.fillStyle = shade;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 5 + (i % 5), 2.5 + (i % 3), 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }, rx, ry, isLinear);
+  }
+
+  /**
+   * Neutral crosshatch ripstop nylon weave for camping tents & rainflies.
+   */
+  public static createRipstopTentTexture(rx: number = 4, ry: number = 4): THREE.CanvasTexture | null {
+    return this.makeCanvas('ripstop_tent', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#EDEDED';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+      ctx.lineWidth = 1;
+      for (let p = 0; p < w; p += 16) {
+        ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, h); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(w, p); ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      for (let p = 8; p < w; p += 16) {
+        ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, h); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(w, p); ctx.stroke();
+      }
+    }, rx, ry);
+  }
+
+  /**
+   * Neutral twisted braided rope pattern for bridge guard-ropes & marine accents.
+   */
+  public static createRopeTexture(rx: number = 2, ry: number = 8): THREE.CanvasTexture | null {
+    return this.makeCanvas('hemp_rope', 128, 128, (ctx, w, h) => {
+      ctx.fillStyle = '#DDD2BC';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(72,54,28,0.34)';
+      ctx.lineWidth = 6;
+      for (let y = -h; y < h * 2; y += 22) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y + 64); ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(255,250,235,0.28)';
+      ctx.lineWidth = 2;
+      for (let y = -h + 5; y < h * 2; y += 22) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y + 64); ctx.stroke();
+      }
+    }, rx, ry);
   }
 }

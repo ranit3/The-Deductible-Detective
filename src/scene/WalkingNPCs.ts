@@ -1,5 +1,14 @@
 import * as THREE from 'three';
 import { BoundingBox2D } from './PlayerCharacter';
+import { Textures } from './Textures';
+import {
+  createBeveledPackGeo,
+  createContouredShoeGeo,
+  createSculptedHairGeo,
+  createSculptedHeadGeo,
+  createSculptedLimbGeo,
+  createTailoredTorsoGeo
+} from './ProceduralModels';
 
 export interface FootpathNode {
   id: string;
@@ -413,76 +422,74 @@ export class WalkingNPC {
     const root = new THREE.Group();
     const p = cfg.palette;
 
-    const matTop = new THREE.MeshStandardMaterial({ color: p.top, roughness: 0.72, metalness: 0.04 });
-    const matTopAccent = new THREE.MeshStandardMaterial({ color: p.topAccent, roughness: 0.68 });
+    const texFabric = Textures.createFabricTexture(3, 3);
+    const texDenim = Textures.createDenimTexture(3, 3);
+    const texLeather = Textures.createLeatherTexture(2, 2);
+    const texHair = Textures.createHairTexture(3, 2);
+
+    const matTop = Textures.buildPBRMaterial({ color: p.top, roughness: 0.72, metalness: 0.04 }, texFabric, { normalStrength: 1.5, minRough: 0.70, maxRough: 0.94 });
+    const matTopAccent = Textures.buildPBRMaterial({ color: p.topAccent, roughness: 0.68 }, texFabric, { normalStrength: 1.3, minRough: 0.64, maxRough: 0.90 });
     const matSkin = new THREE.MeshStandardMaterial({ color: p.skin, roughness: 0.58 });
-    const matHair = new THREE.MeshStandardMaterial({ color: p.hair, roughness: 0.85 });
-    const matPants = new THREE.MeshStandardMaterial({ color: p.pants, roughness: 0.82 });
-    const matShoes = new THREE.MeshStandardMaterial({ color: p.shoes, roughness: 0.42, metalness: 0.1 });
-    const matAcc = new THREE.MeshStandardMaterial({ color: p.accessory, roughness: 0.55 });
+    const matHair = Textures.buildPBRMaterial({ color: p.hair, roughness: 0.85 }, texHair, { normalStrength: 1.5, minRough: 0.68, maxRough: 0.92 });
+    const matPants = Textures.buildPBRMaterial({ color: p.pants, roughness: 0.82 }, texDenim, { normalStrength: 1.6, minRough: 0.76, maxRough: 0.96 });
+    const matShoes = Textures.buildPBRMaterial({ color: p.shoes, roughness: 0.42, metalness: 0.1 }, texLeather, { normalStrength: 1.5, minRough: 0.36, maxRough: 0.62 });
+    const matAcc = Textures.buildPBRMaterial({ color: p.accessory, roughness: 0.55 }, texLeather, { normalStrength: 1.5, minRough: 0.46, maxRough: 0.74 });
     const matEye = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.3 });
 
-    // 1. Torso (Lathe elliptical human chest/waist, pivots at y = 0.74m)
+    // 1. Torso (Multi-station parametric lofted human torso with anatomical shoulders/chest/waist, pivots at y = 0.74m)
     const torsoPivot = new THREE.Group();
     torsoPivot.position.set(0, 0.74, 0);
 
-    const torsoProfile = [
-      new THREE.Vector2(0.0, -0.18),
-      new THREE.Vector2(0.155, -0.18),
-      new THREE.Vector2(0.142, -0.02),
-      new THREE.Vector2(0.160, 0.15),
-      new THREE.Vector2(0.172, 0.30),
-      new THREE.Vector2(0.090, 0.36),
-      new THREE.Vector2(0.0, 0.36)
-    ];
-    const torsoGeo = new THREE.LatheGeometry(torsoProfile, 14);
-    torsoGeo.scale(1.0, 1.0, 0.62);
+    const torsoGeo = createTailoredTorsoGeo();
     const torsoMesh = new THREE.Mesh(torsoGeo, matTop);
     torsoMesh.castShadow = true;
     torsoMesh.receiveShadow = true;
     torsoPivot.add(torsoMesh);
 
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.08, 12), matTopAccent);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.132, 0.075, 12), matTopAccent);
     collar.scale.set(1.0, 1.0, 0.66);
-    collar.position.set(0, 0.31, 0.01);
+    collar.position.set(0, 0.315, 0.008);
     torsoPivot.add(collar);
 
-    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.148, 0.04, 14), matShoes);
-    belt.scale.set(1.0, 1.0, 0.64);
-    belt.position.set(0, -0.02, 0);
+    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.140, 0.142, 0.042, 14), matShoes);
+    belt.scale.set(1.0, 1.0, 0.65);
+    belt.position.set(0, -0.055, 0);
     torsoPivot.add(belt);
 
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.030, 0.016), matAcc);
+    buckle.position.set(0, -0.055, 0.095);
+    torsoPivot.add(buckle);
+
     if (cfg.archetype === 'courier') {
-      const pack = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.12), matAcc);
+      const pack = new THREE.Mesh(createBeveledPackGeo(0.24, 0.30, 0.11, 0.04), matAcc);
       pack.position.set(0, 0.12, -0.15);
       pack.castShadow = true;
       torsoPivot.add(pack);
     } else if (cfg.archetype === 'commuter') {
-      const shirt = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.15, 0.03), matTopAccent);
-      shirt.position.set(0, 0.25, 0.095);
+      const shirt = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.16, 0.024), matTopAccent);
+      shirt.position.set(0, 0.25, 0.098);
       torsoPivot.add(shirt);
     }
 
-    // 2. Head & Face
+    // 2. Sculpted Anatomical Head & Layered Hair
     const headGroup = new THREE.Group();
     headGroup.position.set(0, 0.42, 0);
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.052, 0.08, 10), matSkin);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.052, 0.08, 10), matSkin);
     neck.position.y = -0.02;
     headGroup.add(neck);
 
-    const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 14), matSkin);
-    headMesh.scale.set(0.92, 1.08, 0.96);
+    const headMesh = new THREE.Mesh(createSculptedHeadGeo(), matSkin);
     headMesh.position.y = 0.075;
     headMesh.castShadow = true;
     headGroup.add(headMesh);
 
     const hairTop = new THREE.Mesh(
-      new THREE.SphereGeometry(0.110, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      createSculptedHairGeo(),
       cfg.archetype === 'courier' ? matAcc : matHair
     );
-    hairTop.scale.set(0.95, 1.04, 0.98);
-    hairTop.position.set(0, 0.088, -0.008);
+    hairTop.position.set(0, 0.086, -0.004);
+    hairTop.castShadow = true;
     headGroup.add(hairTop);
 
     if (cfg.archetype === 'courier') {
@@ -494,14 +501,10 @@ export class WalkingNPC {
       visor.rotation.x = 0.18;
       headGroup.add(visor);
     } else if (cfg.archetype === 'stroller') {
-      const flatCap = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.112, 0.045, 14), matTopAccent);
-      flatCap.scale.set(0.96, 1.0, 1.12);
+      const flatCap = new THREE.Mesh(new THREE.CylinderGeometry(0.104, 0.112, 0.042, 14), matTopAccent);
+      flatCap.scale.set(0.95, 1.0, 1.14);
       flatCap.position.set(0, 0.165, 0.01);
       headGroup.add(flatCap);
-    } else {
-      const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.07), matHair);
-      hairBack.position.set(0, 0.055, -0.072);
-      headGroup.add(hairBack);
     }
 
     [-0.088, 0.088].forEach((ex) => {
@@ -538,8 +541,8 @@ export class WalkingNPC {
       deltoid.castShadow = true;
       shoulder.add(deltoid);
 
-      const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.040, 0.17, 6, 10), matTop);
-      upperArm.position.y = -0.10;
+      const upperArm = new THREE.Mesh(createSculptedLimbGeo(0.044, 0.042, 0.035, 0.22), matTop);
+      upperArm.position.y = -0.105;
       upperArm.castShadow = true;
       shoulder.add(upperArm);
 
@@ -547,17 +550,17 @@ export class WalkingNPC {
       forearm.position.set(0, -0.21, 0);
 
       const elbowCap = new THREE.Mesh(
-        new THREE.SphereGeometry(0.036, 9, 7),
+        new THREE.SphereGeometry(0.035, 9, 7),
         cfg.archetype === 'courier' ? matSkin : matTop
       );
       elbowCap.castShadow = true;
       forearm.add(elbowCap);
 
       const lowerArm = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.034, 0.16, 6, 10),
+        createSculptedLimbGeo(0.036, 0.034, 0.025, 0.20),
         cfg.archetype === 'courier' ? matSkin : matTop
       );
-      lowerArm.position.y = -0.09;
+      lowerArm.position.y = -0.095;
       lowerArm.castShadow = true;
       forearm.add(lowerArm);
 
@@ -574,15 +577,25 @@ export class WalkingNPC {
     const rightArm = buildArm(1);
 
     if (cfg.archetype === 'commuter') {
-      const briefcase = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.18, 0.24), matAcc);
+      const briefcase = new THREE.Mesh(createBeveledPackGeo(0.045, 0.17, 0.23, 0.018), matAcc);
       briefcase.position.set(0.03, -0.27, 0);
       briefcase.castShadow = true;
       rightArm.forearm.add(briefcase);
+
+      const handle = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 6, 10, Math.PI), matShoes);
+      handle.rotation.y = Math.PI / 2;
+      handle.position.set(0.03, -0.185, 0);
+      rightArm.forearm.add(handle);
     } else if (cfg.archetype === 'stroller') {
       const caneShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.010, 0.72, 8), matAcc);
       caneShaft.position.set(0.01, -0.50, 0.04);
       caneShaft.rotation.x = 0.08;
       rightArm.forearm.add(caneShaft);
+
+      const caneHook = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.010, 6, 10, Math.PI), matAcc);
+      caneHook.rotation.y = Math.PI / 2;
+      caneHook.position.set(0.01, -0.145, 0.01);
+      rightArm.forearm.add(caneHook);
     }
 
     torsoPivot.add(leftArm.shoulder);
@@ -598,26 +611,25 @@ export class WalkingNPC {
       hipCap.castShadow = true;
       hip.add(hipCap);
 
-      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.22, 6, 10), matPants);
-      thigh.position.y = -0.14;
+      const thigh = new THREE.Mesh(createSculptedLimbGeo(0.062, 0.058, 0.048, 0.30), matPants);
+      thigh.position.y = -0.145;
       thigh.castShadow = true;
       hip.add(thigh);
 
       const shin = new THREE.Group();
       shin.position.set(0, -0.31, 0);
 
-      const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.050, 9, 7), matPants);
+      const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.048, 9, 7), matPants);
       kneeCap.castShadow = true;
       shin.add(kneeCap);
 
-      const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.22, 6, 10), matPants);
+      const calf = new THREE.Mesh(createSculptedLimbGeo(0.049, 0.048, 0.036, 0.29), matPants);
       calf.position.y = -0.14;
       calf.castShadow = true;
       shin.add(calf);
 
-      const shoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.040, 0.09, 6, 10), matShoes);
-      shoe.rotation.x = Math.PI / 2;
-      shoe.position.set(0, -0.305, 0.034);
+      const shoe = new THREE.Mesh(createContouredShoeGeo(), matShoes);
+      shoe.position.set(0, -0.305, 0.012);
       shoe.castShadow = true;
       shin.add(shoe);
 

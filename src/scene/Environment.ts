@@ -135,9 +135,13 @@ export class Environment {
 
   public update(elapsedSeconds: number, delta: number, focusPos?: THREE.Vector3): void {
     this.mountain.update(elapsedSeconds, delta, focusPos);
-    this.town?.update(delta);
 
     if (focusPos) {
+      const nearCity = focusPos.x < 105;
+      if (nearCity) {
+        this.town?.update(delta);
+      }
+
       // 1. Stream Bakery Interior Chunk (loads when approaching porch/doorway or inside; unloads when away)
       const dxB = focusPos.x - 0.0;
       const dzB = focusPos.z - 5.0;
@@ -156,12 +160,14 @@ export class Environment {
       const nearGarage = (dxG * dxG + dzG * dzG) <= 28 * 28;
       this.town?.garage?.setInteriorLoaded(nearGarage);
 
-      // 2b. Stream Hawthorne Residence + Attached Garage Interior & animate doors + fireplace glow
+      // 2b. Stream Hawthorne Residence + Attached Garage Interior & animate doors + fireplace glow only when nearby
       const dxH = focusPos.x - (-11.3);
       const dzH = focusPos.z - (-17.8);
       const nearHouse = (dxH * dxH + dzH * dzH) <= 32 * 32;
       this.town?.house?.setInteriorLoaded(nearHouse);
-      this.town?.house?.update(elapsedSeconds, delta);
+      if (nearHouse) {
+        this.town?.house?.update(elapsedSeconds, delta);
+      }
 
       // 2c. Stream Auto Gallery Car Dealership interior, lighting & rotating NSX turntable when nearby
       const dxD = focusPos.x - (-5.0);
@@ -173,7 +179,9 @@ export class Environment {
       }
 
       // 3. Cull secondary town street furniture when exploring the distant mountain ridge
-      this.town?.setNearCity(focusPos.x < 105);
+      this.town?.setNearCity(nearCity);
+    } else {
+      this.town?.update(delta);
     }
   }
 
@@ -189,28 +197,32 @@ export class Environment {
   }
 
   private buildGrayboxWorld() {
-    // Stylized Textured Materials
-    const groundMat = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.85 });
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: 0xFFFFFF,
-      map: Textures.createKitchenTile(5, 4),
-      roughness: 0.62
-    });
-    const porchMat = new THREE.MeshStandardMaterial({
-      color: 0xFFFFFF,
-      map: Textures.createCobbleTexture(),
-      roughness: 0.78
-    });
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: 0xFFFFFF,
-      map: Textures.createSootWallTexture('#E2E8F0', 2, 1),
-      roughness: 0.82
-    });
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: 0xFFFFFF,
-      map: Textures.createWoodPlankTexture('#5C3A21', 2, 1),
-      roughness: 0.65
-    });
+    // Stylized Textured Materials (procedural albedo + normalMap + roughnessMap)
+    const groundMat = Textures.buildPBRMaterial(
+      { color: 0x94A3B8, roughness: 0.85 },
+      Textures.createGraniteRockTexture(3, 3),
+      { normalStrength: 2.0, minRough: 0.68, maxRough: 0.94 }
+    );
+    const floorMat = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.62 },
+      Textures.createKitchenTile(5, 4),
+      { normalStrength: 1.6, minRough: 0.24, maxRough: 0.62 }
+    );
+    const porchMat = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.78 },
+      Textures.createCobbleTexture(),
+      { normalStrength: 2.5, minRough: 0.64, maxRough: 0.94 }
+    );
+    const wallMat = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.82 },
+      Textures.createSootWallTexture('#E2E8F0', 2, 1),
+      { normalStrength: 1.4, minRough: 0.72, maxRough: 0.95 }
+    );
+    const trimMat = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.65 },
+      Textures.createWoodPlankTexture('#5C3A21', 2, 1),
+      { normalStrength: 2.2, minRough: 0.54, maxRough: 0.86 }
+    );
     const glassMat = new THREE.MeshStandardMaterial({ color: 0x7DD3FC, roughness: 0.15, transparent: true, opacity: 0.58 });
 
     // 1. House Concrete Foundation Slab
