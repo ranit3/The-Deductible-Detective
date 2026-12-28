@@ -45,6 +45,7 @@ export interface BreakableFenceSection {
 export class BreakableFenceManager {
   private readonly scene: THREE.Scene;
   public readonly sections: BreakableFenceSection[] = [];
+  public onFenceBroken: ((fenceId: string, dirX: number, dirZ: number) => void) | null = null;
   private readonly debris: DebrisPiece[] = [];
   private readonly chipGeo = new THREE.BoxGeometry(0.11, 0.025, 0.028);
   private idCounter = 0;
@@ -247,11 +248,15 @@ export class BreakableFenceManager {
     dirX: number,
     dirZ: number,
     force: number,
-    origin: THREE.Vector3
+    origin: THREE.Vector3,
+    emitCallback: boolean = true
   ): void {
     sec.broken = true;
     sec.collider.minY = -999;
     sec.collider.maxY = -998;
+    if (emitCallback && this.onFenceBroken) {
+      this.onFenceBroken(sec.id, dirX, dirZ);
+    }
 
     const meshes: THREE.Mesh[] = [];
     sec.group.updateWorldMatrix(true, true);
@@ -302,6 +307,20 @@ export class BreakableFenceManager {
 
     // Hide intact fence group completely
     sec.group.visible = false;
+  }
+
+  public getBrokenFenceIds(): string[] {
+    return this.sections.filter((s) => s.broken).map((s) => s.id);
+  }
+
+  /**
+   * Mirrors a remote player's fence shatter without triggering duplicate callbacks.
+   */
+  public breakById(fenceId: string, dirX: number = 0, dirZ: number = 1): boolean {
+    const sec = this.sections.find((s) => s.id === fenceId);
+    if (!sec || sec.broken) return false;
+    this.shatterSection(sec, dirX, dirZ, 4.8, sec.center, false);
+    return true;
   }
 
   private ejectNearestSlats(

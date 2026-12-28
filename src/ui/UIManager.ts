@@ -8,6 +8,7 @@ import { DealershipView } from './DealershipView';
 import { DialogueBoxView } from './DialogueBoxView';
 import { InventoryView } from './InventoryView';
 import { MainMenuView } from './MainMenuView';
+import { MultiplayerView } from './MultiplayerView';
 import { NotebookView } from './NotebookView';
 import { ReportFormView } from './ReportFormView';
 import { ScoreModalView } from './ScoreModalView';
@@ -41,6 +42,7 @@ export class UIManager {
   public scoreView: ScoreModalView;
   public inventoryView: InventoryView;
   public mainMenuView: MainMenuView;
+  public multiplayerView: MultiplayerView;
   public dealershipView: DealershipView;
 
   // DOM Elements
@@ -90,6 +92,7 @@ export class UIManager {
     this.scoreView = new ScoreModalView();
     this.inventoryView = new InventoryView(caseManager);
     this.mainMenuView = new MainMenuView();
+    this.multiplayerView = new MultiplayerView();
     this.dealershipView = new DealershipView();
 
     this.hudPrompt = document.getElementById('interact-prompt')!;
@@ -572,6 +575,7 @@ export class UIManager {
     if (this.toastEl) {
       this.toastEl.classList.toggle('hud-hidden', !visible);
     }
+    this.multiplayerView.setHudVisible(visible);
     if (!visible) {
       this.showPrompt(false);
       this.hideClueCard();
@@ -582,6 +586,7 @@ export class UIManager {
   public isAnyModalOpen(): boolean {
     return (
       this.mainMenuView.isOpen ||
+      this.multiplayerView.isOpen ||
       this.inventoryView.isOpen ||
       this.cityMapView.isOpen ||
       this.notebookView.isOpen ||

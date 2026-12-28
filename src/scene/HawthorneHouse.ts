@@ -230,6 +230,17 @@ export class HawthorneHouse {
     return { isOpen: door.isOpen, label: door.label };
   }
 
+  public setDoorState(doorId: string, isOpen: boolean): boolean {
+    const door = this.doors.find((d) => d.id === doorId);
+    if (!door) return false;
+    door.isOpen = isOpen;
+    return true;
+  }
+
+  public getOpenDoorIds(): string[] {
+    return this.doors.filter((d) => d.isOpen).map((d) => d.id);
+  }
+
   /**
    * Finds the closest interactive door, seat, or bed within reach of the player.
    * Respects floor level so downstairs never prompts for upstairs beds/doors.

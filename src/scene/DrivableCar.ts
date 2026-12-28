@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BoundingBox2D } from './PlayerCharacter';
 import { WORLD_BOUNDS } from './MountainOffroad';
 import { Textures } from './Textures';
+import type { VehicleNetState } from '../logic/multiplayerTypes';
 
 export type CarBodyType = 'sedan' | 'suv' | 'endeavour' | 'hatchback' | 'mini' | 'nsx' | 'motorcycle' | 'sportbike';
 export type GlassZone = 'front' | 'rear' | 'left' | 'right';
@@ -366,7 +367,9 @@ export class DrivableCar {
   public onGroundSurface: 'asphalt' | 'offroad' = 'asphalt';
   public steerAngle: number = 0;
   public isOccupied: boolean = false;
+  public isRemoteOccupied: boolean = false;
   public isDisplayLocked: boolean = false;
+  private remoteTargetState: VehicleNetState | null = null;
 
   // Exposed suspension, crash impulse & damage state for telemetry & testing
   public suspPitch: number = 0;
@@ -2468,6 +2471,151 @@ export class DrivableCar {
           shard.rotation.set(elapsed * 8 + i, elapsed * 6, elapsed * 5);
         }
       }
+    }
+  }
+
+  /**
+   * Serializes this vehicle's transform and interactive state for 2-player online sync.
+   */
+  public getNetworkState(): VehicleNetState {
+    return {
+      id: this.id,
+      x: this.position.x,
+      y: this.position.y,
+      z: this.position.z,
+      heading: this.heading,
+      speed: this.speed,
+      steerAngle: this.steerAngle,
+      suspPitch: this.suspPitch,
+      suspRoll: this.suspRoll,
+      crashRoll: this.crashRoll,
+      crashPitch: this.crashPitch,
+      damage: this.damage,
+      headlightsOn: this.headlightsOn,
+      doorsOpen: this.doorsOpen,
+      doorFLOpen: this.doorFLOpen,
+      doorFROpen: this.doorFROpen,
+      hoodOpen: this.hoodOpen,
+      trunkOpen: this.trunkOpen,
+      roofOpen: this.roofOpen,
+      engineHatchOpen: this.engineHatchOpen,
+      isFallen: this.isFallen
+    };
+  }
+
+  /**
+   * Queues a remote player's authoritative vehicle state (applied smoothly in updateRemote).
+   */
+  public setRemoteNetworkState(state: VehicleNetState, occupied: boolean): void {
+    this.remoteTargetState = state;
+    this.isRemoteOccupied = occupied;
+    if (!occupied) {
+      this.position.set(state.x, state.y, state.z);
+      this.heading = state.heading;
+      this.speed = 0;
+      this.lateralSpeed = 0;
+      this.steerAngle = state.steerAngle;
+      this.suspPitch = state.suspPitch;
+      this.suspRoll = state.suspRoll;
+      this.crashRoll = state.crashRoll;
+      this.crashPitch = state.crashPitch;
+      this.isFallen = state.isFallen;
+      this.group.position.copy(this.position);
+      this.group.rotation.y = this.heading;
+      this.remoteTargetState = null;
+    }
+    this.syncRemoteToggles(state);
+  }
+
+  private syncRemoteToggles(state: VehicleNetState): void {
+    if (this.headlightsOn !== state.headlightsOn) {
+      this.setHeadlightsOn(state.headlightsOn);
+    }
+    this.doorsOpen = state.doorsOpen;
+    this.doorFLOpen = state.doorFLOpen;
+    this.doorFROpen = state.doorFROpen;
+    this.hoodOpen = state.hoodOpen;
+    this.trunkOpen = state.trunkOpen;
+    this.roofOpen = state.roofOpen;
+    this.engineHatchOpen = state.engineHatchOpen;
+    if (state.damage > this.damage + 0.5 || state.damage === 0) {
+      this.damage = state.damage;
+      if (this.smokeGroup) {
+        this.smokeGroup.visible = this.damage >= 45;
+      }
+    }
+  }
+
+  /**
+   * Smoothly interpolates a vehicle driven by the remote online partner.
+   */
+  public updateRemote(dt: number): void {
+    const s = this.remoteTargetState;
+    if (!s) return;
+    const t = Math.min(1, dt * 14);
+    const distSq =
+      (s.x - this.position.x) * (s.x - this.position.x) +
+      (s.y - this.position.y) * (s.y - this.position.y) +
+      (s.z - this.position.z) * (s.z - this.position.z);
+    if (distSq > 20 * 20) {
+      this.position.set(s.x, s.y, s.z);
+      this.heading = s.heading;
+    } else {
+      this.position.x += (s.x - this.position.x) * t;
+      this.position.y += (s.y - this.position.y) * t;
+      this.position.z += (s.z - this.position.z) * t;
+      let dh = s.heading - this.heading;
+      while (dh > Math.PI) dh -= Math.PI * 2;
+      while (dh < -Math.PI) dh += Math.PI * 2;
+      this.heading += dh * t;
+    }
+    this.speed += (s.speed - this.speed) * t;
+    this.steerAngle += (s.steerAngle - this.steerAngle) * t;
+    this.suspPitch += (s.suspPitch - this.suspPitch) * t;
+    this.suspRoll += (s.suspRoll - this.suspRoll) * t;
+    this.crashRoll += (s.crashRoll - this.crashRoll) * t;
+    this.crashPitch += (s.crashPitch - this.crashPitch) * t;
+    this.isFallen = s.isFallen;
+
+    this.group.position.copy(this.position);
+    this.group.rotation.y = this.heading;
+    if (this.terrainFrame) {
+      this.terrainFrame.rotation.x = this.suspPitch + this.crashPitch;
+      this.terrainFrame.rotation.z = this.suspRoll + this.crashRoll;
+    }
+    // Spin wheels proportionally to synced speed
+    const wheelDelta = (this.speed / Math.max(0.1, this.wheelRadius)) * dt;
+    for (let i = 0; i < this.wheels.length; i++) {
+      this.wheels[i].rotation.x += wheelDelta;
+    }
+    if (this.steerFL) this.steerFL.rotation.y = this.steerAngle;
+    if (this.steerFR) this.steerFR.rotation.y = this.steerAngle;
+
+    // Smooth door / hood / trunk / hatch / popup light animation
+    const doorLerp = Math.min(1.0, 10.0 * dt);
+    this.doorFLAngle += ((this.doorFLOpen ? 1.05 : 0) - this.doorFLAngle) * doorLerp;
+    this.doorFRAngle += ((this.doorFROpen ? 1.05 : 0) - this.doorFRAngle) * doorLerp;
+    if (this.doorFLPivot) this.doorFLPivot.rotation.y = -this.doorFLAngle;
+    if (this.doorFRPivot) this.doorFRPivot.rotation.y = this.doorFRAngle;
+
+    this.hoodAngle += ((this.hoodOpen ? 0.88 : 0) - this.hoodAngle) * doorLerp;
+    this.trunkAngle += ((this.trunkOpen ? (this.bodyType === 'sedan' ? 1.05 : 1.26) : 0) - this.trunkAngle) * doorLerp;
+    if (this.hoodPivot) this.hoodPivot.rotation.x = -this.hoodAngle;
+    if (this.trunkPivot) this.trunkPivot.rotation.x = this.trunkAngle;
+
+    if (this.engineHatchPivot) {
+      this.engineHatchAngle += ((this.engineHatchOpen ? 0.88 : 0) - this.engineHatchAngle) * doorLerp;
+      this.engineHatchPivot.rotation.x = this.engineHatchAngle;
+    }
+
+    if (this.popupHeadlights.length > 0) {
+      const targetPop = this.headlightsOn ? 1 : 0;
+      this.headlightPopProgress += (targetPop - this.headlightPopProgress) * Math.min(1.0, 7.5 * dt);
+      for (let i = 0; i < this.popupHeadlights.length; i++) {
+        const slot = this.popupHeadlights[i];
+        slot.obj.rotation.x = slot.baseRotX - slot.liftAngle * this.headlightPopProgress;
+      }
+      this.syncHeadlightMaterials();
     }
   }
 }

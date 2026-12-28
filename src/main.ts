@@ -5,6 +5,7 @@ import { SceneManager } from './scene/SceneManager';
 import { RaycastHitInfo } from './scene/InteractionRaycaster';
 import { DrivableCar } from './scene/DrivableCar';
 import type { HouseInteractTarget, HouseSeat } from './scene/HawthorneHouse';
+import { MultiplayerRoom } from './network/MultiplayerRoom';
 import { UIManager } from './ui/UIManager';
 
 // Import CSS
@@ -27,6 +28,7 @@ class App {
   private sound: SoundEffects;
   private sceneManager: SceneManager;
   private ui: UIManager;
+  private mpRoom: MultiplayerRoom;
 
   private currentNearClue: Clue | null = null;
   private isNearNPC: boolean = false;
@@ -46,6 +48,7 @@ class App {
 
     // 2. Initialize Audio
     this.sound = new SoundEffects();
+    this.mpRoom = new MultiplayerRoom();
 
     // 3. Initialize UI Layer (HTML/CSS Overlays on top of Canvas)
     this.ui = new UIManager(this.caseManager, this.sound);
@@ -126,6 +129,102 @@ class App {
     this.ui.mainMenuView.onContinueStory = () => {
       this.sound.playDialogueBlip();
       this.ui.mainMenuView.showStatusNotice('📖 Story Mode is coming soon — click Explore to enter the open world!');
+    };
+
+    this.ui.mainMenuView.onOpenOnlineRoom = () => {
+      this.sound.playPageFlip();
+      this.sceneManager.releasePointerLock();
+      this.ui.multiplayerView.open();
+    };
+
+    // --- 2-Player Online Room System (PeerJS WebRTC) ---
+    this.ui.multiplayerView.onOpen = () => {
+      this.sceneManager.releasePointerLock();
+      this.ui.multiplayerView.updateStatus(this.mpRoom.getStatus());
+    };
+    this.ui.multiplayerView.onHostRoom = (displayName) => {
+      this.sound.playPageFlip();
+      this.mpRoom.hostRoom(displayName);
+    };
+    this.ui.multiplayerView.onJoinRoom = (roomCode, displayName) => {
+      this.sound.playPageFlip();
+      this.mpRoom.joinRoom(roomCode, displayName);
+    };
+    this.ui.multiplayerView.onLeaveRoom = () => {
+      this.sound.playPageFlip();
+      this.mpRoom.leaveRoom();
+      this.sceneManager.setRemotePlayerConnected(false);
+      this.ui.showToast('Left online room.');
+    };
+    this.ui.multiplayerView.onSendChat = (text) => {
+      this.mpRoom.sendChat(text);
+    };
+
+    this.mpRoom.onStatusChange = (status) => {
+      this.ui.multiplayerView.updateStatus(status);
+    };
+    this.mpRoom.getWorldSnapshot = () => this.sceneManager.getWorldSnapshot();
+    this.mpRoom.onWorldSnapshot = (snapshot) => this.sceneManager.applyWorldSnapshot(snapshot);
+    this.mpRoom.onPartnerConnected = (partnerName) => {
+      this.sound.playClueDiscovered();
+      this.sceneManager.setRemotePlayerConnected(true, partnerName);
+      this.ui.showToast(`🟢 ${partnerName} joined the room! (2/2)`);
+      // Send initial transform immediately so partner sees us without waiting
+      this.mpRoom.sendPlayerState(
+        this.sceneManager.getLocalPlayerNetState(),
+        this.sceneManager.getActiveVehicleNetState(),
+        true
+      );
+      if (!this.hasEnteredWorld && this.ui.mainMenuView.isOpen) {
+        this.ui.mainMenuView.showStatusNotice(`🟢 Connected with ${partnerName}! Click Explore to play together.`);
+      }
+    };
+    this.mpRoom.onPartnerDisconnected = (partnerName) => {
+      this.sceneManager.setRemotePlayerConnected(false);
+      this.ui.showToast(`🟠 ${partnerName} disconnected from the room.`);
+    };
+    this.mpRoom.onRemotePlayerState = (state, vehicle) => {
+      this.sceneManager.applyRemotePlayerState(state, vehicle);
+    };
+    this.mpRoom.onRemoteVehicleRelease = (vehicle) => {
+      this.sceneManager.applyRemoteVehicleRelease(vehicle);
+    };
+    this.mpRoom.onRemoteHouseDoor = (doorId, isOpen) => {
+      this.sceneManager.environment.town?.house?.setDoorState(doorId, isOpen);
+    };
+    this.mpRoom.onRemoteFenceBreak = (fenceId, dirX, dirZ) => {
+      this.sceneManager.environment.town?.fences?.breakById(fenceId, dirX, dirZ);
+    };
+    this.mpRoom.onRemotePistolShot = (origin, end) => {
+      this.sceneManager.remotePlayer.spawnBulletTracer(origin, end);
+      this.sound.playGunshot();
+    };
+    this.mpRoom.onRemoteCarHorn = () => {
+      this.sound.playCarHorn();
+    };
+    this.mpRoom.onRemoteCarRepair = (carId) => {
+      const car = this.sceneManager.findCarById(carId);
+      if (car && car.repair()) {
+        this.sound.playCarRepair();
+      }
+    };
+    this.mpRoom.onRemoteCarPurchase = (carId, specId) => {
+      const spawned = this.sceneManager.spawnPurchasedVehicleRemote(carId, specId);
+      if (spawned) {
+        this.ui.showToast(`🚗 Partner bought a ${spawned.name} at Auto Gallery!`);
+      }
+    };
+    this.mpRoom.onChatMessage = (entry) => {
+      if (!entry.isSelf && !this.ui.multiplayerView.isOpen) {
+        this.ui.showToast(`💬 ${entry.senderName}: ${entry.text}`);
+      }
+    };
+
+    this.sceneManager.onNetStateTick = (state, vehicle) => {
+      this.mpRoom.sendPlayerState(state, vehicle);
+    };
+    this.sceneManager.onLocalFenceBroken = (fenceId, dirX, dirZ) => {
+      this.mpRoom.sendFenceBreak(fenceId, dirX, dirZ);
     };
 
     this.ui.mainMenuView.onToggleSound = () => {
@@ -209,6 +308,7 @@ class App {
     this.ui.dealershipView.onBuyVehicle = (spec) => {
       const car = this.sceneManager.buyAndSpawnDealershipCar(spec);
       if (car) {
+        this.mpRoom.sendCarPurchase(car.id, spec.id);
         const ps = this.sceneManager.pistolSystem;
         this.ui.setPistolHUD(false, ps.ammo, ps.magSize, ps.isReloading);
         if (!car.isTwoWheeler()) this.sound.playCarDoor(true);
@@ -369,6 +469,19 @@ class App {
 
     this.sceneManager.onShotFired = (result) => {
       this.sound.playGunshot();
+      if (this.mpRoom.isConnected()) {
+        const originVec = this.sceneManager.player.position;
+        const hit = result.hitPoint;
+        const fwdX = Math.sin(this.sceneManager.player.group.rotation.y);
+        const fwdZ = Math.cos(this.sceneManager.player.group.rotation.y);
+        const ox = originVec.x;
+        const oy = originVec.y + 1.28;
+        const oz = originVec.z;
+        const endPos: [number, number, number] = hit
+          ? [hit.x, hit.y, hit.z]
+          : [ox + fwdX * 28, oy, oz + fwdZ * 28];
+        this.mpRoom.sendPistolShot([ox, oy, oz], endPos, hit ? [hit.x, hit.y, hit.z] : null);
+      }
       const ps = this.sceneManager.pistolSystem;
       this.ui.setPistolHUD(
         this.sceneManager.player.isPistolEquipped,
@@ -613,6 +726,7 @@ class App {
     }
     if (targetCar.repair()) {
       this.sound.playCarRepair();
+      this.mpRoom.sendCarRepair(targetCar.id);
       this.ui.showToast(`🔧 Repaired ${targetCar.name} to 100% mint condition!`);
       if (this.sceneManager.activeCar === targetCar) {
         this.ui.updateDrivingHUD(targetCar.name, targetCar.getSpeedKmh(), targetCar.damage, {
@@ -637,6 +751,11 @@ class App {
       // ESC: Close active modal first, back out of Settings, or toggle the Game / Pause Menu
       if (e.code === 'Escape') {
         e.preventDefault();
+        if (this.ui.multiplayerView.isOpen) {
+          this.sound.playPageFlip();
+          this.ui.multiplayerView.close();
+          return;
+        }
         if (this.ui.mainMenuView.isOpen) {
           this.sound.playPageFlip();
           this.ui.mainMenuView.handleEscape();
@@ -727,6 +846,9 @@ class App {
           if (res) {
             if (res.kind === 'door') {
               this.sound.playCarDoor(Boolean(res.isOpen));
+              if (this.currentNearHouseTarget?.type === 'door') {
+                this.mpRoom.sendHouseDoor(this.currentNearHouseTarget.id, Boolean(res.isOpen));
+              }
               this.ui.showToast(`${res.isOpen ? '🚪 Opened' : '🔒 Closed'} ${res.label}.`);
             } else if (res.kind === 'sleep') {
               this.sound.playPageFlip();
@@ -785,9 +907,14 @@ class App {
           this.updateInteractionPrompt();
         } else if (res.action === 'locked' && res.car) {
           this.sound.playPageFlip();
-          this.ui.showToast(`🔒 ${res.car.name} is locked for display — use [O] / [T] to open & inspect parts.`);
+          this.ui.showToast(
+            res.car.isRemoteOccupied
+              ? `🔒 Your partner is currently driving ${res.car.name}!`
+              : `🔒 ${res.car.name} is locked for display — use [O] / [T] to open & inspect parts.`
+          );
           this.updateInteractionPrompt();
         } else if (res.action === 'exited' && res.car) {
+          this.mpRoom.sendVehicleRelease(res.car.getNetworkState());
           this.sound.stopEngineAudio();
           if (!res.car.isTwoWheeler()) {
             this.sound.playCarDoor(true);
@@ -801,6 +928,7 @@ class App {
       // 3c. Car Horn while driving (H)
       else if (e.code === 'KeyH' && this.sceneManager.activeCar) {
         this.sound.playCarHorn();
+        this.mpRoom.sendCarHorn(this.sceneManager.activeCar.id);
       }
 
       // 3d. Open / Close Car Hood (front), Trunk (back), or Doors (side / inside) with (O)

@@ -1370,17 +1370,66 @@ export class Textures {
    * Subtle metallic flake micro-relief for automotive clearcoat paint.
    */
   public static createMetallicFlakeBumpTexture(rx: number = 8, ry: number = 8): THREE.CanvasTexture | null {
-    return this.makeCanvas('metallic_flake', 256, 256, (ctx, w, h) => {
+    return this.makeCanvas('metallic_flake_v2', 256, 256, (ctx, w, h) => {
       ctx.fillStyle = '#808080';
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 2400; i++) {
+      // Soft macro orange-peel undulation (realistic factory clearcoat micro-waviness)
+      for (let i = 0; i < 64; i++) {
+        const px = (i * 83 + (i % 7) * 29) % w;
+        const py = (i * 137 + (i % 5) * 31) % h;
+        const rad = 14 + (i % 4) * 8;
+        const g = ctx.createRadialGradient(px, py, 2, px, py, rad);
+        g.addColorStop(0, i % 2 === 0 ? 'rgba(146,146,146,0.22)' : 'rgba(110,110,110,0.22)');
+        g.addColorStop(1, 'rgba(128,128,128,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.fill();
+      }
+      // Fine isotropic metallic flake sparkles
+      for (let i = 0; i < 4200; i++) {
         const x = (i * 97 + (i % 23) * 13) % w;
         const y = (i * 163 + (i % 29) * 7) % h;
-        const v = 112 + ((i * 31) % 36);
+        const v = 104 + ((i * 37) % 52);
         ctx.fillStyle = `rgb(${v},${v},${v})`;
         ctx.fillRect(x, y, 2, 2);
       }
     }, rx, ry, true);
+  }
+
+  /**
+   * Diamond-quilted perforated leather upholstery texture for luxury SUV seats & door cards.
+   */
+  public static createQuiltedLeatherTexture(rx: number = 2, ry: number = 2): THREE.CanvasTexture | null {
+    return this.makeCanvas('quilted_leather', 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#DEDEDE';
+      ctx.fillRect(0, 0, w, h);
+      const step = 32;
+      // Soft pillowed diamonds
+      for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+          const g = ctx.createRadialGradient(x + step * 0.5, y + step * 0.5, 2, x + step * 0.5, y + step * 0.5, step * 0.65);
+          g.addColorStop(0, 'rgba(255,255,255,0.28)');
+          g.addColorStop(1, 'rgba(0,0,0,0.10)');
+          ctx.fillStyle = g;
+          ctx.fillRect(x, y, step, step);
+        }
+      }
+      // Diamond stitch seams
+      ctx.strokeStyle = 'rgba(0,0,0,0.24)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      for (let i = -h; i < w + h; i += step) {
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + h, h); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(i, h); ctx.lineTo(i + h, 0); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      // Subtle leather perforations
+      ctx.fillStyle = 'rgba(0,0,0,0.10)';
+      for (let py = 8; py < h; py += 8) {
+        for (let px = 8; px < w; px += 8) {
+          ctx.fillRect(px, py, 1.5, 1.5);
+        }
+      }
+    }, rx, ry);
   }
 
   /**

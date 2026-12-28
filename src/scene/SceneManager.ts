@@ -3,10 +3,11 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Clue } from '../logic/types';
 import { ClueMarkers } from './ClueMarkers';
 import { Environment } from './Environment';
-import type { DealershipVehicleSpec } from './CarDealership';
+import { DEALERSHIP_CATALOG, type DealershipVehicleSpec } from './CarDealership';
 import type { HouseInteractTarget, HouseSeat } from './HawthorneHouse';
 import { NPCClaimant } from './NPCClaimant';
 import { PlayerCharacter, BoundingBox2D } from './PlayerCharacter';
+import { RemotePlayer } from './RemotePlayer';
 import { InteractionRaycaster, RaycastHitInfo } from './InteractionRaycaster';
 import { DecorativePhysics } from './DecorativePhysics';
 import { DrivableCar, GlassZone, GlassState, HeadlightSide } from './DrivableCar';
@@ -16,6 +17,12 @@ import { DriftEffects } from './vehicles/DriftEffects';
 import { createProceduralNoisePipeline, ProceduralNoisePipeline } from './ProceduralNoisePass';
 import { VolumetricLighting } from './VolumetricLighting';
 import { HDRIPreset, HDRISky } from './HDRISky';
+import type {
+  DealershipSpawnNetPayload,
+  PlayerNetState,
+  VehicleNetState,
+  WorldSnapshotPayload
+} from '../logic/multiplayerTypes';
 
 export type CameraViewMode = 'tpp' | 'fpp';
 export type GraphicsQuality = 'fast' | 'balanced' | 'high';
@@ -36,6 +43,13 @@ export class SceneManager {
   public sky: HDRISky;
   public volumetricLighting: VolumetricLighting;
   public player: PlayerCharacter;
+  public remotePlayer: RemotePlayer;
+  public isRemotePlayerConnected: boolean = false;
+  public onNetStateTick: ((state: PlayerNetState, vehicle: VehicleNetState | null) => void) | null = null;
+  public onLocalFenceBroken: ((fenceId: string, dirX: number, dirZ: number) => void) | null = null;
+  private purchasedCarRecords: DealershipSpawnNetPayload[] = [];
+  private lastLocalPlayerPos = new THREE.Vector3(0, 0.1, -2.5);
+  private lastLocalSpeed = 0;
   public claimantNPC: NPCClaimant;
   public walkingNPCs: WalkingNPCManager;
   public pistolSystem: PistolSystem;
@@ -214,6 +228,13 @@ export class SceneManager {
     this.clueMarkers = new ClueMarkers(this.scene);
     this.player = new PlayerCharacter(this.scene, onReady);
     this.player.group.userData.ignoreBullet = true;
+    this.remotePlayer = new RemotePlayer(this.scene, 'Partner');
+    this.lastLocalPlayerPos.copy(this.player.position);
+    if (this.environment.town?.fences) {
+      this.environment.town.fences.onFenceBroken = (fenceId, dirX, dirZ) => {
+        this.onLocalFenceBroken?.(fenceId, dirX, dirZ);
+      };
+    }
 
     // 7. Raycasted Hover & Click Interaction System
     this.raycaster = new InteractionRaycaster(this.camera, this.renderer.domElement);
@@ -862,7 +883,7 @@ export class SceneManager {
     if (!nearCar) {
       return { action: 'none', car: null };
     }
-    if (nearCar.isDisplayLocked) {
+    if (nearCar.isDisplayLocked || nearCar.isRemoteOccupied) {
       return { action: 'locked', car: nearCar };
     }
     if (this.activeHouseSeat) {
@@ -981,7 +1002,11 @@ export class SceneManager {
         Math.abs(c.lateralSpeed) > 0.05 ||
         distSq <= 46 * 46;
       if (needsUpdate) {
-        c.update(delta, this.environment.colliders, this.carGroundHeightFn, cars, this.offroadFn);
+        if (c.isRemoteOccupied && c !== this.activeCar) {
+          c.updateRemote(delta);
+        } else {
+          c.update(delta, this.environment.colliders, this.carGroundHeightFn, cars, this.offroadFn);
+        }
       }
       // Hide very distant non-driven city cars outside visual range (display cars remain managed by dealership)
       if (!c.isDisplayLocked && c !== this.activeCar) {
@@ -1358,6 +1383,18 @@ export class SceneManager {
       this.onCameraAimUpdate(this.findClueInViewfinder());
     }
 
+    // 6d. Update remote 2-player partner avatar & emit throttled local state
+    const frameDist = Math.hypot(
+      this.player.position.x - this.lastLocalPlayerPos.x,
+      this.player.position.z - this.lastLocalPlayerPos.z
+    );
+    this.lastLocalSpeed = delta > 0.0001 ? frameDist / delta : 0;
+    this.lastLocalPlayerPos.copy(this.player.position);
+    this.remotePlayer.update(delta, this.isRemotePlayerConnected);
+    if (this.isRemotePlayerConnected && this.onNetStateTick) {
+      this.onNetStateTick(this.getLocalPlayerNetState(), this.getActiveVehicleNetState());
+    }
+
     // 7. Render
     this.renderFrame(now * 0.001);
   }
@@ -1432,6 +1469,7 @@ export class SceneManager {
 
     const car = dealer.spawnPurchasedVehicle(spec);
     this.environment.town.cars.push(car);
+    this.purchasedCarRecords.push({ carId: car.id, specId: spec.id });
 
     const isMoto = car.isTwoWheeler();
     car.setOccupied(true, !isMoto);
@@ -1779,9 +1817,121 @@ export class SceneManager {
     }
   }
 
+  public setRemotePlayerConnected(connected: boolean, name?: string): void {
+    this.isRemotePlayerConnected = connected;
+    if (name) this.remotePlayer.setDisplayName(name);
+    if (!connected) {
+      this.remotePlayer.setVisible(false);
+      // Release any cars the partner was driving so they become locally usable again
+      const cars = this.environment.town?.cars || [];
+      for (const c of cars) {
+        if (c.isRemoteOccupied) {
+          c.isRemoteOccupied = false;
+        }
+      }
+    }
+  }
+
+  public getLocalPlayerNetState(): PlayerNetState {
+    return {
+      x: this.player.position.x,
+      y: this.player.position.y,
+      z: this.player.position.z,
+      yaw: this.player.group.rotation.y,
+      speed: this.activeCar ? Math.abs(this.activeCar.speed) : this.lastLocalSpeed,
+      isGrounded: this.player.isGrounded,
+      isRunning: this.lastLocalSpeed > 4.4,
+      isPistolEquipped: this.player.isPistolEquipped,
+      isAiming: this.isAimingPistol,
+      housePoseMode: this.player.housePoseMode,
+      meleeType: this.player.meleeType,
+      activeCarId: this.activeCar ? this.activeCar.id : null,
+      activeCarBodyType: this.activeCar ? this.activeCar.bodyType : null
+    };
+  }
+
+  public getActiveVehicleNetState(): VehicleNetState | null {
+    return this.activeCar ? this.activeCar.getNetworkState() : null;
+  }
+
+  public applyRemotePlayerState(state: PlayerNetState, vehicle?: VehicleNetState | null): void {
+    this.remotePlayer.applyNetworkState(state);
+    if (vehicle) {
+      const car = this.findCarById(vehicle.id);
+      if (car && car !== this.activeCar) {
+        car.setRemoteNetworkState(vehicle, state.activeCarId === vehicle.id);
+      }
+    }
+    // Clear remote occupation on any car the partner just exited
+    const cars = this.environment.town?.cars || [];
+    for (const c of cars) {
+      if (c.isRemoteOccupied && c.id !== state.activeCarId) {
+        c.isRemoteOccupied = false;
+      }
+    }
+  }
+
+  public applyRemoteVehicleRelease(vehicle: VehicleNetState): void {
+    const car = this.findCarById(vehicle.id);
+    if (car && car !== this.activeCar) {
+      car.setRemoteNetworkState(vehicle, false);
+    }
+  }
+
+  public findCarById(carId: string): DrivableCar | null {
+    const cars = this.environment.town?.cars || [];
+    return cars.find((c) => c.id === carId) ?? null;
+  }
+
+  public spawnPurchasedVehicleRemote(carId: string, specId: string): DrivableCar | null {
+    if (this.findCarById(carId)) return null;
+    const dealer = this.environment.town?.dealership;
+    const spec = DEALERSHIP_CATALOG.find((s) => s.id === specId);
+    if (!dealer || !spec) return null;
+    const car = dealer.spawnPurchasedVehicle(spec, carId);
+    car.onCrash = (intensity, dmgAdded, otherCar) => {
+      if (this.onCarCrash) this.onCarCrash(car, intensity, dmgAdded, otherCar);
+    };
+    car.onGlassDamage = (zone, state) => {
+      if (this.onCarGlassDamage) this.onCarGlassDamage(car, zone, state);
+    };
+    car.onHeadlightDamage = (side, state) => {
+      if (this.onCarHeadlightDamage) this.onCarHeadlightDamage(car, side, state);
+    };
+    this.environment.town.cars.push(car);
+    this.purchasedCarRecords.push({ carId: car.id, specId: spec.id });
+    return car;
+  }
+
+  public getWorldSnapshot(): WorldSnapshotPayload {
+    return {
+      openDoorIds: this.environment.town?.house?.getOpenDoorIds() ?? [],
+      brokenFenceIds: this.environment.town?.fences?.getBrokenFenceIds() ?? [],
+      purchasedCars: this.purchasedCarRecords.slice(-12)
+    };
+  }
+
+  public applyWorldSnapshot(snapshot: WorldSnapshotPayload): void {
+    const house = this.environment.town?.house;
+    if (house) {
+      for (const doorId of snapshot.openDoorIds) {
+        house.setDoorState(doorId, true);
+      }
+    }
+    const fences = this.environment.town?.fences;
+    if (fences) {
+      for (const fenceId of snapshot.brokenFenceIds) {
+        fences.breakById(fenceId);
+      }
+    }
+    for (const p of snapshot.purchasedCars) {
+      this.spawnPurchasedVehicleRemote(p.carId, p.specId);
+    }
+  }
+
   public dispose() {
     this.isRunning = false;
-    this.sky.dispose();
+    this.remotePlayer.dispose();
     this.volumetricLighting.dispose();
     this.noisePipeline?.dispose();
     this.noisePipeline = null;

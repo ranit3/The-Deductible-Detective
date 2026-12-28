@@ -29,6 +29,7 @@ export class MainMenuView {
   };
 
   public onExplore?: () => void;
+  public onOpenOnlineRoom?: () => void;
   public onResume?: () => void;
   public onReturnToTitle?: () => void;
   public onQuitGame?: () => void;
@@ -137,6 +138,15 @@ export class MainMenuView {
                 <span class="menu-btn-arrow">→</span>
               </button>
 
+              <button class="menu-btn menu-btn-secondary" id="btnMenuOnline">
+                <div class="menu-btn-icon">🌐</div>
+                <div class="menu-btn-copy">
+                  <span class="menu-btn-title">ONLINE ROOM</span>
+                  <span class="menu-btn-sub">Host or join a 2-player co-op room with a code</span>
+                </div>
+                <span class="menu-btn-arrow">›</span>
+              </button>
+
               <button class="menu-btn menu-btn-secondary" id="btnMenuSettings">
                 <div class="menu-btn-icon">⚙️</div>
                 <div class="menu-btn-copy">
@@ -173,6 +183,15 @@ export class MainMenuView {
                 <span class="menu-btn-arrow">→</span>
               </button>
 
+              <button class="menu-btn menu-btn-secondary" id="btnMenuOnline">
+                <div class="menu-btn-icon">🌐</div>
+                <div class="menu-btn-copy">
+                  <span class="menu-btn-title">ONLINE CO-OP</span>
+                  <span class="menu-btn-sub">Host a room or join a friend with a 6-digit code</span>
+                </div>
+                <span class="menu-btn-arrow">›</span>
+              </button>
+
               <button class="menu-btn menu-btn-secondary" id="btnMenuContinue">
                 <div class="menu-btn-icon">📖</div>
                 <div class="menu-btn-copy">
@@ -181,6 +200,15 @@ export class MainMenuView {
                     <span class="menu-soon-tag">SOON</span>
                   </span>
                   <span class="menu-btn-sub">Resume active casualty case campaign</span>
+                </div>
+                <span class="menu-btn-arrow">›</span>
+              </button>
+
+              <button class="menu-btn menu-btn-secondary" id="btnMenuOnline">
+                <div class="menu-btn-icon">🌐</div>
+                <div class="menu-btn-copy">
+                  <span class="menu-btn-title">ONLINE ROOM</span>
+                  <span class="menu-btn-sub">Host or join a 2-player co-op room with a code</span>
                 </div>
                 <span class="menu-btn-arrow">›</span>
               </button>
@@ -250,6 +278,10 @@ export class MainMenuView {
 
     this.el.querySelector('#btnMenuContinue')?.addEventListener('click', () => {
       if (this.onContinueStory) this.onContinueStory();
+    });
+
+    this.el.querySelector('#btnMenuOnline')?.addEventListener('click', () => {
+      this.onOpenOnlineRoom?.();
     });
 
     this.el.querySelector('#btnMenuSettings')?.addEventListener('click', () => {

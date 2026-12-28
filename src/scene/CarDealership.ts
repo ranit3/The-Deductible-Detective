@@ -209,12 +209,12 @@ export class CarDealership {
   /**
    * Instantiates a fresh, UNLOCKED drivable vehicle out on South Bay Drive in front of the dealership.
    */
-  public spawnPurchasedVehicle(spec: DealershipVehicleSpec): DrivableCar {
+  public spawnPurchasedVehicle(spec: DealershipVehicleSpec, overrideCarId?: string): DrivableCar {
     this.purchaseCount += 1;
     const model = this.modelLoader.instantiate(spec.modelKey);
     this.scene.add(model);
     return new DrivableCar({
-      id: `purchased_${spec.id}_${this.purchaseCount}`,
+      id: overrideCarId || `purchased_${spec.id}_${this.purchaseCount}_${Math.floor(Math.random() * 900 + 100)}`,
       name: spec.name,
       bodyType: spec.bodyType,
       model,
