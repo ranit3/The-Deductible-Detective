@@ -75,10 +75,10 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     brakeDecel: 15.5,
     rollingDrag: 0.55,
     aeroDrag: 0.0056,
-    maxSteerAngle: 0.52,
-    maxLatAccel: 9.5,
-    steerRate: 1.55,
-    steerReturnRate: 2.7,
+    maxSteerAngle: 0.68,
+    maxLatAccel: 10.8,
+    steerRate: 2.25,
+    steerReturnRate: 3.6,
     springK: 145.0,
     damperC: 16.0,
     pitchK: 115.0,
@@ -109,10 +109,10 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     brakeDecel: 16.5,
     rollingDrag: 0.56,
     aeroDrag: 0.0056,
-    maxSteerAngle: 0.52,
-    maxLatAccel: 10.6,
-    steerRate: 1.65,
-    steerReturnRate: 3.0,
+    maxSteerAngle: 0.66,
+    maxLatAccel: 11.8,
+    steerRate: 2.30,
+    steerReturnRate: 3.7,
     springK: 148.0,
     damperC: 16.8,
     pitchK: 122.0,
@@ -143,10 +143,10 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     brakeDecel: 17.0,
     rollingDrag: 0.58,
     aeroDrag: 0.0058,
-    maxSteerAngle: 0.50,
-    maxLatAccel: 10.4,
-    steerRate: 1.60,
-    steerReturnRate: 2.9,
+    maxSteerAngle: 0.64,
+    maxLatAccel: 11.6,
+    steerRate: 2.20,
+    steerReturnRate: 3.6,
     springK: 158.0,
     damperC: 18.0,
     pitchK: 128.0,
@@ -177,10 +177,10 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     brakeDecel: 16.5,
     rollingDrag: 0.50,
     aeroDrag: 0.0068,
-    maxSteerAngle: 0.58,
-    maxLatAccel: 9.8,
-    steerRate: 1.75,
-    steerReturnRate: 2.9,
+    maxSteerAngle: 0.72,
+    maxLatAccel: 11.2,
+    steerRate: 2.45,
+    steerReturnRate: 3.8,
     springK: 165.0,
     damperC: 17.5,
     pitchK: 130.0,
@@ -211,10 +211,10 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     brakeDecel: 18.0,
     rollingDrag: 0.48,
     aeroDrag: 0.0058,
-    maxSteerAngle: 0.60,
-    maxLatAccel: 10.8,
-    steerRate: 1.95,
-    steerReturnRate: 3.1,
+    maxSteerAngle: 0.72,
+    maxLatAccel: 12.2,
+    steerRate: 2.65,
+    steerReturnRate: 4.0,
     springK: 175.0,
     damperC: 18.5,
     pitchK: 138.0,
@@ -245,10 +245,10 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     brakeDecel: 19.8,
     rollingDrag: 0.44,
     aeroDrag: 0.0042,
-    maxSteerAngle: 0.48,
-    maxLatAccel: 11.8,
-    steerRate: 1.92,
-    steerReturnRate: 3.3,
+    maxSteerAngle: 0.64,
+    maxLatAccel: 13.0,
+    steerRate: 2.60,
+    steerReturnRate: 4.1,
     springK: 185.0,
     damperC: 19.2,
     pitchK: 150.0,
@@ -279,10 +279,10 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     brakeDecel: 17.5,
     rollingDrag: 0.42,
     aeroDrag: 0.0050,
-    maxSteerAngle: 0.60,
-    maxLatAccel: 10.5,
-    steerRate: 1.90,
-    steerReturnRate: 3.2,
+    maxSteerAngle: 0.76,
+    maxLatAccel: 12.2,
+    steerRate: 2.75,
+    steerReturnRate: 4.2,
     springK: 135.0,
     damperC: 12.5,
     pitchK: 95.0,
@@ -313,10 +313,10 @@ export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
     brakeDecel: 20.5,
     rollingDrag: 0.40,
     aeroDrag: 0.0038,
-    maxSteerAngle: 0.54,
-    maxLatAccel: 12.6,
-    steerRate: 2.05,
-    steerReturnRate: 3.5,
+    maxSteerAngle: 0.70,
+    maxLatAccel: 13.8,
+    steerRate: 2.90,
+    steerReturnRate: 4.4,
     springK: 155.0,
     damperC: 14.5,
     pitchK: 112.0,
@@ -1616,7 +1616,7 @@ export class DrivableCar {
     const absSpeed = Math.abs(this.speed);
     const offroadNow = isOffroadSurface ? isOffroadSurface(this.position.x, this.position.z) : false;
     this.onGroundSurface = offroadNow ? 'offroad' : 'asphalt';
-    const surfaceGripMult = offroadNow ? 0.68 : 1.0;
+    const surfaceGripMult = offroadNow ? 0.78 : 1.0;
 
     let steerInput = canDrive ? ((this.keys.a ? 1 : 0) - (this.keys.d ? 1 : 0)) : 0;
     if (isMoto && !this.isOccupied && this.abandonedInMotion && !this.isFallen) {
@@ -1624,9 +1624,10 @@ export class DrivableCar {
       const instability = Math.max(0, Math.min(1, 1.0 - absSpeed / 6.5));
       steerInput = -this.fallSide * 0.24 * instability;
     }
-    // Slightly looser steering authority while sliding so players can smoothly counter-steer & hold drifts
+    // Realistic tighter steering authority for city corners & U-turns while keeping high-speed stability
     const driftSteerBonus = !isMoto && this.isDrifting ? 1.24 : 1.0;
-    const gripSteerLimit = Math.atan((this.maxLatAccel * surfaceGripMult * driftSteerBonus * this.wheelBase) / (absSpeed * absSpeed + 2.2));
+    const turnGripLat = this.maxLatAccel * (isMoto ? 1.62 : 1.45);
+    const gripSteerLimit = Math.atan((turnGripLat * surfaceGripMult * driftSteerBonus * this.wheelBase) / (absSpeed * absSpeed + 1.8));
     const effectiveMaxSteer = Math.min(this.maxSteerAngle, gripSteerLimit);
     const targetSteer = steerInput * effectiveMaxSteer;
 
@@ -1634,7 +1635,7 @@ export class DrivableCar {
     const isReturning = steerInput === 0 || Math.sign(steerInput) !== Math.sign(this.steerAngle);
     const activeSteerRate = isReturning
       ? this.steerReturnRate * (this.isDrifting ? 1.3 : 1.0)
-      : this.steerRate * (1.0 - 0.48 * speedNormSteer);
+      : this.steerRate * (1.0 - 0.36 * speedNormSteer);
     const maxSteerDelta = activeSteerRate * dt;
     const steerDiff = targetSteer - this.steerAngle;
     if (Math.abs(steerDiff) <= maxSteerDelta) {
@@ -1659,7 +1660,7 @@ export class DrivableCar {
       const fallenYawDamp = isMoto && this.isFallen ? Math.max(0.15, 1.0 - Math.abs(this.suspRoll) / 1.45) : 1.0;
       targetYawRate = (this.speed / this.wheelBase) * Math.tan(this.steerAngle) * handbrakeSlip * fallenYawDamp;
     }
-    const yawResp = isMoto ? 7.5 : (handbrakeActive ? 10.5 : (this.isDrifting ? 7.2 : 9.4));
+    const yawResp = isMoto ? 10.2 : (handbrakeActive ? 12.2 : (this.isDrifting ? 8.2 : 11.8));
     this.yawVel += (targetYawRate - this.yawVel) * Math.min(1.0, yawResp * dt);
 
     // Gentle drift angular stability assist so cars hold rewarding slides without uncontrollable spinouts
