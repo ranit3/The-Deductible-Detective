@@ -452,53 +452,76 @@ export function createCarMiniCooper(
     amberMat
   } = ctx.createVehicleMaterials(colorMap[variant]);
 
-  // Gloss automotive paint (fast PBR standard material with sky IBL reflections)
-  const paintMat = new THREE.MeshStandardMaterial({
+  // Physical automotive clearcoat paint with metallic flake micro-normal & roughness maps
+  const miniFlake = Textures.createMetallicFlakeBumpTexture(8, 8);
+  const miniTrimTex = Textures.createAutoTrimBumpTexture(6, 6);
+  const miniFabric = Textures.createFabricTexture(4, 4);
+  const miniLeather = Textures.createLeatherTexture(3, 3);
+  const miniMetal = Textures.createBrushedMetalTexture(2, 2);
+
+  const miniPaintNrm = Textures.createNormalMapFromTexture(miniFlake, 0.40);
+  const miniPaintRgh = Textures.createRoughnessMapFromTexture(miniFlake, 0.22, 0.36, true);
+  const paintMat = new THREE.MeshPhysicalMaterial({
     color: colorMap[variant],
-    roughness: 0.18,
-    metalness: 0.26,
-    envMapIntensity: 1.35
+    roughness: miniPaintRgh ? 1.0 : 0.24,
+    metalness: 0.38,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    reflectivity: 0.92,
+    envMapIntensity: 1.48,
+    ...(miniPaintNrm ? { normalMap: miniPaintNrm, normalScale: new THREE.Vector2(0.55, 0.55) } : {}),
+    ...(miniPaintRgh ? { roughnessMap: miniPaintRgh } : {})
   });
 
   // Deep satin charcoal-black trim for wheel arches, rocker skirts & valences
-  const miniTrimMat = new THREE.MeshStandardMaterial({
-    color: 0x151820,
-    roughness: 0.62,
-    metalness: 0.14
-  });
+  const miniTrimMat = Textures.buildPBRMaterial(
+    { color: 0x151820, roughness: 0.62, metalness: 0.14 },
+    miniTrimTex,
+    { useAlbedo: false, normalStrength: 1.5, minRough: 0.56, maxRough: 0.84 }
+  );
 
-  const glossBlackMat = new THREE.MeshStandardMaterial({
+  const glossBlackMat = new THREE.MeshPhysicalMaterial({
     color: 0x0A0D14,
     roughness: 0.14,
-    metalness: 0.32
+    metalness: 0.30,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.45
   });
 
-  // Closed roof finish: taut black soft-top fabric on Sunny Convertible, chalk-white contrast roof on Sage
+  // Closed roof finish: woven soft-top fabric on Sunny Convertible, glossy clearcoat white roof on Sage
   const roofMat = variant === 'sunny'
-    ? new THREE.MeshStandardMaterial({
-        color: 0x15181F,
-        roughness: 0.72,
-        metalness: 0.06
-      })
-    : new THREE.MeshStandardMaterial({
+    ? Textures.buildPBRMaterial(
+        { color: 0x15181F, roughness: 0.72, metalness: 0.06 },
+        miniFabric,
+        { normalStrength: 1.6, minRough: 0.68, maxRough: 0.92 }
+      )
+    : new THREE.MeshPhysicalMaterial({
         color: 0xF1F5F9,
-        roughness: 0.16,
-        metalness: 0.24
+        roughness: 0.18,
+        metalness: 0.18,
+        clearcoat: 0.95,
+        clearcoatRoughness: 0.07,
+        envMapIntensity: 1.38
       });
 
-  const softTopFoldMat = new THREE.MeshStandardMaterial({
-    color: 0x15181F,
-    roughness: 0.76,
-    metalness: 0.05
-  });
+  const softTopFoldMat = Textures.buildPBRMaterial(
+    { color: 0x15181F, roughness: 0.76, metalness: 0.05 },
+    miniFabric,
+    { normalStrength: 1.6, minRough: 0.70, maxRough: 0.94 }
+  );
 
   const mirrorCapMat = variant === 'sunny' ? glossBlackMat : roofMat;
 
-  const rimMat = new THREE.MeshStandardMaterial({
-    color: variant === 'sunny' ? 0x141821 : 0xD1D5DB,
-    roughness: variant === 'sunny' ? 0.18 : 0.20,
-    metalness: variant === 'sunny' ? 0.62 : 0.88
-  });
+  const rimMat = Textures.buildPBRMaterial(
+    {
+      color: variant === 'sunny' ? 0x141821 : 0xD1D5DB,
+      roughness: variant === 'sunny' ? 0.18 : 0.20,
+      metalness: variant === 'sunny' ? 0.68 : 0.90
+    },
+    miniMetal,
+    { normalStrength: 0.8, minRough: variant === 'sunny' ? 0.16 : 0.14, maxRough: variant === 'sunny' ? 0.32 : 0.30 }
+  );
 
   const drlHaloMat = new THREE.MeshStandardMaterial({
     color: 0xFFFFFF,
@@ -521,9 +544,21 @@ export function createCarMiniCooper(
     roughness: 0.18
   });
 
-  const leatherSeatMat = new THREE.MeshStandardMaterial({ color: 0x1E232D, roughness: 0.56, metalness: 0.06 });
-  const leatherBolsterMat = new THREE.MeshStandardMaterial({ color: 0x12151C, roughness: 0.62, metalness: 0.08 });
-  const brushedAlumMat = new THREE.MeshStandardMaterial({ color: 0xCBD5E1, roughness: 0.26, metalness: 0.78 });
+  const leatherSeatMat = Textures.buildPBRMaterial(
+    { color: 0x1E232D, roughness: 0.56, metalness: 0.06 },
+    miniLeather,
+    { normalStrength: 1.5, minRough: 0.48, maxRough: 0.76 }
+  );
+  const leatherBolsterMat = Textures.buildPBRMaterial(
+    { color: 0x12151C, roughness: 0.62, metalness: 0.08 },
+    miniLeather,
+    { normalStrength: 1.5, minRough: 0.52, maxRough: 0.80 }
+  );
+  const brushedAlumMat = Textures.buildPBRMaterial(
+    { color: 0xCBD5E1, roughness: 0.26, metalness: 0.82 },
+    miniMetal,
+    { normalStrength: 0.9, minRough: 0.18, maxRough: 0.36 }
+  );
 
   const bodyGroup = new THREE.Group();
   bodyGroup.name = 'carBody';

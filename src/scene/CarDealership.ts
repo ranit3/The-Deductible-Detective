@@ -117,6 +117,7 @@ export class CarDealership {
   private showroomLightB: THREE.PointLight | null = null;
   private floorReflector: Reflector | null = null;
   private reflectionsEnabled: boolean = true;
+  private reflectorInRange: boolean = false;
   private turntableGroup: THREE.Group | null = null;
   private heroCar: DrivableCar | null = null;
   private purchaseCount = 0;
@@ -151,7 +152,16 @@ export class CarDealership {
   public setReflectionsEnabled(enabled: boolean): void {
     this.reflectionsEnabled = enabled;
     if (this.floorReflector) {
-      this.floorReflector.visible = enabled && this.interiorGroup.visible;
+      this.floorReflector.visible = enabled && this.interiorGroup.visible && this.reflectorInRange;
+    }
+  }
+
+  public updateReflectorProximity(focusPos: THREE.Vector3): void {
+    const dx = focusPos.x - 0.5 * (this.bounds.minX + this.bounds.maxX);
+    const dz = focusPos.z - 0.5 * (this.bounds.minZ + this.bounds.maxZ);
+    this.reflectorInRange = (dx * dx + dz * dz) <= 24 * 24;
+    if (this.floorReflector) {
+      this.floorReflector.visible = this.reflectionsEnabled && this.interiorGroup.visible && this.reflectorInRange;
     }
   }
 
@@ -160,7 +170,7 @@ export class CarDealership {
       this.interiorGroup.visible = loaded;
     }
     if (this.floorReflector) {
-      this.floorReflector.visible = loaded && this.reflectionsEnabled;
+      this.floorReflector.visible = loaded && this.reflectionsEnabled && this.reflectorInRange;
     }
     if (this.showroomLightA) {
       this.showroomLightA.visible = loaded;
@@ -315,12 +325,12 @@ export class CarDealership {
     floorSlab.receiveShadow = true;
     this.scene.add(floorSlab);
 
-    // Real-time 512x512 planar floor reflection (inside interiorGroup so it renders ONLY when nearby!)
+    // Real-time 256x256 planar floor reflection (4x lower fill-rate, active ONLY within 24m!)
     const reflGeo = new THREE.PlaneGeometry(w - 0.12, d - 0.12);
     const reflector = new Reflector(reflGeo, {
       clipBias: 0.004,
-      textureWidth: 512,
-      textureHeight: 512,
+      textureWidth: 256,
+      textureHeight: 256,
       color: 0x6b7688
     });
     reflector.name = 'DealershipFloorReflector';

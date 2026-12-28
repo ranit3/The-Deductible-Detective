@@ -169,11 +169,12 @@ export class Environment {
         this.town?.house?.update(elapsedSeconds, delta);
       }
 
-      // 2c. Stream Auto Gallery Car Dealership interior, lighting & rotating NSX turntable when nearby
+      // 2c. Stream Auto Gallery Car Dealership interior, lighting, reflector & rotating NSX turntable when nearby
       const dxD = focusPos.x - (-5.0);
       const dzD = focusPos.z - (-57.3);
       const nearDealer = (dxD * dxD + dzD * dzD) <= 42 * 42;
       this.town?.dealership?.setInteriorLoaded(nearDealer);
+      this.town?.dealership?.updateReflectorProximity(focusPos);
       if (nearDealer) {
         this.town?.dealership?.update(delta);
       }

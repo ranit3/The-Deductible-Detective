@@ -894,12 +894,27 @@ export class ModelLoader {
   private createVehicleMaterials(paintHex: number) {
     const flakeBump = Textures.createMetallicFlakeBumpTexture(8, 8);
     const trimBump = Textures.createAutoTrimBumpTexture(6, 6);
+    const paintNrm = Textures.createNormalMapFromTexture(flakeBump, 0.40);
+    const paintRgh = Textures.createRoughnessMapFromTexture(flakeBump, 0.22, 0.36, true);
+    const paintOpts: THREE.MeshPhysicalMaterialParameters = {
+      color: paintHex,
+      roughness: paintRgh ? 1.0 : 0.24,
+      metalness: 0.40,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+      reflectivity: 0.92,
+      envMapIntensity: 1.48
+    };
+    if (paintNrm) {
+      paintOpts.normalMap = paintNrm;
+      paintOpts.normalScale = new THREE.Vector2(0.55, 0.55);
+    }
+    if (paintRgh) {
+      paintOpts.roughnessMap = paintRgh;
+    }
+
     return {
-      paintMat: Textures.buildPBRMaterial(
-        { color: paintHex, roughness: 0.18, metalness: 0.28, envMapIntensity: 1.35 },
-        flakeBump,
-        { useAlbedo: false, normalStrength: 0.42, minRough: 0.14, maxRough: 0.26 }
-      ),
+      paintMat: new THREE.MeshPhysicalMaterial(paintOpts),
       trimDarkMat: Textures.buildPBRMaterial(
         { color: 0x11161F, roughness: 0.65, metalness: 0.18 },
         trimBump,
@@ -910,13 +925,17 @@ export class ModelLoader {
         trimBump,
         { useAlbedo: false, normalStrength: 1.6, minRough: 0.66, maxRough: 0.90 }
       ),
-      glassTintMat: new THREE.MeshStandardMaterial({
+      glassTintMat: new THREE.MeshPhysicalMaterial({
         color: 0x0E1726,
-        roughness: 0.06,
-        metalness: 0.25,
-        envMapIntensity: 1.65,
+        roughness: 0.05,
+        metalness: 0.12,
+        clearcoat: 0.95,
+        clearcoatRoughness: 0.04,
+        ior: 1.52,
+        reflectivity: 0.95,
+        envMapIntensity: 1.75,
         transparent: true,
-        opacity: 0.74
+        opacity: 0.72
       }),
       headlightMat: new THREE.MeshStandardMaterial({
         color: 0xFFFCE8,

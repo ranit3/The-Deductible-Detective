@@ -4,6 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import type { HDRIPreset } from './HDRISky';
 
 /**
  * GLSL screen-space procedural noise & filmic grain shader.
@@ -26,7 +27,14 @@ export const ProceduralNoiseShader = {
     uSurfaceNoiseStrength: { value: 0.0 },
     uDitherStrength: { value: 1.0 / 255.0 },
     uVignetteStrength: { value: 0.035 },
-    uEnabled: { value: 1.0 }
+    uEnabled: { value: 1.0 },
+    // Zero-cost cinematic color grading uniforms (synced to active HDRI preset)
+    uGradingEnabled: { value: 1.0 },
+    uContrast: { value: 1.06 },
+    uSaturation: { value: 1.10 },
+    uTempBalance: { value: new THREE.Vector3(1.01, 1.0, 0.99) },
+    uShadowTint: { value: new THREE.Vector3(-0.012, -0.004, 0.018) },
+    uHighlightTint: { value: new THREE.Vector3(0.018, 0.008, -0.010) }
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -44,6 +52,12 @@ export const ProceduralNoiseShader = {
     uniform float uDitherStrength;
     uniform float uVignetteStrength;
     uniform float uEnabled;
+    uniform float uGradingEnabled;
+    uniform float uContrast;
+    uniform float uSaturation;
+    uniform vec3 uTempBalance;
+    uniform vec3 uShadowTint;
+    uniform vec3 uHighlightTint;
 
     varying vec2 vUv;
 
@@ -82,6 +96,22 @@ export const ProceduralNoiseShader = {
     void main() {
       vec4 baseSample = texture2D(tDiffuse, vUv);
       vec3 col = baseSample.rgb;
+
+      // 1. Cinematic Color Grading (white balance, split-toning, contrast, luma-safe saturation)
+      if (uGradingEnabled > 0.5) {
+        col *= uTempBalance;
+        float gLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        float shadowW = pow(clamp(1.0 - gLuma, 0.0, 1.0), 1.6);
+        float highW = pow(clamp(gLuma, 0.0, 1.0), 1.6);
+        col += uShadowTint * shadowW + uHighlightTint * highW;
+        // Soft mid-pivot contrast curve
+        col = (col - 0.5) * uContrast + 0.5;
+        col = max(col, vec3(0.0));
+        // Saturation around perceptual luma
+        float postLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        col = mix(vec3(postLuma), col, uSaturation);
+        col = clamp(col, 0.0, 1.0);
+      }
 
       if (uEnabled < 0.5) {
         gl_FragColor = vec4(col, baseSample.a);
@@ -151,6 +181,7 @@ export const ProceduralNoiseShader = {
 export class SmartGTAOPass extends GTAOPass {
   private readonly resolutionScale: number;
   private readonly hiddenForAO: THREE.Object3D[] = [];
+  private readonly traverseStack: THREE.Object3D[] = [];
 
   constructor(
     scene: THREE.Scene,
@@ -202,9 +233,16 @@ export class SmartGTAOPass extends GTAOPass {
   }
 
   override overrideVisibility(): void {
+    // Visibility-pruning stack walk skips entire hidden subtrees (unloaded interiors, distant chunks, etc.)
     this.hiddenForAO.length = 0;
-    this.scene.traverse((obj) => {
-      if (!obj.visible) return;
+    const stack = this.traverseStack;
+    stack.length = 0;
+    stack.push(this.scene);
+
+    while (stack.length > 0) {
+      const obj = stack.pop()!;
+      if (!obj.visible) continue;
+
       if (
         (obj as THREE.Points).isPoints ||
         (obj as THREE.Line).isLine ||
@@ -213,8 +251,9 @@ export class SmartGTAOPass extends GTAOPass {
       ) {
         obj.visible = false;
         this.hiddenForAO.push(obj);
-        return;
+        continue;
       }
+
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh && mesh.material) {
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -229,9 +268,15 @@ export class SmartGTAOPass extends GTAOPass {
         if (skip) {
           obj.visible = false;
           this.hiddenForAO.push(obj);
+          continue;
         }
       }
-    });
+
+      const children = obj.children;
+      for (let i = 0; i < children.length; i++) {
+        stack.push(children[i]);
+      }
+    }
   }
 
   override restoreVisibility(): void {
@@ -248,6 +293,7 @@ export interface ProceduralNoisePipeline {
   gtaoPass: SmartGTAOPass;
   outputPass: OutputPass;
   noisePass: ShaderPass;
+  setColorGradePreset: (preset: HDRIPreset) => void;
   resize: (width: number, height: number, pixelRatio: number) => void;
   dispose: () => void;
 }
@@ -269,12 +315,12 @@ export function createProceduralNoisePipeline(
   const w = Math.max(1, Math.floor(bufSize.x));
   const h = Math.max(1, Math.floor(bufSize.y));
 
-  // Hardware MSAA on WebGL2 keeps edges razor-sharp without FXAA blurriness
+  // 2x hardware MSAA keeps crisp edges with zero FXAA blur while cutting MSAA VRAM & resolve bandwidth in half
   const isWebGL2 = renderer.capabilities.isWebGL2;
   const maxSamples = isWebGL2 ? renderer.capabilities.maxSamples : 0;
   const renderTarget = new THREE.WebGLRenderTarget(w, h, {
     type: THREE.HalfFloatType,
-    samples: maxSamples > 0 ? Math.min(4, maxSamples) : 0
+    samples: maxSamples > 0 ? Math.min(2, maxSamples) : 0
   });
   renderTarget.texture.name = 'ProceduralNoiseComposer.rt';
 
@@ -302,6 +348,28 @@ export function createProceduralNoisePipeline(
     gtaoPass,
     outputPass,
     noisePass,
+    setColorGradePreset(preset: HDRIPreset) {
+      const u = noisePass.uniforms;
+      if (preset === 'golden') {
+        u.uContrast.value = 1.09;
+        u.uSaturation.value = 1.14;
+        u.uTempBalance.value.set(1.045, 1.00, 0.94);
+        u.uShadowTint.value.set(-0.018, -0.008, 0.022);
+        u.uHighlightTint.value.set(0.036, 0.014, -0.018);
+      } else if (preset === 'overcast') {
+        u.uContrast.value = 1.08;
+        u.uSaturation.value = 0.95;
+        u.uTempBalance.value.set(0.97, 0.99, 1.03);
+        u.uShadowTint.value.set(-0.012, -0.004, 0.014);
+        u.uHighlightTint.value.set(0.006, 0.008, 0.014);
+      } else {
+        u.uContrast.value = 1.06;
+        u.uSaturation.value = 1.10;
+        u.uTempBalance.value.set(1.01, 1.00, 0.99);
+        u.uShadowTint.value.set(-0.012, -0.004, 0.018);
+        u.uHighlightTint.value.set(0.018, 0.008, -0.010);
+      }
+    },
     resize(width: number, height: number, pixelRatio: number) {
       composer.setPixelRatio(pixelRatio);
       composer.setSize(width, height);

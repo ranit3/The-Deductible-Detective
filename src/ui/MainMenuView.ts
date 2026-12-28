@@ -2,6 +2,7 @@ export interface MenuSettingsState {
   isMuted: boolean;
   viewMode: 'tpp' | 'fpp';
   graphicsQuality: 'fast' | 'balanced' | 'high';
+  hdriPreset: 'day' | 'golden' | 'overcast';
   shadowsEnabled: boolean;
   ambientOcclusionEnabled: boolean;
   noiseEnabled: boolean;
@@ -21,6 +22,7 @@ export class MainMenuView {
     isMuted: false,
     viewMode: 'tpp',
     graphicsQuality: 'balanced',
+    hdriPreset: 'day',
     shadowsEnabled: true,
     ambientOcclusionEnabled: true,
     noiseEnabled: true
@@ -34,6 +36,7 @@ export class MainMenuView {
   public onToggleSound?: () => boolean;
   public onChangeViewMode?: (mode: 'tpp' | 'fpp') => void;
   public onCycleGraphicsQuality?: () => 'fast' | 'balanced' | 'high';
+  public onCycleHDRIPreset?: () => 'day' | 'golden' | 'overcast';
   public onToggleShadows?: () => boolean;
   public onToggleAmbientOcclusion?: () => boolean;
   public onToggleNoise?: () => boolean;
@@ -305,6 +308,18 @@ export class MainMenuView {
 
             <div class="menu-setting-row">
               <div class="menu-setting-info">
+                <div class="menu-setting-name">🌐 HDRI Sky &amp; Lighting</div>
+                <div class="menu-setting-desc">Equirectangular HDR sky panorama &amp; synced IBL reflections</div>
+              </div>
+              <button class="btn btn-primary" id="btnSettingHDRI">
+                ${this.settings.hdriPreset === 'day'
+                  ? '☀️ CLEAR DAY'
+                  : (this.settings.hdriPreset === 'golden' ? '🌅 GOLDEN HOUR' : '🌤️ OVERCAST')}
+              </button>
+            </div>
+
+            <div class="menu-setting-row">
+              <div class="menu-setting-info">
                 <div class="menu-setting-name">🌤️ Dynamic Shadows</div>
                 <div class="menu-setting-desc">Real-time directional sun shadows across the city</div>
               </div>
@@ -397,6 +412,13 @@ export class MainMenuView {
         this.settings.graphicsQuality = this.onCycleGraphicsQuality();
         this.settings.ambientOcclusionEnabled = this.settings.graphicsQuality !== 'fast';
         this.settings.noiseEnabled = this.settings.graphicsQuality !== 'fast';
+        this.render();
+      }
+    });
+
+    this.el.querySelector('#btnSettingHDRI')?.addEventListener('click', () => {
+      if (this.onCycleHDRIPreset) {
+        this.settings.hdriPreset = this.onCycleHDRIPreset();
         this.render();
       }
     });

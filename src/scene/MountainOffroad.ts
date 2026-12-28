@@ -1507,13 +1507,13 @@ export class MountainOffroad {
     this.pondWaterMesh.renderOrder = 2;
     this.scene.add(this.pondWaterMesh);
 
-    // Real-time 512x512 planar water reflection beneath translucent ripples & caustics
+    // Real-time 256x256 planar water reflection beneath translucent ripples & caustics (4x faster fill-rate)
     const reflGeo = pGeo.clone();
     reflGeo.rotateX(Math.PI / 2); // Reflector expects XY plane before rotating flat to XZ
     const pondReflector = new Reflector(reflGeo, {
       clipBias: 0.004,
-      textureWidth: 512,
-      textureHeight: 512,
+      textureWidth: 256,
+      textureHeight: 256,
       color: 0x7cb4c4
     });
     pondReflector.name = 'PinecrestPondReflector';
@@ -2243,7 +2243,9 @@ export class MountainOffroad {
       this.pondWaterMesh.visible = showPond;
     }
     if (this.pondReflector) {
-      this.pondReflector.visible = showPond && this.planarReflectionsEnabled;
+      const pdx = fx - this.pond.x;
+      const pdz = fz - this.pond.z;
+      this.pondReflector.visible = showPond && this.planarReflectionsEnabled && (pdx * pdx + pdz * pdz <= 48 * 48);
     }
     if (this.riverWaterMaterial && showRiver) {
       this.riverWaterMaterial.uniforms.uTime.value = elapsedSeconds;

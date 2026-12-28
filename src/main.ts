@@ -82,6 +82,7 @@ class App {
       isMuted: this.sound.muted,
       viewMode: this.sceneManager.cameraModePreference,
       graphicsQuality: this.sceneManager.graphicsQuality,
+      hdriPreset: this.sceneManager.getHDRIPreset(),
       shadowsEnabled: this.sceneManager.renderer.shadowMap.enabled,
       ambientOcclusionEnabled: this.sceneManager.ambientOcclusionEnabled,
       noiseEnabled: this.sceneManager.proceduralNoiseEnabled
@@ -143,6 +144,13 @@ class App {
       const order: Array<'fast' | 'balanced' | 'high'> = ['fast', 'balanced', 'high'];
       const next = order[(order.indexOf(this.sceneManager.graphicsQuality) + 1) % order.length];
       return this.sceneManager.setGraphicsQuality(next);
+    };
+
+    this.ui.mainMenuView.onCycleHDRIPreset = () => {
+      this.sound.playPageFlip();
+      const order: Array<'day' | 'golden' | 'overcast'> = ['day', 'golden', 'overcast'];
+      const next = order[(order.indexOf(this.sceneManager.getHDRIPreset()) + 1) % order.length];
+      return this.sceneManager.setHDRIPreset(next);
     };
 
     this.ui.mainMenuView.onToggleShadows = () => {
@@ -659,6 +667,7 @@ class App {
           isMuted: this.sound.muted,
           viewMode: this.sceneManager.cameraModePreference,
           graphicsQuality: this.sceneManager.graphicsQuality,
+          hdriPreset: this.sceneManager.getHDRIPreset(),
           shadowsEnabled: this.sceneManager.renderer.shadowMap.enabled,
           ambientOcclusionEnabled: this.sceneManager.ambientOcclusionEnabled,
           noiseEnabled: this.sceneManager.proceduralNoiseEnabled

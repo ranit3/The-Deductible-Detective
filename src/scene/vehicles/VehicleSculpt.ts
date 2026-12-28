@@ -22,6 +22,39 @@ export interface SculptedRoofOptions {
 /**
  * Smooth convex-crowned automotive roof shell with tapered nose/tail and rounded eaves.
  */
+/**
+ * Assigns seamless box-projected UVs from vertex positions & normals so custom sculpted
+ * automotive panels cleanly sample procedural normal, roughness, and flake textures.
+ */
+export function applyBoxProjectedUVs(geo: THREE.BufferGeometry, uvScale: number = 0.85): THREE.BufferGeometry {
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
+  const norm = geo.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  if (!pos || !norm) return geo;
+
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const ax = Math.abs(norm.getX(i));
+    const ay = Math.abs(norm.getY(i));
+    const az = Math.abs(norm.getZ(i));
+
+    if (ay >= ax && ay >= az) {
+      uvs[i * 2] = x * uvScale;
+      uvs[i * 2 + 1] = z * uvScale;
+    } else if (ax >= az) {
+      uvs[i * 2] = z * uvScale;
+      uvs[i * 2 + 1] = y * uvScale;
+    } else {
+      uvs[i * 2] = x * uvScale;
+      uvs[i * 2 + 1] = y * uvScale;
+    }
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  return geo;
+}
+
 export function createSculptedRoofGeo(opts: SculptedRoofOptions): THREE.BufferGeometry {
   const {
     width,
@@ -90,7 +123,7 @@ export function createSculptedRoofGeo(opts: SculptedRoofOptions): THREE.BufferGe
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  return geo;
+  return applyBoxProjectedUVs(geo, 0.85);
 }
 
 /**
@@ -283,7 +316,7 @@ export function createFlankSkinGeo(opts: FlankSkinOptions): THREE.BufferGeometry
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  return geo;
+  return applyBoxProjectedUVs(geo, 0.85);
 }
 
 /**
@@ -330,7 +363,7 @@ export function createMatchedDoorSkinGeo(
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  return geo;
+  return applyBoxProjectedUVs(geo, 0.85);
 }
 
 export interface SculptedHoodOptions {
@@ -420,7 +453,7 @@ export function createSculptedHoodGeo(opts: SculptedHoodOptions): THREE.BufferGe
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  return geo;
+  return applyBoxProjectedUVs(geo, 0.85);
 }
 
 /**

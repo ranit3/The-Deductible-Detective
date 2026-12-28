@@ -10,12 +10,12 @@ import { PlayerCharacter, BoundingBox2D } from './PlayerCharacter';
 import { InteractionRaycaster, RaycastHitInfo } from './InteractionRaycaster';
 import { DecorativePhysics } from './DecorativePhysics';
 import { DrivableCar, GlassZone, GlassState, HeadlightSide } from './DrivableCar';
-import { SkyAndClouds } from './SkyAndClouds';
 import { WalkingNPCManager } from './WalkingNPCs';
 import { PistolSystem, ShotResult } from './PistolSystem';
 import { DriftEffects } from './vehicles/DriftEffects';
 import { createProceduralNoisePipeline, ProceduralNoisePipeline } from './ProceduralNoisePass';
 import { VolumetricLighting } from './VolumetricLighting';
+import { HDRIPreset, HDRISky } from './HDRISky';
 
 export type CameraViewMode = 'tpp' | 'fpp';
 export type GraphicsQuality = 'fast' | 'balanced' | 'high';
@@ -33,7 +33,7 @@ export class SceneManager {
   public orbitControls: OrbitControls;
 
   public environment: Environment;
-  public sky: SkyAndClouds;
+  public sky: HDRISky;
   public volumetricLighting: VolumetricLighting;
   public player: PlayerCharacter;
   public claimantNPC: NPCClaimant;
@@ -70,6 +70,9 @@ export class SceneManager {
   private activeClues: Clue[] = [];
   private dustPoints: THREE.Points | null = null;
   private sunLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private bounceLight!: THREE.DirectionalLight;
+  private sunOffset = new THREE.Vector3(24, 44, -18);
   private noisePipeline: ProceduralNoisePipeline | null = null;
   public graphicsQuality: GraphicsQuality = 'balanced';
   public ambientOcclusionEnabled: boolean = true;
@@ -136,11 +139,10 @@ export class SceneManager {
   private shotClickStart = { x: 0, y: 0, active: false };
 
   constructor(container: HTMLElement, onReady?: () => void) {
-    // 1. Scene & Sky
+    // 1. Scene & HDRI Sky (skybox + IBL environment reflections bound once renderer is ready)
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xcbe9fc); // Horizon-matched fallback
-    this.scene.fog = new THREE.FogExp2(0xcbe9fc, 0.0038);
-    this.sky = new SkyAndClouds(this.scene, new THREE.Vector3(22, 42, -18), 0xcbe9fc);
+    this.scene.background = new THREE.Color(0xcbe9fc); // Horizon-matched fallback before HDRI init
+    this.scene.fog = new THREE.FogExp2(0xcbe9fc, 0.0036);
     this.volumetricLighting = new VolumetricLighting(this.scene);
 
     // 2. GTA-Style Third-Person Free Camera (starts behind detective facing bakery)
@@ -182,9 +184,10 @@ export class SceneManager {
     };
     this.orbitControls.update();
 
-    // 5. Lighting & Procedural Outdoor IBL Reflections
-    this.setupEnvironmentReflections();
+    // 5. Lighting & Equirectangular HDRI Sky + PMREM IBL Reflections
     this.setupLights();
+    this.sky = new HDRISky(this.scene, this.renderer, 'day');
+    this.applyHDRILighting('day');
 
     // 6. Scene Components (Graybox House, Player, NPC, Clue Markers)
     this.environment = new Environment(this.scene);
@@ -235,81 +238,41 @@ export class SceneManager {
   }
 
   /**
-   * Generates a crisp outdoor sky/sun/ground PMREM environment map so clearcoat paint,
-   * windshields, chrome exhausts, rims, and metallic parts show real reflections up close.
+   * Switches between Clear Day, Golden Hour, and Overcast HDRI sky + IBL reflections.
    */
-  private setupEnvironmentReflections() {
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    pmrem.compileEquirectangularShader();
+  public setHDRIPreset(preset: HDRIPreset): HDRIPreset {
+    this.applyHDRILighting(preset);
+    return this.sky.currentPreset;
+  }
 
-    const envScene = new THREE.Scene();
-    const sunDir = new THREE.Vector3(22, 42, -18).normalize();
-    const domeGeo = new THREE.SphereGeometry(40, 32, 24);
-    const domeMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      toneMapped: false,
-      uniforms: {
-        uSunDir: { value: sunDir }
-      },
-      vertexShader: /* glsl */ `
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uSunDir;
-        varying vec3 vDir;
-        void main() {
-          vec3 d = normalize(vDir);
-          float h = d.y;
+  public getHDRIPreset(): HDRIPreset {
+    return this.sky.currentPreset;
+  }
 
-          // Sky dome gradient (horizon -> mid-sky -> zenith)
-          vec3 horizon = vec3(0.86, 0.94, 1.00);
-          vec3 midSky  = vec3(0.42, 0.72, 0.96);
-          vec3 zenith  = vec3(0.18, 0.44, 0.78);
-          vec3 skyCol  = mix(horizon, midSky, smoothstep(0.0, 0.30, max(h, 0.0)));
-          skyCol       = mix(skyCol, zenith, smoothstep(0.25, 0.88, max(h, 0.0)));
-
-          // Soft cloud bands for clearcoat/glass reflection breakup
-          float cloudBand = smoothstep(0.12, 0.55, h) * (1.0 - smoothstep(0.65, 0.95, h));
-          float cloudMask = smoothstep(0.15, 0.85, sin(d.x * 5.2 + d.z * 3.1) * 0.5 + 0.5)
-                          * smoothstep(0.20, 0.80, cos(d.z * 4.7 - d.x * 2.4) * 0.5 + 0.5);
-          skyCol = mix(skyCol, vec3(1.25, 1.28, 1.32), cloudBand * cloudMask * 0.65);
-
-          // Ground hemisphere (horizon sidewalk/grass -> asphalt road bounce)
-          vec3 groundHorizon = vec3(0.46, 0.52, 0.50);
-          vec3 asphaltBounce = vec3(0.22, 0.25, 0.30);
-          vec3 groundCol = mix(groundHorizon, asphaltBounce, smoothstep(0.0, -0.55, h));
-
-          vec3 col = mix(groundCol, skyCol, smoothstep(-0.04, 0.06, h));
-
-          // Bright solar specular hotspot + warm Mie halo for glossy paint & chrome glints
-          float sunCos = max(dot(d, uSunDir), 0.0);
-          col += vec3(1.1, 0.96, 0.78) * pow(sunCos, 16.0) * 0.85;
-          col += vec3(5.5, 5.0, 4.1) * smoothstep(0.9965, 0.9994, sunCos);
-
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `
-    });
-
-    const envDome = new THREE.Mesh(domeGeo, domeMat);
-    envScene.add(envDome);
-
-    const envRT = pmrem.fromScene(envScene, 0.02);
-    this.scene.environment = envRT.texture;
-
-    domeGeo.dispose();
-    domeMat.dispose();
-    pmrem.dispose();
+  private applyHDRILighting(preset: HDRIPreset) {
+    const cfg = this.sky.applyPreset(preset);
+    this.sunOffset.copy(cfg.sunPosition);
+    if (this.sunLight) {
+      this.sunLight.color.setHex(cfg.sunColor);
+      this.sunLight.intensity = cfg.sunIntensity;
+    }
+    if (this.hemiLight) {
+      this.hemiLight.color.setHex(cfg.hemiSkyColor);
+      this.hemiLight.groundColor.setHex(cfg.hemiGroundColor);
+      this.hemiLight.intensity = cfg.hemiIntensity;
+    }
+    if (this.bounceLight) {
+      this.bounceLight.color.setHex(cfg.bounceColor);
+      this.bounceLight.intensity = cfg.bounceIntensity;
+    }
+    this.volumetricLighting.setSunConfig(cfg.sunPosition, cfg.sunColor, preset);
+    this.noisePipeline?.setColorGradePreset(preset);
   }
 
   private setupLights() {
     // 1. Hemisphere Light (Bright Sky & Pavement Bounce so shaded sides stay legible)
-    const hemiLight = new THREE.HemisphereLight(0xEAF5FF, 0x8290A3, 1.12);
-    this.scene.add(hemiLight);
+    this.hemiLight = new THREE.HemisphereLight(0xEAF5FF, 0x8290A3, 1.05);
+    this.scene.add(this.hemiLight);
 
     // 2. Warm Key Sunlight with Crisp 1024px Texel-Snapped Shadows
     this.sunLight = new THREE.DirectionalLight(0xFFF9E6, 1.55);
@@ -328,9 +291,9 @@ export class SceneManager {
     this.scene.add(this.sunLight.target);
 
     // 3. Sky-Side Fill Light (illuminates shadow-facing sides of vehicles & rider)
-    const bounceLight = new THREE.DirectionalLight(0xCCE6FF, 0.78);
-    bounceLight.position.set(-18, 22, 20);
-    this.scene.add(bounceLight);
+    this.bounceLight = new THREE.DirectionalLight(0xCCE6FF, 0.72);
+    this.bounceLight.position.set(-18, 22, 20);
+    this.scene.add(this.bounceLight);
 
     // 4. Atmospheric Floating Soot / Dust Motes inside Incident Room
     this.setupAtmosphereParticles();
@@ -649,18 +612,27 @@ export class SceneManager {
       this.setProceduralNoiseEnabled(false);
       this.volumetricLighting.setEnabled(false);
       this.setPlanarReflectionsEnabled(false);
+      if (this.noisePipeline) {
+        this.noisePipeline.noisePass.uniforms.uGradingEnabled.value = 0.0;
+      }
     } else if (preset === 'balanced') {
       this.setAmbientOcclusionEnabled(true);
       this.setProceduralNoiseEnabled(true);
       this.volumetricLighting.setEnabled(true);
       this.setPlanarReflectionsEnabled(true);
-      this.noisePipeline?.gtaoPass.applyQuality('balanced');
+      if (this.noisePipeline) {
+        this.noisePipeline.noisePass.uniforms.uGradingEnabled.value = 1.0;
+        this.noisePipeline.gtaoPass.applyQuality('balanced');
+      }
     } else {
       this.setAmbientOcclusionEnabled(true);
       this.setProceduralNoiseEnabled(true);
       this.volumetricLighting.setEnabled(true);
       this.setPlanarReflectionsEnabled(true);
-      this.noisePipeline?.gtaoPass.applyQuality('high');
+      if (this.noisePipeline) {
+        this.noisePipeline.noisePass.uniforms.uGradingEnabled.value = 1.0;
+        this.noisePipeline.gtaoPass.applyQuality('high');
+      }
     }
     return this.graphicsQuality;
   }
@@ -986,10 +958,9 @@ export class SceneManager {
       this._camTargetGoal.set(0, 0, -6);
       this.walkingNPCs.update(delta, this.groundHeightFn, undefined, cars, this.environment.colliders);
       this.environment.update(now * 0.001, delta, this._camTargetGoal);
-      this.sky.update(now * 0.001, this.camera.position);
 
       this.sunLight.target.position.set(0, 0, -6);
-      this.sunLight.position.set(24, 44, -24);
+      this.sunLight.position.copy(this.sunOffset).add(this.sunLight.target.position);
       this.sunLight.target.updateMatrixWorld();
 
       this.renderFrame(now * 0.001);
@@ -1272,8 +1243,7 @@ export class SceneManager {
     this.updateDynamicCamera(delta);
     const focusPos = this.activeCar ? this.activeCar.position : this.player.position;
     this.environment.update(now * 0.001, delta, focusPos);
-    this.sky.update(now * 0.001, this.camera.position);
-    this.volumetricLighting.update(now * 0.001, focusPos);
+    this.volumetricLighting.update(now * 0.001, focusPos, this.camera.position);
 
     // Distance-cull vehicle shadow casting outside the active 26m directional shadow frustum
     for (let i = 0; i < cars.length; i++) {
@@ -1339,7 +1309,7 @@ export class SceneManager {
     const sx = Math.round(focusPos.x / texel) * texel;
     const sz = Math.round(focusPos.z / texel) * texel;
     this.sunLight.target.position.set(sx, focusPos.y, sz);
-    this.sunLight.position.set(sx + 24, focusPos.y + 44, sz - 18);
+    this.sunLight.position.set(sx + this.sunOffset.x, focusPos.y + this.sunOffset.y, sz + this.sunOffset.z);
     this.sunLight.target.updateMatrixWorld();
 
     // 4. Update Clue Markers & Proximity Detection (only when near bakery & on foot)
@@ -1812,6 +1782,7 @@ export class SceneManager {
   public dispose() {
     this.isRunning = false;
     this.sky.dispose();
+    this.volumetricLighting.dispose();
     this.noisePipeline?.dispose();
     this.noisePipeline = null;
     window.removeEventListener('resize', this.onResizeBound);
