@@ -18,6 +18,7 @@ import { createProceduralNoisePipeline, ProceduralNoisePipeline } from './Proced
 import { VolumetricLighting } from './VolumetricLighting';
 import { HDRIPreset, HDRISky } from './HDRISky';
 import { LightPool } from './LightPool';
+import { CellDebugOverlay } from './world/CellDebugOverlay';
 import type {
   DealershipSpawnNetPayload,
   PlayerNetState,
@@ -62,6 +63,13 @@ export class SceneManager {
   private isRunning: boolean = true;
   private lastTime: number = performance.now();
   private lightPool: LightPool | null = null;
+  private cellDebugOverlay: CellDebugOverlay | null = null;
+  private readonly onDebugKeyBound = (e: KeyboardEvent) => {
+    if (e.code === 'F3') {
+      e.preventDefault();
+      this.cellDebugOverlay?.toggle();
+    }
+  };
   private frameTimeAvg: number = 16.7;
   private frameSampleCount: number = 0;
   private qualityCooldown: number = 8.0;
@@ -213,6 +221,8 @@ export class SceneManager {
 
     // 6. Scene Components (Graybox House, Player, NPC, Clue Markers)
     this.environment = new Environment(this.scene);
+    this.cellDebugOverlay = new CellDebugOverlay(this.scene);
+    window.addEventListener('keydown', this.onDebugKeyBound);
     this.environment.town?.cars.forEach(car => {
       car.onCrash = (intensity, dmgAdded, otherCar) => {
         if (this.onCarCrash) this.onCarCrash(car, intensity, dmgAdded, otherCar);
@@ -1344,6 +1354,7 @@ export class SceneManager {
     this.environment.update(now * 0.001, delta, focusPos);
     this.volumetricLighting.update(now * 0.001, focusPos, this.camera.position);
     this.lightPool?.update(delta, focusPos);
+    this.cellDebugOverlay?.update(now, this.environment.cellManager, this.renderer);
     this.runQualityGovernor(delta);
 
     // Distance-cull vehicle shadow casting outside the active 26m directional shadow frustum
@@ -2012,6 +2023,9 @@ export class SceneManager {
 
   public dispose() {
     this.isRunning = false;
+    window.removeEventListener('keydown', this.onDebugKeyBound);
+    this.cellDebugOverlay?.dispose();
+    this.environment.cellManager.dispose();
     this.remotePlayer.dispose();
     this.volumetricLighting.dispose();
     this.noisePipeline?.dispose();

@@ -6,6 +6,8 @@ import { TownEnvironment } from './TownEnvironment';
 import { MountainOffroad } from './MountainOffroad';
 import { ModelLoader } from './ModelLoader';
 import { Textures } from './Textures';
+import { CellManager } from './world/CellManager';
+import { registerWorldCells } from './world/worldMap';
 
 /**
  * LAYER 2: STEP 3 & STEP 7 - TEXTURED BAKER'S INCIDENT DIORAMA
@@ -22,6 +24,7 @@ export class Environment {
   private bakeryLampLight: VirtualPointLight | null = null;
   public town: TownEnvironment;
   public mountain: MountainOffroad;
+  public readonly cellManager: CellManager;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -32,6 +35,13 @@ export class Environment {
     this.colliders.push(...this.town.colliders);
     this.mountain = new MountainOffroad(this.scene);
     this.colliders.push(...this.mountain.colliders);
+    this.cellManager = new CellManager(this.scene);
+    registerWorldCells(this.cellManager, {
+      bakeryInterior: this.interiorGroup,
+      bakeryLampLight: this.bakeryLampLight,
+      town: this.town,
+      mountain: this.mountain
+    });
   }
 
   /**
@@ -138,50 +148,8 @@ export class Environment {
     this.mountain.update(elapsedSeconds, delta, focusPos);
 
     if (focusPos) {
-      const nearCity = focusPos.x < 105;
-      if (nearCity) {
-        this.town?.update(delta);
-      }
-
-      // 1. Stream Bakery Interior Chunk (loads when approaching porch/doorway or inside; unloads when away)
-      const dxB = focusPos.x - 0.0;
-      const dzB = focusPos.z - 5.0;
-      const nearBakery = (dxB * dxB + dzB * dzB) <= 21 * 21;
-      if (this.interiorGroup.visible !== nearBakery) {
-        this.interiorGroup.visible = nearBakery;
-      }
-      if (this.bakeryLampLight) {
-        this.bakeryLampLight.visible = nearBakery;
-        this.bakeryLampLight.intensity = nearBakery ? 1.3 : 0;
-      }
-
-      // 2. Stream Modern Car Garage Interior Chunk (loads when near glass storefront/bay; unloads when far)
-      const dxG = focusPos.x - 2.8;
-      const dzG = focusPos.z - (-17.2);
-      const nearGarage = (dxG * dxG + dzG * dzG) <= 28 * 28;
-      this.town?.garage?.setInteriorLoaded(nearGarage);
-
-      // 2b. Stream Hawthorne Residence + Attached Garage Interior & animate doors + fireplace glow only when nearby
-      const dxH = focusPos.x - (-11.3);
-      const dzH = focusPos.z - (-17.8);
-      const nearHouse = (dxH * dxH + dzH * dzH) <= 32 * 32;
-      this.town?.house?.setInteriorLoaded(nearHouse);
-      if (nearHouse) {
-        this.town?.house?.update(elapsedSeconds, delta);
-      }
-
-      // 2c. Stream Auto Gallery Car Dealership interior, lighting, reflector & rotating NSX turntable when nearby
-      const dxD = focusPos.x - (-5.0);
-      const dzD = focusPos.z - (-57.3);
-      const nearDealer = (dxD * dxD + dzD * dzD) <= 42 * 42;
-      this.town?.dealership?.setInteriorLoaded(nearDealer);
-      this.town?.dealership?.updateReflectorProximity(focusPos);
-      if (nearDealer) {
-        this.town?.dealership?.update(delta);
-      }
-
-      // 3. Cull secondary town street furniture when exploring the distant mountain ridge
-      this.town?.setNearCity(nearCity);
+      // Phase P1: Centralised streaming state machine (hysteresis + velocity look-ahead)
+      this.cellManager.update(elapsedSeconds, delta, focusPos);
     } else {
       this.town?.update(delta);
     }
