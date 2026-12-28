@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VirtualPointLight } from './LightPool';
 import { BoundingBox2D } from './PlayerCharacter';
 import { CrimeSceneDecorators } from './CrimeSceneDecorators';
 import { TownEnvironment } from './TownEnvironment';
@@ -18,7 +19,7 @@ export class Environment {
   public southWallMat!: THREE.MeshStandardMaterial;
   public roofGroup: THREE.Group = new THREE.Group();
   public interiorGroup: THREE.Group = new THREE.Group();
-  private bakeryLampLight: THREE.PointLight | null = null;
+  private bakeryLampLight: VirtualPointLight | null = null;
   public town: TownEnvironment;
   public mountain: MountainOffroad;
 
@@ -863,7 +864,7 @@ export class Environment {
     bulb.position.y = 2.15;
     lampGroup.add(bulb);
 
-    const lampLight = new THREE.PointLight(0xFFFBEB, 1.3, 9, 2.0);
+    const lampLight = new VirtualPointLight(0xFFFBEB, 1.3, 9, 2.0);
     lampLight.position.y = 2.10;
     this.bakeryLampLight = lampLight;
     lampGroup.add(lampLight);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VirtualPointLight } from './LightPool';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
 
@@ -18,7 +19,7 @@ export class ModernCarGarage {
   public readonly colliders: BoundingBox2D[] = [];
   public readonly roofGroup: THREE.Group = new THREE.Group();
   public readonly interiorGroup: THREE.Group = new THREE.Group();
-  private bayLight: THREE.PointLight | null = null;
+  private bayLight: VirtualPointLight | null = null;
   private northGlassMat!: THREE.MeshStandardMaterial;
 
   // Building footprint constants
@@ -413,7 +414,7 @@ export class ModernCarGarage {
       lightBar.position.set(lx, roofY - 0.08, -17.2);
       this.roofGroup.add(lightBar);
     });
-    const bayLight = new THREE.PointLight(0xf0f9ff, 1.4, 14, 1.6);
+    const bayLight = new VirtualPointLight(0xf0f9ff, 1.4, 14, 1.6);
     bayLight.position.set(2.8, roofY - 0.35, -17.0);
     this.bayLight = bayLight;
     this.interiorGroup.add(bayLight);

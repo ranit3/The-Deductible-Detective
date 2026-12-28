@@ -17,6 +17,7 @@ import { DriftEffects } from './vehicles/DriftEffects';
 import { createProceduralNoisePipeline, ProceduralNoisePipeline } from './ProceduralNoisePass';
 import { VolumetricLighting } from './VolumetricLighting';
 import { HDRIPreset, HDRISky } from './HDRISky';
+import { LightPool } from './LightPool';
 import type {
   DealershipSpawnNetPayload,
   PlayerNetState,
@@ -60,6 +61,12 @@ export class SceneManager {
 
   private isRunning: boolean = true;
   private lastTime: number = performance.now();
+  private lightPool: LightPool | null = null;
+  private frameTimeAvg: number = 16.7;
+  private frameSampleCount: number = 0;
+  private qualityCooldown: number = 8.0;
+  public autoQualityEnabled: boolean = true;
+  public onAutoQualityChange: ((preset: GraphicsQuality, avgFps: number) => void) | null = null;
 
   // Dynamic Camera Mode: 'tpp' (GTA-style 360° free-orbit) or 'fpp' (First-Person anywhere in world)
   public isFPP: boolean = false;
@@ -226,7 +233,11 @@ export class SceneManager {
     this.pistolSystem = new PistolSystem(this.scene);
     this.driftEffects = new DriftEffects(this.scene);
     this.clueMarkers = new ClueMarkers(this.scene);
-    this.player = new PlayerCharacter(this.scene, onReady);
+    this.lightPool = new LightPool(this.scene, 4);
+    this.player = new PlayerCharacter(this.scene, () => {
+      this.prewarmScene();
+      onReady?.();
+    });
     this.player.group.userData.ignoreBullet = true;
     this.remotePlayer = new RemotePlayer(this.scene, 'Partner');
     this.lastLocalPlayerPos.copy(this.player.position);
@@ -706,6 +717,52 @@ export class SceneManager {
     }
   }
 
+  /**
+   * One-time warm-up (runs under the loading screen): force every streamed-out group visible,
+   * disable frustum culling and render a single frame so ALL shader programs compile and ALL
+   * textures/geometry upload to the GPU now instead of as hitches when crossing chunk boundaries.
+   */
+  private prewarmScene(): void {
+    const saved: Array<{ o: THREE.Object3D; v: boolean; f: boolean }> = [];
+    try {
+      this.scene.traverse((o) => {
+        saved.push({ o, v: o.visible, f: o.frustumCulled });
+        o.visible = true;
+        o.frustumCulled = false;
+      });
+      this.renderer.compile(this.scene, this.camera);
+      this.renderer.render(this.scene, this.camera);
+    } catch (err) {
+      console.warn('Scene prewarm skipped:', err);
+    } finally {
+      for (let i = 0; i < saved.length; i++) {
+        saved[i].o.visible = saved[i].v;
+        saved[i].o.frustumCulled = saved[i].f;
+      }
+    }
+  }
+
+  /**
+   * Adaptive quality governor: if sustained FPS is poor, step Graphics Quality down automatically.
+   */
+  private runQualityGovernor(delta: number): void {
+    if (!this.autoQualityEnabled || this.isMenuCameraActive) return;
+    const ms = Math.min(100, delta * 1000);
+    this.frameTimeAvg += (ms - this.frameTimeAvg) * 0.04;
+    this.frameSampleCount++;
+    this.qualityCooldown -= delta;
+    if (this.qualityCooldown > 0 || this.frameSampleCount < 150) return;
+    if (this.frameTimeAvg > 30 && this.graphicsQuality !== 'fast') {
+      const next: GraphicsQuality = this.graphicsQuality === 'high' ? 'balanced' : 'fast';
+      const fps = 1000 / this.frameTimeAvg;
+      this.setGraphicsQuality(next);
+      this.qualityCooldown = 10.0;
+      this.frameSampleCount = 0;
+      this.frameTimeAvg = 16.7;
+      this.onAutoQualityChange?.(next, fps);
+    }
+  }
+
   private renderFrame(timeSec: number = performance.now() * 0.001) {
     if (this.noisePipeline && (this.ambientOcclusionEnabled || this.proceduralNoiseEnabled)) {
       this.noisePipeline.noisePass.uniforms.uTime.value = timeSec;
@@ -977,6 +1034,7 @@ export class SceneManager {
       this.driftEffects.update(delta, cars);
 
       this._camTargetGoal.set(0, 0, -6);
+      this.lightPool?.update(delta, this._camTargetGoal);
       this.walkingNPCs.update(delta, this.groundHeightFn, undefined, cars, this.environment.colliders);
       this.environment.update(now * 0.001, delta, this._camTargetGoal);
 
@@ -1269,6 +1327,8 @@ export class SceneManager {
     const focusPos = this.activeCar ? this.activeCar.position : this.player.position;
     this.environment.update(now * 0.001, delta, focusPos);
     this.volumetricLighting.update(now * 0.001, focusPos, this.camera.position);
+    this.lightPool?.update(delta, focusPos);
+    this.runQualityGovernor(delta);
 
     // Distance-cull vehicle shadow casting outside the active 26m directional shadow frustum
     for (let i = 0; i < cars.length; i++) {
@@ -1738,7 +1798,12 @@ export class SceneManager {
       const carTargetYOffset = Math.min(2.4, Math.max(1.38, 1.15 + carDist * 0.045));
       this._camTargetGoal.set(car.position.x, car.position.y + carTargetYOffset, car.position.z);
       this._camPrevTarget.copy(this.orbitControls.target);
-      this.orbitControls.target.lerp(this._camTargetGoal, Math.min(1.0, 14.0 * delta));
+      // Rigidly lock the chase-camera target to the car (no lerp) so the camera never trails behind
+      // at speed (a 14/s lerp lagged ~1.8 m at 90 km/h and felt like dragging). Only the vertical
+      // offset is eased, to keep suspension bounce smooth.
+      this.orbitControls.target.x = this._camTargetGoal.x;
+      this.orbitControls.target.z = this._camTargetGoal.z;
+      this.orbitControls.target.y += (this._camTargetGoal.y - this.orbitControls.target.y) * Math.min(1.0, 10.0 * delta);
       this._camDeltaTarget.copy(this.orbitControls.target).sub(this._camPrevTarget);
       this.camera.position.add(this._camDeltaTarget);
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VirtualPointLight } from './LightPool';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
@@ -113,8 +114,8 @@ export class CarDealership {
   public readonly interiorGroup: THREE.Group = new THREE.Group();
 
   private northGlassMat!: THREE.MeshStandardMaterial;
-  private showroomLightA: THREE.PointLight | null = null;
-  private showroomLightB: THREE.PointLight | null = null;
+  private showroomLightA: VirtualPointLight | null = null;
+  private showroomLightB: VirtualPointLight | null = null;
   private floorReflector: Reflector | null = null;
   private reflectionsEnabled: boolean = true;
   private reflectorInRange: boolean = false;
@@ -491,9 +492,9 @@ export class CarDealership {
     this.roofGroup.add(canopyLed);
 
     // Dual Showroom Interior Lighting Rigs
-    this.showroomLightA = new THREE.PointLight(0xf8fafc, 1.85, 16, 1.4);
+    this.showroomLightA = new VirtualPointLight(0xf8fafc, 1.85, 16, 1.4);
     this.showroomLightA.position.set(-9.6, roofY - 0.5, -56.4);
-    this.showroomLightB = new THREE.PointLight(0xf8fafc, 1.85, 16, 1.4);
+    this.showroomLightB = new VirtualPointLight(0xf8fafc, 1.85, 16, 1.4);
     this.showroomLightB.position.set(-0.4, roofY - 0.5, -56.4);
     this.interiorGroup.add(this.showroomLightA, this.showroomLightB);
 

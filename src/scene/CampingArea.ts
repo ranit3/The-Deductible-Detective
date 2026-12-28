@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VirtualPointLight } from './LightPool';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
 
@@ -40,7 +41,7 @@ export class CampingArea {
   private readonly riverPoints: THREE.Vector3[];
 
   private fireFlames: THREE.Mesh[] = [];
-  private fireLight: THREE.PointLight | null = null;
+  private fireLight: VirtualPointLight | null = null;
   private emberPoints: THREE.Points | null = null;
   private emberBaseY: Float32Array | null = null;
   private emberSeeds: Float32Array | null = null;
@@ -568,7 +569,7 @@ export class CampingArea {
     });
 
     // Warm campfire point light (short distance, smooth decay)
-    this.fireLight = new THREE.PointLight(0xff8c32, 2.8, 14, 1.8);
+    this.fireLight = new VirtualPointLight(0xff8c32, 2.8, 14, 1.8);
     this.fireLight.position.set(0, 0.95, 0);
     fireGroup.add(this.fireLight);
 

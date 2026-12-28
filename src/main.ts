@@ -79,6 +79,11 @@ class App {
       }
     });
 
+    this.sceneManager.onAutoQualityChange = (preset, fps) => {
+      this.ui.showToast(`⚙️ Low FPS (~${Math.round(fps)}) detected — Graphics Quality auto-lowered to ${preset.toUpperCase()}.`);
+      this.ui.mainMenuView.setSettings({ graphicsQuality: preset });
+    };
+
     // Launch Open-World Main Menu over slow-moving city view
     this.sceneManager.setMenuCameraActive(true);
     this.ui.mainMenuView.setSettings({

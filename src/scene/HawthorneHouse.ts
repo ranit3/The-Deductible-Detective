@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VirtualPointLight } from './LightPool';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
 import type { BreakableFenceManager } from './BreakableFence';
@@ -62,12 +63,12 @@ export class HawthorneHouse {
   private northWall2Mat!: THREE.MeshStandardMaterial;
   private garageNorthWallMat!: THREE.MeshStandardMaterial;
   private glassMat!: THREE.MeshStandardMaterial;
-  private fireGlowLight: THREE.PointLight | null = null;
+  private fireGlowLight: VirtualPointLight | null = null;
   private fireFlameMesh: THREE.Mesh | null = null;
-  private livingLampLight: THREE.PointLight | null = null;
-  private upstairsLampLight: THREE.PointLight | null = null;
-  private porchLampLight: THREE.PointLight | null = null;
-  private garageShopLight: THREE.PointLight | null = null;
+  private livingLampLight: VirtualPointLight | null = null;
+  private upstairsLampLight: VirtualPointLight | null = null;
+  private porchLampLight: VirtualPointLight | null = null;
+  private garageShopLight: VirtualPointLight | null = null;
   private interiorLoaded = true;
   private cutawayFloor: 'none' | 'floor1' | 'floor2' | 'garage' = 'none';
   public readonly doors: HouseDoor[] = [];
@@ -700,7 +701,7 @@ export class HawthorneHouse {
       cap.rotation.y = Math.PI / 4;
       this.scene.add(cap);
     });
-    this.porchLampLight = new THREE.PointLight(0xffcf87, 0.9, 8.0, 1.8);
+    this.porchLampLight = new VirtualPointLight(0xffcf87, 0.9, 8.0, 1.8);
     this.porchLampLight.position.set(pcx, f1 + 2.2, -13.2);
     this.scene.add(this.porchLampLight);
 
@@ -1136,7 +1137,7 @@ export class HawthorneHouse {
     this.addPaintingZ(g, -12.74, f1 + 2.15, -16.1, 1.24, 0.86, 'meadow', brassMat, 1);
 
     // Fireplace warm orange flickering light
-    this.fireGlowLight = new THREE.PointLight(0xff9442, 1.65, 8.5, 1.6);
+    this.fireGlowLight = new VirtualPointLight(0xff9442, 1.65, 8.5, 1.6);
     this.fireGlowLight.position.set(-11.8, f1 + 0.72, -16.1);
     g.add(this.fireGlowLight);
 
@@ -1240,7 +1241,7 @@ export class HawthorneHouse {
     g.add(rackPole, rackBase, hat);
 
     // Living Room Ambient Warm Ceiling Light & Brass Chandelier Base
-    this.livingLampLight = new THREE.PointLight(0xffe4b5, 1.35, 12.0, 1.5);
+    this.livingLampLight = new VirtualPointLight(0xffe4b5, 1.35, 12.0, 1.5);
     this.livingLampLight.position.set(-9.5, f1 + 2.58, -16.8);
     g.add(this.livingLampLight);
 
@@ -1626,7 +1627,7 @@ export class HawthorneHouse {
     const g = this.interior2Group;
 
     // Warm upstairs ceiling lamp
-    this.upstairsLampLight = new THREE.PointLight(0xffe8c2, 1.25, 11.0, 1.5);
+    this.upstairsLampLight = new VirtualPointLight(0xffe8c2, 1.25, 11.0, 1.5);
     this.upstairsLampLight.position.set(-9.8, f2 + 2.25, -17.6);
     g.add(this.upstairsLampLight);
 
@@ -2369,7 +2370,7 @@ export class HawthorneHouse {
     );
     ledBar.position.set(gcx, rY - 0.09, gcz);
     this.garageRoofGroup.add(ledBar);
-    this.garageShopLight = new THREE.PointLight(0xf0f9ff, 1.35, 11.0, 1.6);
+    this.garageShopLight = new VirtualPointLight(0xf0f9ff, 1.35, 11.0, 1.6);
     this.garageShopLight.position.set(gcx, rY - 0.35, gcz);
     ig.add(this.garageShopLight);
 
