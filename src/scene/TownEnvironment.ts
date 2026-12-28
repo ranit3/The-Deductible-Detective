@@ -893,8 +893,8 @@ export class TownEnvironment {
       { normalStrength: 1.1, minRough: 0.30, maxRough: 0.56 }
     );
     const housingMat = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.5 });
-    const redGlow = new THREE.MeshStandardMaterial({ color: 0xEF4444, emissive: 0xDC2626, emissiveIntensity: 1.1 });
-    const greenGlow = new THREE.MeshStandardMaterial({ color: 0x22C55E, emissive: 0x16A34A, emissiveIntensity: 1.2 });
+    const redGlow = new THREE.MeshStandardMaterial({ color: 0xEF4444, emissive: 0xDC2626, emissiveIntensity: 2.4 });
+    const greenGlow = new THREE.MeshStandardMaterial({ color: 0x22C55E, emissive: 0x16A34A, emissiveIntensity: 2.4 });
 
     // Placed on the outer street curb apron so sidewalk crosswalk corners stay completely unobstructed for NPCs
     [

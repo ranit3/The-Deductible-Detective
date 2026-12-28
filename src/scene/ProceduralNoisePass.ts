@@ -4,6 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { HDRIPreset } from './HDRISky';
 
 /**
@@ -294,6 +295,7 @@ export interface ProceduralNoisePipeline {
   outputPass: OutputPass;
   noisePass: ShaderPass;
   setColorGradePreset: (preset: HDRIPreset) => void;
+  bloomPass: UnrealBloomPass;
   resize: (width: number, height: number, pixelRatio: number) => void;
   dispose: () => void;
 }
@@ -334,11 +336,39 @@ export function createProceduralNoisePipeline(
   const gtaoPass = new SmartGTAOPass(scene, camera, w, h, 0.38);
   gtaoPass.output = GTAOPass.OUTPUT.Default;
   const outputPass = new OutputPass();
+
+  // Emissive Bloom: runs in linear HDR BEFORE ACES tone mapping. The high-pass keys off the brightest
+  // colour channel (not luma) so saturated emissives (red tail-lights, signals, neon) glow, while
+  // sunlit diffuse surfaces (max channel ~<=1.0) stay crisp - no global haze.
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.max(1, w >> 1), Math.max(1, h >> 1)), 0.42, 0.55, 1.05);
+  bloomPass.threshold = 1.05;
+  bloomPass.materialHighPassFilter.fragmentShader = /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform vec3 defaultColor;
+    uniform float defaultOpacity;
+    uniform float luminosityThreshold;
+    uniform float smoothWidth;
+    varying vec2 vUv;
+    void main() {
+      vec4 texel = texture2D(tDiffuse, vUv);
+      float peak = max(max(texel.r, texel.g), texel.b);
+      float k = smoothstep(luminosityThreshold, luminosityThreshold + smoothWidth, peak);
+      // Soft-knee: only the energy above the threshold contributes
+      vec3 excess = texel.rgb * (max(peak - luminosityThreshold, 0.0) / max(peak, 1e-4));
+      gl_FragColor = vec4(mix(defaultColor, excess * k, k), mix(defaultOpacity, texel.a, k));
+    }
+  `;
+  bloomPass.materialHighPassFilter.needsUpdate = true;
+  // Keep bloom mips at half of the composer size (cheap, and wide soft glow looks better anyway)
+  const bloomSetSize = bloomPass.setSize.bind(bloomPass);
+  bloomPass.setSize = (bw: number, bh: number) => bloomSetSize(Math.max(1, bw >> 1), Math.max(1, bh >> 1));
+
   const noisePass = new ShaderPass(ProceduralNoiseShader);
   noisePass.uniforms.uResolution.value.set(w, h);
 
   composer.addPass(renderPass);
   composer.addPass(gtaoPass);
+  composer.addPass(bloomPass);
   composer.addPass(outputPass);
   composer.addPass(noisePass);
 
@@ -346,6 +376,7 @@ export function createProceduralNoisePipeline(
     composer,
     renderPass,
     gtaoPass,
+    bloomPass,
     outputPass,
     noisePass,
     setColorGradePreset(preset: HDRIPreset) {
@@ -382,6 +413,7 @@ export function createProceduralNoisePipeline(
     },
     dispose() {
       gtaoPass.dispose();
+      bloomPass.dispose();
       outputPass.dispose();
       noisePass.dispose();
       composer.renderTarget1.dispose();

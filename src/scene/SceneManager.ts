@@ -98,6 +98,7 @@ export class SceneManager {
   public graphicsQuality: GraphicsQuality = 'balanced';
   public ambientOcclusionEnabled: boolean = true;
   public proceduralNoiseEnabled: boolean = true;
+  public bloomEnabled: boolean = true;
   private readonly onResizeBound = this.onResize.bind(this);
   private combinedPlayerColliders: BoundingBox2D[] = [];
   private currentBuildingZone: 'bakery' | 'garage' | 'house' | 'dealership' | null = null;
@@ -642,6 +643,7 @@ export class SceneManager {
     if (preset === 'fast') {
       this.setAmbientOcclusionEnabled(false);
       this.setProceduralNoiseEnabled(false);
+      this.setBloomEnabled(false);
       this.volumetricLighting.setEnabled(false);
       this.setPlanarReflectionsEnabled(false);
       if (this.noisePipeline) {
@@ -650,6 +652,7 @@ export class SceneManager {
     } else if (preset === 'balanced') {
       this.setAmbientOcclusionEnabled(true);
       this.setProceduralNoiseEnabled(true);
+      this.setBloomEnabled(true, 0.36);
       this.volumetricLighting.setEnabled(true);
       this.setPlanarReflectionsEnabled(true);
       if (this.noisePipeline) {
@@ -659,6 +662,7 @@ export class SceneManager {
     } else {
       this.setAmbientOcclusionEnabled(true);
       this.setProceduralNoiseEnabled(true);
+      this.setBloomEnabled(true, 0.5);
       this.volumetricLighting.setEnabled(true);
       this.setPlanarReflectionsEnabled(true);
       if (this.noisePipeline) {
@@ -763,8 +767,20 @@ export class SceneManager {
     }
   }
 
+  /**
+   * Toggles HDR emissive bloom (lamps, head/tail-lights, signals, neon) at runtime.
+   */
+  public setBloomEnabled(enabled: boolean, strength?: number): boolean {
+    this.bloomEnabled = enabled;
+    if (this.noisePipeline) {
+      this.noisePipeline.bloomPass.enabled = enabled;
+      if (strength !== undefined) this.noisePipeline.bloomPass.strength = strength;
+    }
+    return this.bloomEnabled;
+  }
+
   private renderFrame(timeSec: number = performance.now() * 0.001) {
-    if (this.noisePipeline && (this.ambientOcclusionEnabled || this.proceduralNoiseEnabled)) {
+    if (this.noisePipeline && (this.ambientOcclusionEnabled || this.proceduralNoiseEnabled || this.bloomEnabled)) {
       this.noisePipeline.noisePass.uniforms.uTime.value = timeSec;
       this.noisePipeline.composer.render();
     } else {
