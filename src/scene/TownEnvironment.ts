@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ModelLoader } from './ModelLoader';
+import { batchStaticMeshes } from './StaticBatcher';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
 import { DrivableCar, CarBodyType } from './DrivableCar';
@@ -111,6 +112,12 @@ export class TownEnvironment {
     this.buildStreetFurniture();
     this.cars.push(...this.dealership.displayCars);
     this.buildGrassTufts();
+
+    // Batch static city detail meshes (trees, props, signage) while keeping breakable poles independent
+    batchStaticMeshes(this.cityDetailGroup, {
+      excludeObjects: this.breakablePoles.map((p) => p.mesh),
+      namePrefix: 'BatchedCityDetail'
+    });
   }
 
   /**
@@ -498,15 +505,21 @@ export class TownEnvironment {
       s.closePath();
       buildCornerMesh(s);
     }
-    // SW Outer Bend: world (-24,-25)->(-24,-37) -> arc around (-24,-28) R=9 -> (-33,-28)->(-27,-28)->(-27,-25) -> close
+    // SW Outer Bend: clean non-self-intersecting extruded cap matching NW & SE (strictly inside R=9.0 outer curb)
     {
       const s = new THREE.Shape();
       s.moveTo(-24.0, 25.0);
-      s.absarc(-24.0, 28.0, this.outerCurveRadius, Math.PI * 0.5, Math.PI, false);
-      s.lineTo(-27.0, 28.0);
       s.lineTo(-27.0, 25.0);
+      s.lineTo(-27.0, 28.0);
+      s.lineTo(-33.0, 28.0);
+      s.absarc(-24.0, 28.0, this.outerCurveRadius, Math.PI, Math.PI * 0.5, true);
       s.closePath();
       buildCornerMesh(s);
+      // Trim solid filler strictly inside outer curb arc (at x=-27, outer curb sits at z=-36.48)
+      const swFiller = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.06, 11.4), roadMat);
+      swFiller.position.set(-25.5, 0.0305, -30.7);
+      swFiller.receiveShadow = true;
+      this.scene.add(swFiller);
     }
     // SE Outer Bend: world (31,-25)->(31,-28)->(37,-28) -> arc around (28,-28) R=9 -> (28,-37)->(28,-25) -> close
     {
@@ -1333,24 +1346,36 @@ export class TownEnvironment {
     for (let x = -13.3; x <= -10.5; x += 0.68) addCluster(x, 0.03, -11.72 - rand() * 0.18, 0.55, 0.90);
     for (let x = -7.4; x <= -4.7; x += 0.68) addCluster(x, 0.03, -11.72 - rand() * 0.18, 0.55, 0.90);
 
-    const inst = new THREE.InstancedMesh(tuftGeo, tuftMat, placements.length);
-    const dummy = new THREE.Object3D();
-    const color = new THREE.Color();
+    // Split city grass tufts into 2x2 spatial chunks with explicit bounding spheres for frustum culling
+    const grassQuads: Array<typeof placements> = [[], [], [], []];
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i];
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(0, p.r, 0);
-      dummy.scale.set(p.s, p.s * (0.85 + rand() * 0.35), p.s);
-      dummy.updateMatrix();
-      inst.setMatrixAt(i, dummy.matrix);
-      color.setHex(p.tint);
-      inst.setColorAt(i, color);
+      const q = (p.x >= 0 ? 1 : 0) + (p.z >= 0 ? 2 : 0);
+      grassQuads[q].push(p);
     }
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.receiveShadow = true;
-    inst.castShadow = false;
-    inst.userData.ignoreBullet = true;
-    this.cityDetailGroup.add(inst);
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    grassQuads.forEach((qList) => {
+      if (qList.length === 0) return;
+      const inst = new THREE.InstancedMesh(tuftGeo, tuftMat, qList.length);
+      for (let i = 0; i < qList.length; i++) {
+        const p = qList[i];
+        dummy.position.set(p.x, p.y, p.z);
+        dummy.rotation.set(0, p.r, 0);
+        dummy.scale.set(p.s, p.s * (0.85 + rand() * 0.35), p.s);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+        color.setHex(p.tint);
+        inst.setColorAt(i, color);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingBox();
+      inst.computeBoundingSphere();
+      inst.receiveShadow = true;
+      inst.castShadow = false;
+      inst.userData.ignoreBullet = true;
+      this.cityDetailGroup.add(inst);
+    });
   }
 }

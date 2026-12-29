@@ -97,6 +97,62 @@ export class SoundEffects {
     osc.stop(t + 0.08);
   }
 
+  // Vending coin clink -> can chute clunk -> crisp soda tab pop & fizz
+  public playSodaPop() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+
+    // 1. Coin chime
+    const coin = this.ctx.createOscillator();
+    const cGain = this.ctx.createGain();
+    coin.type = 'sine';
+    coin.frequency.setValueAtTime(1760, t);
+    coin.frequency.setValueAtTime(2217, t + 0.055);
+    cGain.gain.setValueAtTime(0.16, t);
+    cGain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    coin.connect(cGain);
+    cGain.connect(this.ctx.destination);
+    coin.start(t);
+    coin.stop(t + 0.17);
+
+    // 2. Chute drop clunk
+    const clunk = this.ctx.createOscillator();
+    const clGain = this.ctx.createGain();
+    clunk.type = 'triangle';
+    clunk.frequency.setValueAtTime(165, t + 0.24);
+    clunk.frequency.exponentialRampToValueAtTime(62, t + 0.36);
+    clGain.gain.setValueAtTime(0.28, t + 0.24);
+    clGain.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+    clunk.connect(clGain);
+    clGain.connect(this.ctx.destination);
+    clunk.start(t + 0.24);
+    clunk.stop(t + 0.39);
+
+    // 3. Crisp aluminum tab pop + fizzy carbonation hiss
+    const dur = 0.42;
+    const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      const env = i < 900 ? 1.0 : Math.exp(-(i - 900) / (data.length * 0.36));
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(4200, t + 0.62);
+    bp.Q.value = 1.2;
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.18, t + 0.62);
+    nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.62 + dur);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(this.ctx.destination);
+    noise.start(t + 0.62);
+  }
+
   // Dialogue text blip
   public playDialogueBlip() {
     if (this.muted) return;

@@ -11,6 +11,7 @@ import { RemotePlayer } from './RemotePlayer';
 import { InteractionRaycaster, RaycastHitInfo } from './InteractionRaycaster';
 import { DecorativePhysics } from './DecorativePhysics';
 import { DrivableCar, GlassZone, GlassState, HeadlightSide } from './DrivableCar';
+import { OcclusionCuller } from './OcclusionCuller';
 import { WalkingNPCManager } from './WalkingNPCs';
 import { PistolSystem, ShotResult } from './PistolSystem';
 import { DriftEffects } from './vehicles/DriftEffects';
@@ -95,6 +96,10 @@ export class SceneManager {
   private readonly _spherical = new THREE.Spherical();
   private readonly _fppEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly _lookDir = new THREE.Vector3();
+  private readonly _frustum = new THREE.Frustum();
+  private readonly _projScreenMatrix = new THREE.Matrix4();
+  private readonly _cullSphere = new THREE.Sphere();
+  public readonly occlusionCuller = new OcclusionCuller();
   public onModeChange?: (isFPP: boolean) => void;
 
   private activeClues: Clue[] = [];
@@ -111,9 +116,30 @@ export class SceneManager {
   private readonly onResizeBound = this.onResize.bind(this);
   private combinedPlayerColliders: BoundingBox2D[] = [];
   private currentBuildingZone: 'bakery' | 'garage' | 'house' | 'dealership' | null = null;
+
+  public isInsideMissionBuilding(): boolean {
+    return this.currentBuildingZone === 'bakery';
+  }
   private centerRaycaster = new THREE.Raycaster();
   private readonly animateBound = this.animate.bind(this);
-  private readonly groundHeightFn = (x: number, z: number, currentY?: number) => this.environment.getGroundHeight(x, z, currentY);
+  private readonly groundHeightFn = (x: number, z: number, currentY?: number) => {
+    let h = this.environment.getGroundHeight(x, z, currentY);
+    const cars = this.environment.town?.cars;
+    if (cars && currentY !== undefined) {
+      for (let i = 0; i < cars.length; i++) {
+        const car = cars[i];
+        const dx = x - car.position.x;
+        const dz = z - car.position.z;
+        if (dx * dx + dz * dz > 16) continue;
+        const topY = car.getWalkableTopHeight(x, z);
+        // Only treat car hood/roof as floor when player is climbing onto or standing above it!
+        if (topY !== null && currentY >= topY - 0.42 && topY > h) {
+          h = topY;
+        }
+      }
+    }
+    return h;
+  };
   private readonly colliderQueryFn = (x: number, z: number, radius: number) => this.environment.queryColliders(x, z, radius);
   private readonly carGroundHeightFn = (x: number, z: number, currentY?: number) =>
     this.environment.getGroundHeight(x, z, currentY) + this.walkingNPCs.getDownedBodyBumpHeight(x, z);
@@ -144,6 +170,8 @@ export class SceneManager {
   public onNearCar: ((car: DrivableCar | null) => void) | null = null;
   public onNearHouseAction: ((target: HouseInteractTarget | null, activeSeat: HouseSeat | null) => void) | null = null;
   public onNearDealershipDesk: ((isNear: boolean) => void) | null = null;
+  public onNearVendingMachine: ((isNear: boolean) => void) | null = null;
+  private vendingDrinkTimeout: number | null = null;
   public activeHouseSeat: HouseSeat | null = null;
   public onDrivingUpdate: ((car: DrivableCar | null, speedKmh: number) => void) | null = null;
   public onCarCrash: ((car: DrivableCar, intensity: number, damageAdded: number, otherCar?: DrivableCar) => void) | null = null;
@@ -170,7 +198,12 @@ export class SceneManager {
   private readonly _muzzlePos = new THREE.Vector3();
   private shotClickStart = { x: 0, y: 0, active: false };
 
-  constructor(container: HTMLElement, onReady?: () => void) {
+  constructor(
+    container: HTMLElement,
+    onReady?: () => void,
+    onProgress?: (percent: number, stage: string) => void
+  ) {
+    onProgress?.(16, 'Setting up WebGL renderer & post-processing…');
     // 1. Scene & HDRI Sky (skybox + IBL environment reflections bound once renderer is ready)
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xcbe9fc); // Horizon-matched fallback before HDRI init
@@ -217,12 +250,38 @@ export class SceneManager {
     this.orbitControls.update();
 
     // 5. Lighting & Equirectangular HDRI Sky + PMREM IBL Reflections
+    onProgress?.(28, 'Generating HDRI sky & atmosphere…');
     this.setupLights();
     this.sky = new HDRISky(this.scene, this.renderer, 'day');
     this.applyHDRILighting('day');
 
     // 6. Scene Components (Graybox House, Player, NPC, Clue Markers)
+    onProgress?.(44, 'Streaming city streets, rail tunnels & terrain…');
     this.environment = new Environment(this.scene);
+    // Register solid opaque building shells as conservative occlusion-culling walls
+    // (Skip glazed buildings like Auto Gallery & Apex Garage so cars remain visible through glass)
+    this.occlusionCuller.addOccluder({ id: 'bakery', minX: -5.0, maxX: 5.0, minY: 0.0, maxY: 3.1, minZ: 1.0, maxZ: 9.0 });
+    const hbOcc = this.environment.town?.house?.bounds;
+    if (hbOcc) {
+      this.occlusionCuller.addOccluder({
+        id: 'hawthorne_main',
+        minX: hbOcc.minX,
+        maxX: hbOcc.maxX,
+        minY: 0.0,
+        maxY: 5.5,
+        minZ: hbOcc.minZ,
+        maxZ: hbOcc.maxZ
+      });
+      this.occlusionCuller.addOccluder({
+        id: 'hawthorne_garage',
+        minX: hbOcc.garageMinX,
+        maxX: hbOcc.garageMaxX,
+        minY: 0.0,
+        maxY: 3.0,
+        minZ: hbOcc.garageMinZ,
+        maxZ: hbOcc.garageMaxZ
+      });
+    }
     this.cellDebugOverlay = new CellDebugOverlay(this.scene);
     window.addEventListener('keydown', this.onDebugKeyBound);
     this.environment.town?.cars.forEach(car => {
@@ -236,6 +295,7 @@ export class SceneManager {
         if (this.onCarHeadlightDamage) this.onCarHeadlightDamage(car, side, state);
       };
     });
+    onProgress?.(68, 'Spawning vehicles, pedestrians & world props…');
     this.claimantNPC = new NPCClaimant(this.scene);
     this.walkingNPCs = new WalkingNPCManager(this.scene);
     this.walkingNPCs.onNpcMeleeHit = (npc, kind, dirX, dirZ) => {
@@ -247,8 +307,11 @@ export class SceneManager {
     this.driftEffects = new DriftEffects(this.scene);
     this.clueMarkers = new ClueMarkers(this.scene);
     this.lightPool = new LightPool(this.scene, 4);
+    onProgress?.(82, 'Preparing character rig & parkour physics…');
     this.player = new PlayerCharacter(this.scene, () => {
+      onProgress?.(92, 'Pre-warming shaders & GPU buffers…');
       this.prewarmScene();
+      onProgress?.(100, 'Open world ready!');
       onReady?.();
     });
     this.player.group.userData.ignoreBullet = true;
@@ -791,6 +854,15 @@ export class SceneManager {
     return this.bloomEnabled;
   }
 
+  private updateCameraFrustum(): void {
+    this.camera.updateMatrixWorld();
+    this._projScreenMatrix.multiplyMatrices(
+      this.camera.projectionMatrix,
+      this.camera.matrixWorldInverse
+    );
+    this._frustum.setFromProjectionMatrix(this._projScreenMatrix);
+  }
+
   private renderFrame(timeSec: number = performance.now() * 0.001) {
     if (this.noisePipeline && (this.ambientOcclusionEnabled || this.proceduralNoiseEnabled || this.bloomEnabled)) {
       this.noisePipeline.noisePass.uniforms.uTime.value = timeSec;
@@ -1042,9 +1114,11 @@ export class SceneManager {
 
     const cars = this.environment.town?.cars || [];
 
-    // Menu Flyover Mode: slow-moving panoramic city view with no player input
+    // Menu Flyover Mode: silky-smooth low-overhead panoramic city orbit
     if (this.isMenuCameraActive) {
-      this.menuCameraTime += delta;
+      // Clamp frame spike delta so shader compilation/GC never causes camera jump-stutter
+      const smoothDt = Math.min(delta, 0.033);
+      this.menuCameraTime += smoothDt;
       const t = this.menuCameraTime * 0.065;
       const camX = Math.sin(t) * 29 + Math.cos(t * 0.5) * 4;
       const camZ = -6 + Math.cos(t) * 24;
@@ -1054,24 +1128,54 @@ export class SceneManager {
 
       this.camera.position.set(camX, camY, camZ);
       this.camera.lookAt(lookX, 2.2, lookZ);
+      this.updateCameraFrustum();
+      this.occlusionCuller.beginFrame(this.camera.position);
 
+      // Only update moving cars on menu & distance+frustum+occlusion cull car shadows/visibility
+      const shadowCulledSq = 28 * 28;
       for (let i = 0; i < cars.length; i++) {
         const c = cars[i];
-        c.update(
-          delta,
-          this.environment.queryColliders(c.position.x, c.position.z, 6.5),
-          this.carGroundHeightFn,
-          cars,
-          this.offroadFn
-        );
-        c.setShadowsEnabled(true);
+        if (Math.abs(c.speed) > 0.05 || Math.abs(c.lateralSpeed) > 0.05 || c.damage > 0) {
+          c.update(
+            smoothDt,
+            this.environment.queryColliders(c.position.x, c.position.z, 6.5),
+            this.carGroundHeightFn,
+            cars,
+            this.offroadFn
+          );
+        }
+        const occluded = !c.isDisplayLocked && this.occlusionCuller.isEntityOccluded(c.position, Math.max(c.halfWidth, c.halfLength), 1.9);
+        if (!c.isDisplayLocked) c.group.visible = !occluded;
+        if (occluded) {
+          c.setShadowsEnabled(false);
+          continue;
+        }
+        const dx = c.position.x - lookX;
+        const dz = c.position.z - lookZ;
+        const inShadowRange = dx * dx + dz * dz <= shadowCulledSq;
+        if (inShadowRange) {
+          this._cullSphere.set(c.position, 4.2);
+          c.setShadowsEnabled(this._frustum.intersectsSphere(this._cullSphere));
+        } else {
+          c.setShadowsEnabled(false);
+        }
       }
-      this.driftEffects.update(delta, cars);
 
       this._camTargetGoal.set(0, 0, -6);
-      this.lightPool?.update(delta, this._camTargetGoal);
-      this.walkingNPCs.update(delta, this.groundHeightFn, undefined, cars, this.environment.colliders, undefined, this.colliderQueryFn);
-      this.environment.update(now * 0.001, delta, this._camTargetGoal);
+      this.lightPool?.update(smoothDt, this._camTargetGoal);
+      // Pass camera position, frustum & occlusion culler so hidden NPCs skip AI/rig animation during flyover
+      this.walkingNPCs.update(
+        smoothDt,
+        this.groundHeightFn,
+        undefined,
+        cars,
+        this.environment.colliders,
+        this.camera.position,
+        this.colliderQueryFn,
+        this._frustum,
+        this.occlusionCuller
+      );
+      this.environment.update(now * 0.001, smoothDt, this._camTargetGoal, this._frustum);
 
       this.sunLight.target.position.set(0, 0, -6);
       this.sunLight.position.copy(this.sunOffset).add(this.sunLight.target.position);
@@ -1330,6 +1434,11 @@ export class SceneManager {
         const dx = c.position.x - this.player.position.x;
         const dz = c.position.z - this.player.position.z;
         if (dx * dx + dz * dz <= 32 * 32) {
+          // Skip pushing player sideways off a car they're already standing/walking on top of!
+          const topY = c.getWalkableTopHeight(this.player.position.x, this.player.position.z);
+          if (topY !== null && this.player.position.y >= topY - 0.35) {
+            continue;
+          }
           this.combinedPlayerColliders.push(c.getCollider());
         }
       }
@@ -1338,15 +1447,13 @@ export class SceneManager {
         this.player.updateHousePose(delta);
         if (this.onNearCar) this.onNearCar(null);
       } else {
-        this.player.update(delta, this.camera, this.combinedPlayerColliders, true, this.groundHeightFn);
+        this.player.update(delta, this.camera, this.combinedPlayerColliders, true, this.groundHeightFn, cars);
         if (this.onNearCar) this.onNearCar(this.findNearestCar());
       }
       if (this.onNearHouseAction) {
-        const hx = this.player.position.x - (-11.3);
-        const hz = this.player.position.z - (-17.8);
-        const houseTarget = (this.activeHouseSeat || hx * hx + hz * hz > 24 * 24)
+        const houseTarget = this.activeHouseSeat
           ? null
-          : (this.environment.town?.house?.findNearestInteractable(this.player.position) ?? null);
+          : this.findNearestSeatOrDoor(this.player.position);
         this.onNearHouseAction(houseTarget, this.activeHouseSeat);
       }
       if (this.onNearDealershipDesk) {
@@ -1356,6 +1463,17 @@ export class SceneManager {
           Boolean(this.environment.town?.dealership?.isNearReceptionDesk(this.player.position));
         this.onNearDealershipDesk(nearDesk);
       }
+      if (this.onNearVendingMachine) {
+        const cafe = this.environment.town?.cafe;
+        const nearVend = Boolean(
+          cafe &&
+          !this.activeHouseSeat &&
+          !this.player.isDrinking &&
+          !cafe.isVendingBusy() &&
+          cafe.isNearVendingMachine(this.player.position)
+        );
+        this.onNearVendingMachine(nearVend);
+      }
     }
 
     if (this.activeCar && this.onNearHouseAction) {
@@ -1364,11 +1482,16 @@ export class SceneManager {
     if (this.activeCar && this.onNearDealershipDesk) {
       this.onNearDealershipDesk(false);
     }
+    if (this.activeCar && this.onNearVendingMachine) {
+      this.onNearVendingMachine(false);
+    }
 
     // 3. Dynamic Adaptive Camera & Spatial Chunk/Interior Streaming
     this.updateDynamicCamera(delta);
+    this.updateCameraFrustum();
+    this.occlusionCuller.beginFrame(this.camera.position);
     const focusPos = this.activeCar ? this.activeCar.position : this.player.position;
-    this.environment.update(now * 0.001, delta, focusPos);
+    this.environment.update(now * 0.001, delta, focusPos, this._frustum);
     this.volumetricLighting.update(now * 0.001, focusPos, this.camera.position);
     this.lightPool?.update(delta, focusPos);
     const ns = this.environment.npcScheduler.getStats();
@@ -1386,12 +1509,32 @@ export class SceneManager {
     );
     this.runQualityGovernor(delta);
 
-    // Distance-cull vehicle shadow casting outside the active 26m directional shadow frustum
+    // Distance + frustum + conservative occlusion culling for vehicle visibility & shadows
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
+      if (c === this.activeCar) {
+        c.group.visible = true;
+        c.setShadowsEnabled(true);
+        continue;
+      }
       const dx = c.position.x - focusPos.x;
       const dz = c.position.z - focusPos.z;
-      c.setShadowsEnabled(c === this.activeCar || (dx * dx + dz * dz) <= 26 * 26);
+      const dSq = dx * dx + dz * dz;
+      const occluded = !c.isDisplayLocked && dSq > 10 * 10 &&
+        this.occlusionCuller.isEntityOccluded(c.position, Math.max(c.halfWidth, c.halfLength), 1.9);
+      if (!c.isDisplayLocked) {
+        c.group.visible = dSq <= 125 * 125 && !occluded;
+      }
+      if (occluded) {
+        c.setShadowsEnabled(false);
+      } else if (dSq <= 14 * 14) {
+        c.setShadowsEnabled(true);
+      } else if (dSq <= 26 * 26) {
+        this._cullSphere.set(c.position, 4.2);
+        c.setShadowsEnabled(this._frustum.intersectsSphere(this._cullSphere));
+      } else {
+        c.setShadowsEnabled(false);
+      }
     }
 
     const bakeryActive = this.environment.interiorGroup.visible;
@@ -1476,7 +1619,9 @@ export class SceneManager {
         cars,
         this.environment.colliders,
         this.camera.position,
-        this.colliderQueryFn
+        this.colliderQueryFn,
+        this._frustum,
+        this.occlusionCuller
       );
     }
     this.pistolSystem.update(delta, this.onPistolReloaded ?? undefined);
@@ -1517,7 +1662,46 @@ export class SceneManager {
   }
 
   /**
-   * Executes the nearest Hawthorne Residence door toggle, sit, sleep, or stand/wake action via [E].
+   * Dispenses a chilled soda from the Corner Bite vending machine and plays the character drink animation.
+   */
+  public triggerVendingMachine(onDrinkFinished?: (flavorName: string) => void): { name: string; color: number } | null {
+    if (this.activeCar || this.activeHouseSeat || this.player.isDrinking) return null;
+    const cafe = this.environment.town?.cafe;
+    if (!cafe || !cafe.isNearVendingMachine(this.player.position)) return null;
+    const flavor = cafe.dispenseDrink();
+    if (!flavor) return null;
+
+    if (this.vendingDrinkTimeout !== null) {
+      window.clearTimeout(this.vendingDrinkTimeout);
+    }
+    // Wait briefly for the can to tumble through the push-flap chute, then raise & drink it!
+    this.vendingDrinkTimeout = window.setTimeout(() => {
+      this.vendingDrinkTimeout = null;
+      if (!this.activeCar && !this.activeHouseSeat) {
+        this.player.startDrinkCan(flavor.color, () => onDrinkFinished?.(flavor.name));
+      }
+    }, 520);
+    return flavor;
+  }
+
+  private findNearestSeatOrDoor(pos: THREE.Vector3): HouseInteractTarget | null {
+    const hx = pos.x - (-11.3);
+    const hz = pos.z - (-17.8);
+    if (hx * hx + hz * hz <= 18 * 18) {
+      const h = this.environment.town?.house?.findNearestInteractable(pos) ?? null;
+      if (h) return h;
+    }
+    const cx = pos.x - (-21.8);
+    const cz = pos.z - (-17.2);
+    if (cx * cx + cz * cz <= 14 * 14) {
+      const c = this.environment.town?.cafe?.findNearestInteractable(pos) ?? null;
+      if (c) return c;
+    }
+    return null;
+  }
+
+  /**
+   * Executes the nearest Hawthorne Residence or Corner Bite Cafe door toggle, sit, sleep, or stand/wake action via [E].
    */
   public triggerHouseInteraction(): { kind: 'door' | 'sit' | 'sleep' | 'stand' | 'wake'; label: string; isOpen?: boolean } | null {
     if (this.activeCar) return null;
@@ -1528,7 +1712,7 @@ export class SceneManager {
       this.player.exitHousePose(prev.exitPos);
       if (this.onNearHouseAction) {
         this.onNearHouseAction(
-          this.environment.town?.house?.findNearestInteractable(this.player.position) ?? null,
+          this.findNearestSeatOrDoor(this.player.position),
           null
         );
       }
@@ -1536,11 +1720,11 @@ export class SceneManager {
     }
 
     const house = this.environment.town?.house;
-    if (!house) return null;
-    const target = house.findNearestInteractable(this.player.position);
+    const target = this.findNearestSeatOrDoor(this.player.position);
     if (!target) return null;
 
     if (target.type === 'door') {
+      if (!house) return null;
       const res = house.toggleDoor(target.id);
       if (!res) return null;
       if (this.onNearHouseAction) {
@@ -1903,7 +2087,12 @@ export class SceneManager {
       this.player.position.z + this._camRight.z * shoulderShift
     );
     this._camPrevTarget.copy(this.orbitControls.target);
-    this.orbitControls.target.lerp(this._camTargetGoal, Math.min(1.0, 14.0 * delta));
+    // Rigidly lock horizontal chase-camera target to the player (matches car chase camera) so uneven
+    // frame deltas never cause character micro-jitter when viewed from behind while running.
+    // Smooth only Y for jumps/curbs and subtle shoulder shift transitions.
+    this.orbitControls.target.x = this._camTargetGoal.x;
+    this.orbitControls.target.z = this._camTargetGoal.z;
+    this.orbitControls.target.y += (this._camTargetGoal.y - this.orbitControls.target.y) * Math.min(1.0, 10.0 * delta);
     this._camDeltaTarget.copy(this.orbitControls.target).sub(this._camPrevTarget);
     this.camera.position.add(this._camDeltaTarget);
 

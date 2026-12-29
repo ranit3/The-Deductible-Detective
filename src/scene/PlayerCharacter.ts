@@ -3,6 +3,13 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { WORLD_BOUNDS } from './MountainOffroad';
 import { Textures } from './Textures';
 
+export interface ClimbableVehicle {
+  position: THREE.Vector3;
+  speed: number;
+  getWalkableTopHeight(x: number, z: number): number | null;
+  applyRoofWeight?(strength?: number): void;
+}
+
 export interface BoundingBox2D {
   minX: number;
   maxX: number;
@@ -48,6 +55,12 @@ export class PlayerCharacter {
   private clipboardGroup: THREE.Group | null = null;
   private magnifierGroup: THREE.Group | null = null;
   private pistolGroup: THREE.Group | null = null;
+  private drinkCanGroup: THREE.Group | null = null;
+  private drinkCanBodyMat: THREE.MeshStandardMaterial | null = null;
+  public isDrinking: boolean = false;
+  private drinkTimer: number = 0;
+  private readonly drinkDuration: number = 2.65;
+  private drinkOnComplete: (() => void) | null = null;
   private pistolSlideMesh: THREE.Mesh | null = null;
   private pistolMuzzleAnchor: THREE.Object3D | null = null;
   public isPistolEquipped: boolean = false;
@@ -56,6 +69,8 @@ export class PlayerCharacter {
   private pistolRecoil: number = 0;
   private pistolAimPitch: number = 0;
   private pistolAimYaw: number = 0;
+  private pistolCarryArmX: number = -0.26;
+  private pistolCarryForeX: number = -0.34;
   private aimBlend: number = 0;
   private hipFireHoldTimer: number = 0;
   private aimSwayTime: number = 0;
@@ -83,6 +98,50 @@ export class PlayerCharacter {
   private coatSwayVel: number = 0;
   private headLagY: number = 0;
   private headLagVelY: number = 0;
+  private pelvisDrop: number = 0;
+  private pelvisYaw: number = 0;
+  // Continuous procedural blend weights (eliminates hard state-switch popping!)
+  private moveBlend: number = 0;
+  private sprintBlend: number = 0;
+  private airBlend: number = 0;
+  private crouchBlend: number = 0;
+  private brakeBlend: number = 0;
+  private strafeLocalX: number = 0;
+  private strafeLocalZ: number = 1;
+  private exertion: number = 0;
+  private turnStepPhase: number = 0;
+  private turnStepBlend: number = 0;
+  private idleDuration: number = 0;
+  private autoIdleKind: 'none' | 'watch' | 'shoulders' | 'scan' = 'none';
+  private autoIdleTimer: number = 0;
+  private autoIdleCooldown: number = 4.5;
+  // Interactive Crouch, Dodge Roll & Expressive Emotes
+  public isCrouching: boolean = false;
+  public crouchSpeed: number = 2.15;
+  public isRolling: boolean = false;
+  private rollTimer: number = 0;
+  private readonly rollDuration: number = 0.58;
+  private rollCooldown: number = 0;
+  private rollDirX: number = 0;
+  private rollDirZ: number = 1;
+  private rollIsBackstep: boolean = false;
+  public activeEmote: 'none' | 'wave' | 'watch' | 'think' = 'none';
+  private emoteTimer: number = 0;
+  private emoteDuration: number = 0;
+  // GTA-style contextual Climb / Mantle / Vault parkour state
+  public isParkouring: boolean = false;
+  public parkourMode: 'none' | 'mantle' | 'vault' = 'none';
+  private parkourTimer: number = 0;
+  private parkourDuration: number = 0.48;
+  private parkourCooldown: number = 0;
+  private parkourStart = new THREE.Vector3();
+  private parkourApex = new THREE.Vector3();
+  private parkourEnd = new THREE.Vector3();
+  private parkourYaw: number = 0;
+  private parkourEndGroundY: number = 0;
+  private lastCollidersRef: BoundingBox2D[] = [];
+  private lastGroundHeightFn?: (x: number, z: number, currentY?: number) => number;
+  private lastCarsRef: ClimbableVehicle[] = [];
   private isRidingMoto: boolean = false;
   public meleeType: 'none' | 'punch_left' | 'punch_right' | 'punch_hook' | 'kick' = 'none';
   private meleeTimer: number = 0;
@@ -149,24 +208,31 @@ export class PlayerCharacter {
   private buildProceduralDetective(): THREE.Group {
     const root = new THREE.Group();
 
+    const texJacket = Textures.createTailoredJacketTexture('#33475F', '#1A2634');
+    const texJacketDark = Textures.createTailoredJacketTexture('#1E2C3D', '#0F172A');
     const texFabric = Textures.createFabricTexture(3, 3);
-    const texDenim = Textures.createDenimTexture(3, 3);
+    const texTee = Textures.createKnitTeeTexture('#E8ECF1');
+    const texDenim = Textures.createDetailedDenimTexture('#2B3E59');
     const texLeather = Textures.createLeatherTexture(2, 2);
-    const texHair = Textures.createHairTexture(3, 2);
+    const texSneaker = Textures.createSneakerUpperTexture('#26303D', '#BE123C');
+    const texSkin = Textures.createSkinTexture('#E0B18A', true);
+    const texHair = Textures.createHairTexture(4, 3);
     const texMetal = Textures.createBrushedMetalTexture(2, 2);
     const texSoleBump = Textures.createAutoTrimBumpTexture(4, 4);
+    const texBadge = Textures.createDetectiveBadgeTexture();
 
-    const matJacket = Textures.buildPBRMaterial({ color: 0x33475F, roughness: 0.76, metalness: 0.05 }, texFabric, { normalStrength: 1.5, minRough: 0.72, maxRough: 0.94 });
-    const matJacketDark = Textures.buildPBRMaterial({ color: 0x1E2C3D, roughness: 0.80, metalness: 0.06 }, texFabric, { normalStrength: 1.5, minRough: 0.76, maxRough: 0.96 });
-    const matAccent = Textures.buildPBRMaterial({ color: 0xBE123C, roughness: 0.54, metalness: 0.08 }, texFabric, { normalStrength: 1.2, minRough: 0.50, maxRough: 0.78 });
-    const matTee = Textures.buildPBRMaterial({ color: 0xE8ECF1, roughness: 0.84, metalness: 0.02 }, texFabric, { normalStrength: 1.3, minRough: 0.78, maxRough: 0.96 });
-    const matJeans = Textures.buildPBRMaterial({ color: 0x2B3E59, roughness: 0.86, metalness: 0.03 }, texDenim, { normalStrength: 1.7, minRough: 0.78, maxRough: 0.98 });
-    const matLeather = Textures.buildPBRMaterial({ color: 0x111827, roughness: 0.42, metalness: 0.14 }, texLeather, { normalStrength: 1.6, minRough: 0.36, maxRough: 0.62 });
-    const matSneakerUpper = Textures.buildPBRMaterial({ color: 0x26303D, roughness: 0.62, metalness: 0.06 }, texLeather, { normalStrength: 1.4, minRough: 0.54, maxRough: 0.82 });
-    const matSoleWhite = Textures.buildPBRMaterial({ color: 0xF1F5F9, roughness: 0.52, metalness: 0.02 }, texSoleBump, { useAlbedo: false, normalStrength: 1.0, minRough: 0.48, maxRough: 0.72 });
-    const matSoleDark = Textures.buildPBRMaterial({ color: 0x0F172A, roughness: 0.75 }, texSoleBump, { useAlbedo: false, normalStrength: 1.4, minRough: 0.68, maxRough: 0.90 });
-    const matSkin = new THREE.MeshStandardMaterial({ color: 0xDEB089, roughness: 0.56, metalness: 0.02 });
-    const matHair = Textures.buildPBRMaterial({ color: 0x221916, roughness: 0.82, metalness: 0.04 }, texHair, { normalStrength: 1.5, minRough: 0.68, maxRough: 0.92 });
+    const matJacket = Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.78, metalness: 0.04 }, texJacket, { normalStrength: 2.6, minRough: 0.68, maxRough: 0.94 });
+    const matJacketDark = Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.80, metalness: 0.05 }, texJacketDark, { normalStrength: 2.4, minRough: 0.72, maxRough: 0.96 });
+    const matAccent = Textures.buildPBRMaterial({ color: 0xBE123C, roughness: 0.54, metalness: 0.08 }, texFabric, { normalStrength: 1.4, minRough: 0.50, maxRough: 0.78 });
+    const matTee = Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.86, metalness: 0.02 }, texTee, { normalStrength: 1.7, minRough: 0.78, maxRough: 0.96 });
+    const matJeans = Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.84, metalness: 0.03 }, texDenim, { normalStrength: 2.5, minRough: 0.74, maxRough: 0.96 });
+    const matLeather = Textures.buildPBRMaterial({ color: 0x161B24, roughness: 0.44, metalness: 0.14 }, texLeather, { normalStrength: 1.9, minRough: 0.34, maxRough: 0.62 });
+    const matSneakerUpper = Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.64, metalness: 0.06 }, texSneaker, { normalStrength: 1.8, minRough: 0.54, maxRough: 0.84 });
+    const matSoleWhite = Textures.buildPBRMaterial({ color: 0xF1F5F9, roughness: 0.54, metalness: 0.02 }, texSoleBump, { useAlbedo: false, normalStrength: 1.2, minRough: 0.46, maxRough: 0.72 });
+    const matSoleDark = Textures.buildPBRMaterial({ color: 0x0F172A, roughness: 0.78 }, texSoleBump, { useAlbedo: false, normalStrength: 1.8, minRough: 0.68, maxRough: 0.92 });
+    const matSkin = Textures.buildPBRMaterial({ color: 0xFFFFFF, roughness: 0.58, metalness: 0.02 }, texSkin, { normalStrength: 0.85, minRough: 0.48, maxRough: 0.70 });
+    const matHair = Textures.buildPBRMaterial({ color: 0x261B17, roughness: 0.80, metalness: 0.05 }, texHair, { normalStrength: 2.2, minRough: 0.64, maxRough: 0.92 });
+    const matBadge = new THREE.MeshStandardMaterial({ map: texBadge ?? undefined, color: 0xFFFFFF, roughness: 0.24, metalness: 0.88, transparent: true });
     const matMetal = Textures.buildPBRMaterial({ color: 0x94A3B8, roughness: 0.25, metalness: 0.85 }, texMetal, { normalStrength: 0.9, minRough: 0.18, maxRough: 0.38 });
     const matGlasses = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.22, metalness: 0.68 });
     const matBrass = Textures.buildPBRMaterial({ color: 0xD97706, roughness: 0.28, metalness: 0.82 }, texMetal, { normalStrength: 0.9, minRough: 0.20, maxRough: 0.42 });
@@ -290,24 +356,39 @@ export class PlayerCharacter {
       this.torsoPivot!.add(btn);
     });
 
-    // Dynamic Hinged Rear/Side Jacket Tails (simulated with 2nd-order damped spring physics!)
-    const buildCoatFlap = (sideSign: -1 | 1): THREE.Group => {
-      const pivot = new THREE.Group();
-      pivot.position.set(sideSign * 0.072, -0.030, -0.088);
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.128, 0.165, 0.018), matJacket);
-      panel.position.set(0, -0.082, -0.006);
-      panel.rotation.y = sideSign * 0.18;
-      panel.castShadow = true;
-      pivot.add(panel);
-      const hemTrim = new THREE.Mesh(new THREE.BoxGeometry(0.130, 0.014, 0.020), matJacketDark);
-      hemTrim.position.set(0, -0.158, -0.006);
-      hemTrim.rotation.y = sideSign * 0.18;
-      pivot.add(hemTrim);
-      return pivot;
-    };
-    this.coatFlapL = buildCoatFlap(-1);
-    this.coatFlapR = buildCoatFlap(1);
-    this.torsoPivot.add(this.coatFlapL, this.coatFlapR);
+    // Seamless curved hem binding trim, center-back vent seam & tailored rear waist darts
+    // (replaces the old boxy hinged flap slabs that poked out behind the jacket/stool!)
+    const hemBandGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.145, -0.158),
+      new THREE.Vector2(0.147, -0.146),
+      new THREE.Vector2(0.144, -0.136)
+    ], 22, 0.29, Math.PI * 2 - 0.58);
+    hemBandGeo.scale(1.032, 1.0, 0.674);
+    const hemBandMat = matJacketDark.clone();
+    hemBandMat.side = THREE.DoubleSide;
+    const hemBand = new THREE.Mesh(hemBandGeo, hemBandMat);
+    this.torsoPivot.add(hemBand);
+
+    // Flush rear center seam & vent stitch accent
+    const backVentSeam = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.145, 0.008), matJacketDark);
+    backVentSeam.position.set(0, -0.082, -0.097);
+    this.torsoPivot.add(backVentSeam);
+    const ventRivet = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.008, 8), matBrass);
+    ventRivet.rotation.x = Math.PI / 2;
+    ventRivet.position.set(0, -0.018, -0.102);
+    this.torsoPivot.add(ventRivet);
+
+    // Tailored vertical rear princess darts hugging the sculpted wool shell
+    ([-0.068, 0.068] as const).forEach((dx) => {
+      const dart = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.28, 0.007), matJacketDark);
+      dart.position.set(dx, 0.105, -0.094);
+      dart.rotation.y = dx > 0 ? -0.35 : 0.35;
+      dart.rotation.z = dx > 0 ? -0.05 : 0.05;
+      this.torsoPivot!.add(dart);
+    });
+
+    this.coatFlapL = null;
+    this.coatFlapR = null;
 
     // Belt loops & rear jeans patch pocket details on pelvis bridge
     ([-0.095, -0.042, 0.042, 0.095] as const).forEach((lx) => {
@@ -348,6 +429,15 @@ export class PlayerCharacter {
     const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.032, 0.014), matMetal);
     buckle.position.set(0, -0.018, 0.088);
     this.torsoPivot.add(buckle);
+
+    // Gold Investigator Shield Badge clipped cleanly on left belt hip!
+    const badgeBack = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.042, 0.008), matLeather);
+    badgeBack.position.set(-0.088, -0.032, 0.072);
+    badgeBack.rotation.y = 0.65;
+    const badgeFace = new THREE.Mesh(new THREE.PlaneGeometry(0.034, 0.038), matBadge);
+    badgeFace.position.set(-0.092, -0.032, 0.077);
+    badgeFace.rotation.y = 0.65;
+    this.torsoPivot.add(badgeBack, badgeFace);
 
     // --- 2. Sculpted Head, Expressive Face, Layered Hair & Sleek Half-Rim Glasses ---
     const headGroup = new THREE.Group();
@@ -476,77 +566,126 @@ export class PlayerCharacter {
     hairBack.position.set(0, 0.106, -0.016);
     headGroup.add(hairBack);
 
-    // Sleek modern swept-back top wave + layered volume strands (natural, never helmet-like)
-    const hairWave = new THREE.Mesh(new THREE.SphereGeometry(0.072, 16, 10), matHair);
-    hairWave.scale.set(1.12, 0.42, 1.18);
-    hairWave.position.set(0.002, 0.172, 0.012);
+    // Sleek modern swept-back multi-lock layered hair (organic tapered strands catching directional highlights)
+    const hairWave = new THREE.Mesh(new THREE.SphereGeometry(0.074, 18, 12), matHair);
+    hairWave.scale.set(1.12, 0.44, 1.20);
+    hairWave.position.set(0.002, 0.172, 0.010);
     hairWave.rotation.set(-0.10, 0.06, -0.04);
     hairWave.castShadow = true;
     headGroup.add(hairWave);
 
-    [-0.036, 0.0, 0.034].forEach((hx, idx) => {
-      const lock = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.068, 4, 8), matHair);
-      lock.rotation.set(Math.PI * 0.46, idx === 1 ? -0.08 : 0.10 * (idx === 0 ? -1 : 1), 0);
-      lock.position.set(hx, 0.180 + (idx === 1 ? 0.006 : 0), 0.018);
+    [
+      [-0.052, 0.168, 0.012, 0.42, -0.22, 0.054, 0.011],
+      [-0.034, 0.180, 0.018, 0.46, -0.10, 0.068, 0.014],
+      [-0.012, 0.187, 0.022, 0.48, -0.04, 0.074, 0.015],
+      [0.012, 0.186, 0.021, 0.47, 0.05, 0.072, 0.014],
+      [0.034, 0.179, 0.017, 0.45, 0.12, 0.066, 0.013],
+      [0.052, 0.167, 0.010, 0.42, 0.22, 0.052, 0.011],
+      [0.0, 0.156, -0.055, 0.18, 0.0, 0.046, 0.015]
+    ].forEach(([hx, hy, hz, rx, ry, len, rad]) => {
+      const lock = new THREE.Mesh(new THREE.CapsuleGeometry(rad, len, 4, 8), matHair);
+      lock.rotation.set(Math.PI * rx, ry, 0);
+      lock.position.set(hx, hy, hz);
+      lock.castShadow = true;
       headGroup.add(lock);
     });
 
     // Neat tapered sideburns seamlessly joining hairCap & hairBack behind temples
     ([-0.078, 0.078] as const).forEach((sx) => {
-      const sideburn = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.046, 0.030), matHair);
+      const sideburn = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.048, 0.030), matHair);
       sideburn.position.set(sx, 0.098, 0.002);
       headGroup.add(sideburn);
     });
 
     this.torsoPivot.add(headGroup);
 
-    // Helper: sculpted human hand (palm + thumb + curled finger wedge)
+    // Helper: sculpted anatomical multi-finger hand (contoured palm + 4 tapered curled fingers + thumb!)
     const buildHand = (sideSign: -1 | 1): THREE.Mesh => {
-      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.062, 0.026), matSkin);
+      const palm = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), matSkin);
+      palm.scale.set(0.86, 1.24, 0.56);
       palm.castShadow = true;
-      const fingers = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.038, 0.020), matSkin);
-      fingers.position.set(0, -0.040, 0.008);
-      fingers.rotation.x = 0.28;
-      palm.add(fingers);
-      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.024, 4, 6), matSkin);
-      thumb.position.set(-sideSign * 0.024, -0.006, 0.014);
-      thumb.rotation.set(0.35, 0, sideSign * 0.45);
+
+      // 4 individual tapered articulated fingers with slight natural curl
+      const fSpecs: Array<[number, number, number]> = [
+        [-0.014, 0.032, 0.0055],
+        [-0.0045, 0.038, 0.0058],
+        [0.005, 0.035, 0.0056],
+        [0.014, 0.027, 0.0048]
+      ];
+      for (const [fx, fLen, fRad] of fSpecs) {
+        const finger = new THREE.Mesh(new THREE.CapsuleGeometry(fRad, fLen, 3, 6), matSkin);
+        finger.position.set(fx * sideSign, -0.024 - fLen * 0.42, 0.005);
+        finger.rotation.x = 0.24;
+        palm.add(finger);
+      }
+
+      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.0075, 0.022, 4, 6), matSkin);
+      thumb.position.set(-sideSign * 0.024, -0.004, 0.013);
+      thumb.rotation.set(0.38, 0, sideSign * 0.48);
       palm.add(thumb);
       return palm;
     };
 
-    // --- 3. Seamless Jointed Arms (Deltoid cap -> tapered sleeve -> rounded elbow -> cuff -> sculpted hand) ---
+    // --- 3. Sculpted Anatomical Arms (LatheGeometry bicep/tricep + muscular forearm + double cuff + multi-finger hand) ---
+    const upperArmGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.041, -0.205), // elbow taper
+      new THREE.Vector2(0.043, -0.155),
+      new THREE.Vector2(0.049, -0.095), // bicep / tricep fullness
+      new THREE.Vector2(0.052, -0.035), // upper deltoid swell
+      new THREE.Vector2(0.046, 0.005)
+    ], 16);
+    upperArmGeo.scale(0.96, 1.0, 1.06);
+
+    const forearmGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.029, -0.178), // wrist taper
+      new THREE.Vector2(0.033, -0.132),
+      new THREE.Vector2(0.040, -0.072), // muscular upper forearm bulge
+      new THREE.Vector2(0.042, -0.022),
+      new THREE.Vector2(0.039, 0.008)
+    ], 16);
+    forearmGeo.scale(0.96, 1.0, 1.05);
+
     const buildArm = (sideSign: -1 | 1): { arm: THREE.Group; forearm: THREE.Group; hand: THREE.Mesh } => {
       const arm = new THREE.Group();
       arm.rotation.order = 'YXZ';
       arm.position.set(sideSign * 0.172, 0.295, -0.004);
 
-      const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.053, 12, 10), matJacket);
+      const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.053, 14, 12), matJacket);
       deltoid.scale.set(1.02, 1.08, 0.96);
       deltoid.castShadow = true;
       arm.add(deltoid);
 
-      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.041, 0.205, 12), matJacket);
-      upper.position.y = -0.105;
+      const upper = new THREE.Mesh(upperArmGeo, matJacket);
       upper.castShadow = true;
       arm.add(upper);
 
       const forearm = new THREE.Group();
       forearm.position.set(0, -0.205, 0);
 
-      // Seamless elbow sphere prevents pinched marionette dent when bending
-      const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(0.041, 10, 8), matJacket);
+      // Seamless rounded elbow + subtle suede elbow patch seam!
+      const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(0.042, 12, 10), matJacket);
       elbowCap.castShadow = true;
       forearm.add(elbowCap);
+      const elbowPatch = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), matJacketDark);
+      elbowPatch.scale.set(0.92, 1.25, 0.42);
+      elbowPatch.position.set(0, -0.022, -0.028);
+      forearm.add(elbowPatch);
 
-      const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.039, 0.031, 0.175, 12), matJacket);
-      lower.position.y = -0.088;
+      const lower = new THREE.Mesh(forearmGeo, matJacket);
       lower.castShadow = true;
       forearm.add(lower);
 
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.029, 0.028, 12), matJacketDark);
-      cuff.position.y = -0.175;
+      // Tailored sleeve cuff band + brass cuff button + crisp inner shirt cuff!
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.030, 0.028, 14), matJacketDark);
+      cuff.position.y = -0.170;
       forearm.add(cuff);
+      const cuffBtn = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.008, 8), matBrass);
+      cuffBtn.rotation.z = Math.PI / 2;
+      cuffBtn.position.set(sideSign * 0.032, -0.168, -0.008);
+      forearm.add(cuffBtn);
+      const innerCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.026, 0.014, 12), matTee);
+      innerCuff.position.y = -0.186;
+      forearm.add(innerCuff);
 
       // Brushed silver wristwatch on left wrist
       if (sideSign === -1) {
@@ -554,14 +693,14 @@ export class PlayerCharacter {
         watchBand.rotation.x = Math.PI / 2;
         watchBand.position.y = -0.194;
         forearm.add(watchBand);
-        const watchFace = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.008, 10), matMetal);
+        const watchFace = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.008, 12), matMetal);
         watchFace.rotation.z = Math.PI / 2;
         watchFace.position.set(-0.026, -0.194, 0.004);
         forearm.add(watchFace);
       }
 
       const hand = buildHand(sideSign);
-      hand.position.set(0, -0.215, 0);
+      hand.position.set(0, -0.214, 0);
       forearm.add(hand);
 
       arm.add(forearm);
@@ -625,78 +764,142 @@ export class PlayerCharacter {
     this.pistolGroup.rotation.set(Math.PI * 0.5, 0, 0);
     this.pistolGroup.visible = false;
     this.rightForearmPivot.add(this.pistolGroup);
+
+    // Detailed 3D Soda Can Prop (shown when buying & drinking from Corner Bite vending machine)
+    const canGroup = new THREE.Group();
+    const canBodyMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.22, metalness: 0.54 });
+    const canMetalMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.20, metalness: 0.88 });
+    const canStripeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.15 });
+    const canBody = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.118, 12), canBodyMat);
+    const canStripe = new THREE.Mesh(new THREE.CylinderGeometry(0.0326, 0.0326, 0.024, 12), canStripeMat);
+    canStripe.position.y = 0.01;
+    const canTop = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.015, 12), canMetalMat);
+    canTop.position.y = 0.066;
+    const canBot = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.028, 0.014, 12), canMetalMat);
+    canBot.position.y = -0.066;
+    const pullTab = new THREE.Mesh(new THREE.TorusGeometry(0.008, 0.0022, 6, 10), canMetalMat);
+    pullTab.rotation.x = Math.PI / 2;
+    pullTab.position.set(0.006, 0.075, 0.005);
+    canGroup.add(canBody, canStripe, canTop, canBot, pullTab);
+    canGroup.position.set(0.01, -0.225, 0.045);
+    canGroup.rotation.set(Math.PI * 0.5, 0, 0);
+    canGroup.visible = false;
+    this.rightForearmPivot.add(canGroup);
+    this.drinkCanGroup = canGroup;
+    this.drinkCanBodyMat = canBodyMat;
+
     this.torsoPivot.add(this.rightArmPivot);
 
     root.add(this.torsoPivot);
 
-    // --- 4. Seamless Jointed Legs (Hip cap -> tapered jeans -> knee cap -> calf -> articulated ankle -> sneakers) ---
+    // --- 4. Sculpted Anatomical Legs (LatheGeometry quad/calf curves + selvedge cuffs + ExtrudeGeometry sneakers!) ---
+    const thighGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.052, -0.31),  // knee joint entry
+      new THREE.Vector2(0.057, -0.22),
+      new THREE.Vector2(0.066, -0.12),  // muscular quad/hamstring curve
+      new THREE.Vector2(0.070, -0.04),  // upper thigh fullness
+      new THREE.Vector2(0.065, 0.01)
+    ], 16);
+    thighGeo.scale(0.95, 1.0, 1.06);
+
+    const calfGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.039, -0.275), // ankle taper above cuff
+      new THREE.Vector2(0.044, -0.205),
+      new THREE.Vector2(0.053, -0.115), // sculpted gastrocnemius calf bulge
+      new THREE.Vector2(0.055, -0.055),
+      new THREE.Vector2(0.052, 0.006)
+    ], 16);
+    calfGeo.scale(0.94, 1.0, 1.08);
+
+    // Aerodynamic low-top sneaker side silhouette extruded cleanly (true vamp slope, tongue & heel collar!)
+    const sneakerShape = new THREE.Shape();
+    sneakerShape.moveTo(-0.075, -0.014);
+    sneakerShape.lineTo(0.088, -0.014);
+    sneakerShape.quadraticCurveTo(0.104, -0.006, 0.095, 0.010);  // rounded toe curve
+    sneakerShape.quadraticCurveTo(0.058, 0.022, 0.025, 0.044);   // sloped vamp + tongue rise
+    sneakerShape.lineTo(0.005, 0.048);                           // tongue crest
+    sneakerShape.quadraticCurveTo(-0.025, 0.028, -0.056, 0.034); // dipped ankle collar
+    sneakerShape.quadraticCurveTo(-0.076, 0.038, -0.078, 0.012); // sculpted heel counter
+    sneakerShape.closePath();
+    const sneakerUpperGeo = new THREE.ExtrudeGeometry(sneakerShape, {
+      depth: 0.068,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.005,
+      bevelSegments: 2
+    });
+    sneakerUpperGeo.translate(0, 0, -0.034);
+    sneakerUpperGeo.rotateY(-Math.PI / 2); // Align profile nose toward +Z forward!
+
     const buildLeg = (xOffset: number, toeOut: number): { hip: THREE.Group; shin: THREE.Group; ankle: THREE.Group } => {
       const hip = new THREE.Group();
       hip.position.set(xOffset, 0.65, 0);
       hip.rotation.y = toeOut;
 
-      const hipCap = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 10), matJeans);
+      const hipCap = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 12), matJeans);
       hipCap.castShadow = true;
       hip.add(hipCap);
 
-      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.054, 0.30, 14), matJeans);
-      thigh.position.y = -0.155;
+      const thigh = new THREE.Mesh(thighGeo, matJeans);
       thigh.castShadow = true;
       hip.add(thigh);
 
       const shin = new THREE.Group();
       shin.position.set(0, -0.31, 0);
 
-      // Rounded knee cap prevents pinched wooden-toy notch when bending knee
-      const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.054, 12, 10), matJeans);
+      // Rounded knee cap + subtle front knee fold seam
+      const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.054, 14, 12), matJeans);
       kneeCap.castShadow = true;
       shin.add(kneeCap);
 
-      const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.042, 0.275, 14), matJeans);
-      calf.position.y = -0.14;
+      const calf = new THREE.Mesh(calfGeo, matJeans);
       calf.castShadow = true;
       shin.add(calf);
 
-      // Turned-up jean hem cuff above shoe collar
-      const jeanCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.026, 12), matJacketDark);
+      // Turned-up selvedge jean cuff + contrast amber stitch ring
+      const jeanCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.046, 0.026, 14), matJacketDark);
       jeanCuff.position.y = -0.270;
       shin.add(jeanCuff);
+      const cuffStitch = new THREE.Mesh(new THREE.TorusGeometry(0.0465, 0.0025, 4, 16), matBrass);
+      cuffStitch.rotation.x = Math.PI / 2;
+      cuffStitch.position.y = -0.262;
+      shin.add(cuffStitch);
 
       // Articulated Ankle Pivot for true heel-strike / flat-foot / toe-off roll physics
       const ankle = new THREE.Group();
       ankle.position.set(0, -0.305, 0);
 
-      // Modern two-tone low-top sneaker (charcoal upper + crisp laces + side stripe + heel pull + white midsole)
+      // Sculpted aerodynamic two-tone low-top sneaker
       const shoeGroup = new THREE.Group();
       shoeGroup.position.set(0, 0, 0.026);
-      const upper = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.048, 0.145), matSneakerUpper);
-      upper.position.set(0, 0.008, 0);
+      const upper = new THREE.Mesh(sneakerUpperGeo, matSneakerUpper);
       upper.castShadow = true;
       shoeGroup.add(upper);
-      const toeCap = new THREE.Mesh(new THREE.SphereGeometry(0.039, 10, 8), matSneakerUpper);
-      toeCap.scale.set(1.0, 0.62, 1.05);
-      toeCap.position.set(0, 0.002, 0.070);
-      shoeGroup.add(toeCap);
-      const heelTab = new THREE.Mesh(new THREE.BoxGeometry(0.020, 0.026, 0.014), matAccent);
-      heelTab.position.set(0, 0.024, -0.072);
+
+      const heelTab = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.030, 0.014), matAccent);
+      heelTab.position.set(0, 0.026, -0.072);
       shoeGroup.add(heelTab);
-      [-0.040, 0.040].forEach((sx) => {
-        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.010, 0.095), matSoleWhite);
-        stripe.position.set(sx, 0.005, 0.006);
-        stripe.rotation.x = 0.08;
+
+      [-0.042, 0.042].forEach((sx) => {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.011, 0.095), matSoleWhite);
+        stripe.position.set(sx, 0.008, 0.008);
+        stripe.rotation.x = 0.14;
         shoeGroup.add(stripe);
       });
-      [0.015, 0.032, 0.049].forEach((lz) => {
+
+      // 4 crisp lace crossovers + tiny eyelet dots
+      [0.014, 0.028, 0.042, 0.056].forEach((lz, li) => {
         const lace = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.006, 0.007), matSoleWhite);
-        lace.position.set(0, 0.033, lz);
+        lace.position.set(0, 0.038 - li * 0.004, lz);
         shoeGroup.add(lace);
       });
-      const midsole = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.022, 0.180), matSoleWhite);
-      midsole.position.set(0, -0.022, 0.015);
+
+      const midsole = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.020, 0.178), matSoleWhite);
+      midsole.position.set(0, -0.024, 0.012);
       midsole.castShadow = true;
       shoeGroup.add(midsole);
-      const outsole = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.010, 0.182), matSoleDark);
-      outsole.position.set(0, -0.035, 0.015);
+      const outsole = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.010, 0.180), matSoleDark);
+      outsole.position.set(0, -0.036, 0.012);
       shoeGroup.add(outsole);
 
       ankle.add(shoeGroup);
@@ -731,10 +934,194 @@ export class PlayerCharacter {
   }
 
   public jump() {
+    if (this.isParkouring || this.isRidingMoto || this.housePoseMode !== 'none') return;
+    // Try contextual GTA vault (fence/railing/balcony) or mantle (car/short wall/ledge) first!
+    if (this.tryParkour(this.lastCollidersRef, this.lastGroundHeightFn, this.lastCarsRef)) {
+      return;
+    }
     this.jumpBufferTimer = 0.12;
     if (this.isGrounded || this.coyoteTimer > 0) {
       this.executeJump();
     }
+  }
+
+  /**
+   * GTA-style contextual Parkour Detector:
+   *  - Priority 1: Climb / Mantle up onto reachable parked/slow cars (hood, trunk, roof!)
+   *  - Priority 2: Vault smoothly over thin fences, porch railings & 2nd-floor balcony railings
+   *  - Priority 3: Mantle / Climb up onto short solid walls & ledges (0.45 m .. 2.20 m)
+   */
+  public tryParkour(
+    colliders: BoundingBox2D[] = this.lastCollidersRef,
+    getGroundHeight?: (x: number, z: number, currentY?: number) => number,
+    cars: ClimbableVehicle[] = this.lastCarsRef
+  ): boolean {
+    if (this.isParkouring || this.parkourCooldown > 0 || this.isRidingMoto || this.housePoseMode !== 'none' || this.isRolling) {
+      return false;
+    }
+
+    // Use input direction if moving, otherwise character's facing forward direction
+    const fwd = this.getForwardDirection();
+    let dirX = fwd.x;
+    let dirZ = fwd.z;
+    const speed = Math.hypot(this.velX, this.velZ);
+    if (speed > 0.35) {
+      dirX = this.velX / speed;
+      dirZ = this.velZ / speed;
+    }
+    const dirLen = Math.hypot(dirX, dirZ) || 1;
+    dirX /= dirLen;
+    dirZ /= dirLen;
+    const px = this.position.x;
+    const py = this.position.y;
+    const pz = this.position.z;
+    const yaw = Math.atan2(dirX, dirZ);
+
+    // 1. Check reachable parked/slow cars first (hood / side / roof mantle!)
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i];
+      if (Math.abs(car.speed) >= 3.5) continue;
+      const dxC = car.position.x - px;
+      const dzC = car.position.z - pz;
+      if (dxC * dxC + dzC * dzC > 5.0 * 5.0) continue;
+
+      for (const dist of [0.55, 0.85, 1.15]) {
+        const tx = px + dirX * dist;
+        const tz = pz + dirZ * dist;
+        const topY = car.getWalkableTopHeight(tx, tz);
+        if (topY === null) continue;
+        const rise = topY - py;
+        if (rise >= 0.35 && rise <= 2.25) {
+          this.startParkour('mantle', px, py, pz, tx + dirX * 0.22, topY, tz + dirZ * 0.22, yaw, 0.50);
+          car.applyRoofWeight?.(1.1);
+          return true;
+        }
+      }
+    }
+
+    // 2. Check nearby thin fences / railings (Vault!) and short solid walls / ledges (Mantle!)
+    let bestVault: { box: BoundingBox2D; hitX: number; hitZ: number; topY: number; landX: number; landZ: number; landY: number; dist: number } | null = null;
+    let bestMantle: { box: BoundingBox2D; hitX: number; hitZ: number; topY: number; landX: number; landZ: number; dist: number } | null = null;
+
+    for (let i = 0; i < colliders.length; i++) {
+      const b = colliders[i];
+      if (b.maxY === undefined) continue;
+      if (b.minY !== undefined && py < b.minY - 0.15) continue;
+      const rise = b.maxY - py;
+      if (rise < 0.42 || rise > 2.22) continue;
+
+      // Probe along facing ray for first intersection with expanded obstacle box
+      for (const dist of [0.35, 0.60, 0.88, 1.12]) {
+        const hx = px + dirX * dist;
+        const hz = pz + dirZ * dist;
+        if (hx < b.minX - 0.14 || hx > b.maxX + 0.14 || hz < b.minZ - 0.14 || hz > b.maxZ + 0.14) continue;
+
+        // Measure obstacle thickness strictly along our approach axis
+        const boxW = b.maxX - b.minX;
+        const boxD = b.maxZ - b.minZ;
+        const thickness = Math.abs(dirX) >= Math.abs(dirZ) ? boxW : boxD;
+
+        if (thickness <= 0.68 && rise <= 1.68) {
+          // Thin fence / porch railing / 2nd-floor balcony railing -> GTA Vault!
+          const farSpan = thickness + 0.72;
+          const lx = hx + dirX * farSpan;
+          const lz = hz + dirZ * farSpan;
+          // Ensure landing spot isn't blocked inside another solid tall wall
+          let blocked = false;
+          for (let j = 0; j < colliders.length; j++) {
+            if (j === i) continue;
+            const o = colliders[j];
+            if (o.minY !== undefined && py < o.minY) continue;
+            if (o.maxY !== undefined && o.maxY < py + 0.8) continue;
+            if (lx > o.minX - 0.22 && lx < o.maxX + 0.22 && lz > o.minZ - 0.22 && lz < o.maxZ + 0.22) {
+              blocked = true;
+              break;
+            }
+          }
+          if (!blocked && (!bestVault || dist < bestVault.dist)) {
+            const landY = getGroundHeight ? getGroundHeight(lx, lz, b.maxY + 0.1) : py;
+            bestVault = { box: b, hitX: hx, hitZ: hz, topY: b.maxY, landX: lx, landZ: lz, landY, dist };
+          }
+        } else if (thickness > 0.68 && rise <= 2.22) {
+          // Wide solid short wall / retaining ledge -> GTA Climb-Up Mantle!
+          // Skip full-height car collider boxes (cars are handled precisely in step 1 above!)
+          let isCarApprox = false;
+          for (let k = 0; k < cars.length; k++) {
+            const c = cars[k];
+            if (Math.abs(hx - c.position.x) < 2.6 && Math.abs(hz - c.position.z) < 2.6) {
+              isCarApprox = true;
+              break;
+            }
+          }
+          if (isCarApprox) break;
+          const lx = hx + dirX * 0.48;
+          const lz = hz + dirZ * 0.48;
+          if (!bestMantle || dist < bestMantle.dist) {
+            bestMantle = { box: b, hitX: hx, hitZ: hz, topY: b.maxY, landX: lx, landZ: lz, dist };
+          }
+        }
+        break;
+      }
+    }
+
+    if (bestVault) {
+      // Clear railing smoothly (clamp drop if vaulting off a 2nd-floor balcony!)
+      this.startParkour(
+        'vault',
+        px, py, pz,
+        bestVault.landX, bestVault.landY, bestVault.landZ,
+        yaw,
+        Math.min(0.56, 0.42 + Math.max(0, bestVault.topY - py) * 0.08),
+        Math.max(bestVault.topY + 0.24, Math.max(py, bestVault.landY) + 0.35)
+      );
+      return true;
+    }
+
+    if (bestMantle) {
+      this.startParkour(
+        'mantle',
+        px, py, pz,
+        bestMantle.landX, bestMantle.topY, bestMantle.landZ,
+        yaw,
+        0.46 + Math.max(0, bestMantle.topY - py) * 0.08
+      );
+      return true;
+    }
+
+    return false;
+  }
+
+  private startParkour(
+    mode: 'mantle' | 'vault',
+    sx: number, sy: number, sz: number,
+    ex: number, ey: number, ez: number,
+    yaw: number,
+    duration: number,
+    apexOverrideY?: number
+  ): void {
+    this.isParkouring = true;
+    this.parkourMode = mode;
+    this.parkourDuration = Math.max(0.36, Math.min(0.68, duration));
+    this.parkourTimer = this.parkourDuration;
+    this.parkourStart.set(sx, sy, sz);
+    this.parkourEnd.set(ex, ey, ez);
+    this.parkourEndGroundY = ey;
+    const apexY = apexOverrideY ?? (Math.max(sy, ey) + 0.28);
+    this.parkourApex.set(
+      (sx + ex) * 0.5,
+      apexY,
+      (sz + ez) * 0.5
+    );
+    this.parkourYaw = yaw;
+    this.velX = 0;
+    this.velZ = 0;
+    this.verticalVelocity = 0;
+    this.isGrounded = false;
+    this.isCrouching = false;
+    this.isRolling = false;
+    this.activeEmote = 'none';
+    this.emoteTimer = 0;
+    this.coatPitchVel += mode === 'vault' ? 4.5 : 3.2;
   }
 
   private executeJump() {
@@ -765,6 +1152,22 @@ export class PlayerCharacter {
             this.jump();
           }
           this.keys.space = true;
+          break;
+        case 'KeyZ':
+        case 'ControlLeft':
+          if (!e.repeat) this.toggleCrouch();
+          break;
+        case 'KeyB':
+          if (!e.repeat) this.triggerDodgeRoll();
+          break;
+        case 'Digit1':
+          if (!e.repeat) this.triggerEmote('wave');
+          break;
+        case 'Digit2':
+          if (!e.repeat) this.triggerEmote('watch');
+          break;
+        case 'Digit3':
+          if (!e.repeat) this.triggerEmote('think');
           break;
       }
     });
@@ -918,11 +1321,101 @@ export class PlayerCharacter {
     camera: THREE.Camera,
     colliders: BoundingBox2D[] = [],
     canMove: boolean = true,
-    getGroundHeight?: (x: number, z: number, currentY?: number) => number
+    getGroundHeight?: (x: number, z: number, currentY?: number) => number,
+    cars: ClimbableVehicle[] = []
   ): THREE.Vector3 {
     const dt = Math.min(delta, 0.1);
     this._prevPos.copy(this.position);
     this.idleCycle += dt;
+    this.lastCollidersRef = colliders;
+    this.lastGroundHeightFn = getGroundHeight;
+    this.lastCarsRef = cars;
+    this.parkourCooldown = Math.max(0, this.parkourCooldown - dt);
+
+    // Active GTA Vault / Mantle Animation Update
+    if (this.isParkouring) {
+      this.parkourTimer = Math.max(0, this.parkourTimer - dt);
+      const p = 1 - this.parkourTimer / Math.max(0.01, this.parkourDuration);
+      const ease = p * p * (3 - 2 * p);
+
+      // Quadratic Bezier arc from start -> apex over ledge/rail -> end landing surface!
+      const oneMinus = 1 - ease;
+      const bx = oneMinus * oneMinus * this.parkourStart.x + 2 * oneMinus * ease * this.parkourApex.x + ease * ease * this.parkourEnd.x;
+      const by = oneMinus * oneMinus * this.parkourStart.y + 2 * oneMinus * ease * this.parkourApex.y + ease * ease * this.parkourEnd.y;
+      const bz = oneMinus * oneMinus * this.parkourStart.z + 2 * oneMinus * ease * this.parkourApex.z + ease * ease * this.parkourEnd.z;
+
+      this.position.set(bx, by, bz);
+      this.group.position.copy(this.position);
+      this.targetRotation.setFromAxisAngle(this.upVector, this.parkourYaw);
+      this.group.quaternion.slerp(this.targetRotation, Math.min(1.0, 20.0 * dt));
+
+      if (this.proceduralRoot.visible) {
+        const arc = Math.sin(p * Math.PI);
+        if (this.parkourMode === 'vault') {
+          // Crisp one-handed GTA fence/railing vault: legs sweep sideways cleanly over the rail!
+          this.proceduralRoot.position.set(0, 0.08 * arc, 0);
+          this.proceduralRoot.rotation.set(0.28 * arc, 0, -0.44 * arc);
+          if (this.torsoPivot) {
+            this.torsoPivot.position.y = 0.72;
+            this.torsoPivot.rotation.set(0.42 * arc, -0.26 * arc, 0.22 * arc);
+          }
+          if (this.headGroup) this.headGroup.rotation.set(-0.26 * arc, 0.14 * arc, 0);
+          if (this.leftLegPivot) this.leftLegPivot.rotation.set(-1.12 * arc, 0, -0.48 * arc);
+          if (this.rightLegPivot) this.rightLegPivot.rotation.set(-0.78 * arc, 0, -0.62 * arc);
+          if (this.leftShinPivot) this.leftShinPivot.rotation.x = 1.38 * arc;
+          if (this.rightShinPivot) this.rightShinPivot.rotation.x = 1.12 * arc;
+          if (this.leftArmPivot) this.leftArmPivot.rotation.set(-1.25 * arc, 0, -0.18 * arc);
+          if (this.rightArmPivot) this.rightArmPivot.rotation.set(0.42 * arc, 0, 0.45 * arc);
+          if (this.leftForearmPivot) this.leftForearmPivot.rotation.x = -0.25 * arc;
+          if (this.rightForearmPivot) this.rightForearmPivot.rotation.x = -0.65 * arc;
+        } else {
+          // Athletic 3-phase GTA Mantle / Climb-Up onto Car Hood/Roof or Short Wall:
+          // 0..0.32 grab & tuck -> 0.32..0.72 heave chest & drive lead knee -> 0.72..1.0 stand up!
+          const grab = p < 0.35 ? Math.sin((p / 0.35) * Math.PI * 0.5) : Math.max(0, 1 - (p - 0.35) / 0.45);
+          const heave = p > 0.25 ? Math.sin(Math.min(1, (p - 0.25) / 0.55) * Math.PI) : 0;
+          this.proceduralRoot.position.set(0, -0.10 * grab, 0);
+          this.proceduralRoot.rotation.set(0, 0, 0);
+          if (this.torsoPivot) {
+            this.torsoPivot.position.y = 0.72 - 0.04 * grab;
+            this.torsoPivot.rotation.set(0.48 * heave + 0.22 * grab, 0, 0);
+          }
+          if (this.headGroup) this.headGroup.rotation.set(-0.34 * (heave + grab * 0.6), 0, 0);
+          if (this.leftLegPivot) this.leftLegPivot.rotation.set(-1.18 * heave - 0.38 * grab, 0, -0.10);
+          if (this.rightLegPivot) this.rightLegPivot.rotation.set(-0.38 * heave - 0.22 * grab, 0, 0.10);
+          if (this.leftShinPivot) this.leftShinPivot.rotation.x = 1.48 * heave + 0.68 * grab;
+          if (this.rightShinPivot) this.rightShinPivot.rotation.x = 0.72 * heave + 0.58 * grab;
+          if (this.leftArmPivot) this.leftArmPivot.rotation.set(-1.95 * grab - 0.85 * heave, 0, -0.18);
+          if (this.rightArmPivot) this.rightArmPivot.rotation.set(-1.95 * grab - 0.85 * heave, 0, 0.18);
+          if (this.leftForearmPivot) this.leftForearmPivot.rotation.x = -0.35 * grab - 0.75 * heave;
+          if (this.rightForearmPivot) this.rightForearmPivot.rotation.x = -0.35 * grab - 0.75 * heave;
+        }
+        // Billow coat flaps during parkour!
+        if (this.coatFlapL) this.coatFlapL.rotation.set(0.38 * arc, 0, -0.16 * arc);
+        if (this.coatFlapR) this.coatFlapR.rotation.set(0.38 * arc, 0, 0.16 * arc);
+      }
+
+      if (this.parkourTimer <= 0) {
+        this.isParkouring = false;
+        this.parkourMode = 'none';
+        this.parkourCooldown = 0.22;
+        this.proceduralRoot.rotation.set(0, 0, 0);
+        // Check actual landing ground height right under player
+        const finalG = getGroundHeight ? getGroundHeight(this.position.x, this.position.z, this.position.y) : this.parkourEndGroundY;
+        if (this.position.y <= finalG + 0.18) {
+          this.position.y = finalG;
+          this.isGrounded = true;
+          this.verticalVelocity = 0;
+          this.squatVel += 1.25;
+        } else {
+          // Vaulted off a 2nd-floor balcony or high ledge -> continue falling smoothly!
+          this.isGrounded = false;
+          this.verticalVelocity = -0.8;
+        }
+        this.group.position.copy(this.position);
+      }
+      if (this.mixer) this.mixer.update(delta);
+      return this.position.clone().sub(this._prevPos);
+    }
 
     if (canMove) {
       // 1. Screen-Relative Locomotion Vectors
@@ -948,7 +1441,19 @@ export class PlayerCharacter {
           .normalize();
         moveDirX = this._moveDir.x;
         moveDirZ = this._moveDir.z;
-        targetSpeed = this.keys.shift ? this.runSpeed : this.walkSpeed;
+        if (this.isCrouching) {
+          targetSpeed = this.crouchSpeed;
+        } else {
+          targetSpeed = this.keys.shift ? this.runSpeed : this.walkSpeed;
+        }
+        // Moving cancels any standing emote smoothly
+        if (this.activeEmote !== 'none') {
+          this.activeEmote = 'none';
+          this.emoteTimer = 0;
+        }
+        if (this.keys.shift && !this.isCrouching) {
+          this.autoIdleKind = 'none';
+        }
 
         // Slope-aware hiking speed & posture adaptation on stairs and mountain terrain
         if (getGroundHeight && this.isGrounded) {
@@ -967,30 +1472,48 @@ export class PlayerCharacter {
         this.currentSlopeTan *= Math.max(0, 1.0 - 8.0 * dt);
       }
 
-      // 2. Differentiated Momentum, Foot-Brake Deceleration & Air-Control Physics
-      const prevSpeed = Math.hypot(this.velX, this.velZ);
-      const targetVx = moveDirX * targetSpeed;
-      const targetVz = moveDirZ * targetSpeed;
-      const dotTurn = (hasInput && prevSpeed > 0.5)
-        ? ((this.velX * moveDirX + this.velZ * moveDirZ) / prevSpeed)
-        : 1.0;
-      let accel = 11.0; // subtle air steering control
-      if (this.isGrounded) {
-        if (!hasInput) {
-          accel = 19.0; // planted foot-braking deceleration
-        } else if (dotTurn < -0.25) {
-          accel = 28.0; // crisp high-traction cut / reversal
-        } else {
-          accel = 32.0; // punchy athletic acceleration
+      // Tick dodge roll cooldown & override horizontal velocity during roll/backstep evade
+      this.rollCooldown = Math.max(0, this.rollCooldown - dt);
+      if (this.isRolling) {
+        this.rollTimer = Math.max(0, this.rollTimer - dt);
+        const rp = 1 - this.rollTimer / this.rollDuration;
+        const rollSpeed = this.rollIsBackstep
+          ? 4.4 * Math.max(0, Math.sin(rp * Math.PI))
+          : 7.4 * (1 - rp * 0.48);
+        this.velX = this.rollDirX * rollSpeed;
+        this.velZ = this.rollDirZ * rollSpeed;
+        if (this.rollTimer <= 0) {
+          this.isRolling = false;
+          this.squatVel += 0.95;
+          this.coatPitchVel += 2.6;
+          if (this.proceduralRoot) this.proceduralRoot.rotation.x = 0;
         }
-      }
-      const blend = Math.min(1.0, accel * dt);
-      this.velX += (targetVx - this.velX) * blend;
-      this.velZ += (targetVz - this.velZ) * blend;
+      } else {
+        // 2. Differentiated Momentum, Foot-Brake Deceleration & Air-Control Physics
+        const prevSpeed = Math.hypot(this.velX, this.velZ);
+        const targetVx = moveDirX * targetSpeed;
+        const targetVz = moveDirZ * targetSpeed;
+        const dotTurn = (hasInput && prevSpeed > 0.5)
+          ? ((this.velX * moveDirX + this.velZ * moveDirZ) / prevSpeed)
+          : 1.0;
+        let accel = 11.0; // subtle air steering control
+        if (this.isGrounded) {
+          if (!hasInput) {
+            accel = 19.0; // planted foot-braking deceleration
+          } else if (dotTurn < -0.25) {
+            accel = 28.0; // crisp high-traction cut / reversal
+          } else {
+            accel = 32.0; // punchy athletic acceleration
+          }
+        }
+        const blend = Math.min(1.0, accel * dt);
+        this.velX += (targetVx - this.velX) * blend;
+        this.velZ += (targetVz - this.velZ) * blend;
 
-      if (!hasInput && Math.hypot(this.velX, this.velZ) < 0.05) {
-        this.velX = 0;
-        this.velZ = 0;
+        if (!hasInput && Math.hypot(this.velX, this.velZ) < 0.05) {
+          this.velX = 0;
+          this.velZ = 0;
+        }
       }
 
       const horizSpeed = Math.hypot(this.velX, this.velZ);
@@ -1028,15 +1551,16 @@ export class PlayerCharacter {
         this.position.x = Math.max(WORLD_BOUNDS.minX - 1, Math.min(WORLD_BOUNDS.maxX + 1, nextX));
         this.position.z = Math.max(WORLD_BOUNDS.minZ - 1, Math.min(WORLD_BOUNDS.maxZ + 1, nextZ));
 
-        if (this.isPistolEquipped) {
-          // Turn body smoothly to face the camera's horizontal aim direction (strafe-aiming when moving OR standing still)
+        if (this.isActiveAiming()) {
+          // Turn body smoothly to face the camera's horizontal aim direction ONLY while actively aiming / firing
           const aimBodyYaw = Math.atan2(this._camForward.x, this._camForward.z);
           this.targetRotation.setFromAxisAngle(this.upVector, aimBodyYaw);
           this.group.quaternion.slerp(this.targetRotation, Math.min(1.0, 22.0 * dt));
         } else if (hasInput) {
+          // GTA-style free locomotion: turn the character smoothly to face W/A/S/D movement direction
           const targetAngle = Math.atan2(moveDirX, moveDirZ);
           this.targetRotation.setFromAxisAngle(this.upVector, targetAngle);
-          this.group.quaternion.slerp(this.targetRotation, Math.min(1.0, 16.0 * dt));
+          this.group.quaternion.slerp(this.targetRotation, Math.min(1.0, 22.0 * dt));
         }
       } else if (this.isActiveAiming()) {
         // When standing still and actively aiming (RMB hold or hip-fire burst), rotate smoothly toward camera aim
@@ -1065,14 +1589,16 @@ export class PlayerCharacter {
       this.verticalVelocity += effGravity * dt;
       let nextY = this.position.y + this.verticalVelocity * dt;
 
-      // Smooth grounded step-up absorption over curbs & stair risers (<= 0.24m)
+      // Smooth grounded step-up absorption over real curbs & stair risers (0.03m .. 0.24m; ignore tiny road seams)
       const stepDelta = groundY - this.position.y;
       if (wasGrounded && this.verticalVelocity <= 0 && stepDelta > 0 && stepDelta <= 0.24) {
         nextY = groundY;
         this.verticalVelocity = 0;
         this.isGrounded = true;
-        // Brief knee compression absorbs the curb/step riser smoothly
-        this.squatVel += stepDelta * 3.8;
+        if (stepDelta > 0.03) {
+          // Brief knee compression absorbs real curb/step risers cleanly without road-seam jitter
+          this.squatVel += stepDelta * 3.8;
+        }
       } else if (nextY <= groundY) {
         nextY = groundY;
         if (!wasGrounded && prevVertVel < -1.8) {
@@ -1089,6 +1615,10 @@ export class PlayerCharacter {
         }
       } else {
         this.isGrounded = false;
+        // Mid-air auto-grab onto reachable car roof, short wall, or fence while holding movement!
+        if (hasInput && this.verticalVelocity > -2.8 && this.parkourCooldown <= 0) {
+          this.tryParkour(colliders, getGroundHeight, cars);
+        }
       }
       this.position.y = nextY;
 
@@ -1105,7 +1635,8 @@ export class PlayerCharacter {
       this.headLagVelY += headForce * dt;
       this.headLagY = Math.max(-0.032, Math.min(0.032, this.headLagY + this.headLagVelY * dt));
 
-      // 4. Organic Human Animation & Secondary Physics (Contrapposto Idle, Turn Bank, Accel Lean, Fluid Stride)
+      // 4. Organic Biomechanical Procedural Animation Engine (Zero Linear Snapping!)
+      //    Smoothly blends Idle ↔ Walk ↔ Sprint ↔ Strafe/Backpedal ↔ Crouch ↔ Airborne ↔ Roll ↔ Emotes
       if (this.proceduralRoot.visible && !this.isRidingMoto) {
         const speedRatio = Math.min(1.0, horizSpeed / this.runSpeed);
         const curBodyYaw = Math.atan2(
@@ -1120,206 +1651,469 @@ export class PlayerCharacter {
         const horizAccel = dt > 0.001 ? (horizSpeed - this.prevHorizSpeed) / dt : 0;
         this.prevHorizSpeed = horizSpeed;
 
-        // Bank into turns when jogging/sprinting & pitch subtly on acceleration/braking
+        // Track sprint exertion so the detective breathes heavily after hard sprints!
+        const activelySprinting = this.isGrounded && isMoving && this.keys.shift && !this.isCrouching && speedRatio > 0.65;
+        if (activelySprinting) {
+          this.exertion = Math.min(1.0, this.exertion + dt * 0.42);
+        } else {
+          this.exertion = Math.max(0.0, this.exertion - dt * 0.22);
+        }
+
+        // Only use directional strafe / backpedal when actively aiming a weapon.
+        // During normal GTA-style locomotion, the character turns to face the movement direction
+        // and drives a pure forward stride with zero sideways leg-flapping or reverse moonwalking.
+        const activelyAiming = this.isActiveAiming();
+        if (activelyAiming && horizSpeed > 0.12) {
+          const bodySin = Math.sin(curBodyYaw);
+          const bodyCos = Math.cos(curBodyYaw);
+          const vnX = this.velX / horizSpeed;
+          const vnZ = this.velZ / horizSpeed;
+          const locZ = vnX * bodySin + vnZ * bodyCos;
+          const locX = vnX * bodyCos - vnZ * bodySin;
+          const dirRate = Math.min(1.0, 12.0 * dt);
+          this.strafeLocalZ += (locZ - this.strafeLocalZ) * dirRate;
+          this.strafeLocalX += (locX - this.strafeLocalX) * dirRate;
+        } else {
+          const settleRate = Math.min(1.0, 14.0 * dt);
+          this.strafeLocalZ += (1.0 - this.strafeLocalZ) * settleRate;
+          this.strafeLocalX += (0.0 - this.strafeLocalX) * settleRate;
+        }
+
+        // Continuous smooth state blend weights (no hard pops between idle/walk/run/crouch/air!)
+        const targetMove = isMoving ? Math.min(1.0, Math.max(0.25, horizSpeed / this.walkSpeed)) : 0;
+        const targetSprint = (!this.isCrouching && isMoving && (this.keys.shift || speedRatio > 0.68))
+          ? Math.min(1.0, Math.max(0, (speedRatio - 0.35) / 0.55))
+          : 0;
+        const targetAir = this.isGrounded ? 0 : 1;
+        const targetCrouch = (this.isCrouching && this.isGrounded && !this.isRolling) ? 1 : 0;
+        const targetBrake = (this.isGrounded && horizAccel < -5.5 && horizSpeed > 0.8)
+          ? Math.min(1.0, (-horizAccel - 5.5) / 14.0)
+          : 0;
+
+        this.moveBlend += (targetMove - this.moveBlend) * Math.min(1.0, (isMoving ? 11.5 : 8.5) * dt);
+        this.sprintBlend += (targetSprint - this.sprintBlend) * Math.min(1.0, 8.0 * dt);
+        this.airBlend += (targetAir - this.airBlend) * Math.min(1.0, (this.isGrounded ? 13.0 : 11.0) * dt);
+        this.crouchBlend += (targetCrouch - this.crouchBlend) * Math.min(1.0, 10.5 * dt);
+        this.brakeBlend += (targetBrake - this.brakeBlend) * Math.min(1.0, 12.0 * dt);
+
+        // Turn-in-place micro-stepping when rotating on the spot (e.g. aiming or rapid pivot)
+        const targetTurnStep = (!isMoving && this.isGrounded && Math.abs(yawVel) > 1.05) ? 1.0 : 0.0;
+        this.turnStepBlend += (targetTurnStep - this.turnStepBlend) * Math.min(1.0, 10.0 * dt);
+        if (this.turnStepBlend > 0.02) {
+          this.turnStepPhase += Math.sign(yawVel || 1) * Math.min(14.0, Math.abs(yawVel) * 3.8 + 4.5) * dt;
+        }
+
+        // Bank into turns when moving & pitch dynamically on acceleration / hard-stop braking
         const targetTurnRoll = isMoving && this.isGrounded
-          ? Math.max(-0.14, Math.min(0.14, yawVel * 0.024 * speedRatio))
+          ? Math.max(-0.16, Math.min(0.16, yawVel * 0.028 * speedRatio))
           : 0;
         const targetAccelPitch = this.isGrounded
-          ? Math.max(-0.10, Math.min(0.12, horizAccel * 0.008))
+          ? Math.max(-0.14, Math.min(0.16, horizAccel * 0.011 - this.brakeBlend * 0.14))
           : 0;
-        this.turnRoll += (targetTurnRoll - this.turnRoll) * Math.min(1.0, 10.0 * dt);
-        this.accelPitch += (targetAccelPitch - this.accelPitch) * Math.min(1.0, 9.0 * dt);
+        this.turnRoll += (targetTurnRoll - this.turnRoll) * Math.min(1.0, 10.5 * dt);
+        this.accelPitch += (targetAccelPitch - this.accelPitch) * Math.min(1.0, 9.5 * dt);
 
-        this.proceduralRoot.position.y = -this.landingSquat;
-        this.proceduralRoot.rotation.z = this.turnRoll * 0.45;
-
-        if (!this.isGrounded) {
-          // Athletic airborne jump tuck with dynamic arm balance
-          const airBlend = Math.min(1.0, 10.0 * dt);
-          const rising = this.verticalVelocity > 0;
-          if (this.torsoPivot) {
-            this.torsoPivot.rotation.set((rising ? 0.14 : 0.22), 0, 0);
-            this.torsoPivot.position.y = 0.72;
-          }
-          if (this.leftLegPivot) this.leftLegPivot.rotation.x += ((rising ? -0.52 : -0.36) - this.leftLegPivot.rotation.x) * airBlend;
-          if (this.rightLegPivot) this.rightLegPivot.rotation.x += ((rising ? -0.18 : -0.44) - this.rightLegPivot.rotation.x) * airBlend;
-          if (this.leftShinPivot) this.leftShinPivot.rotation.x += ((rising ? 0.78 : 0.52) - this.leftShinPivot.rotation.x) * airBlend;
-          if (this.rightShinPivot) this.rightShinPivot.rotation.x += ((rising ? 0.42 : 0.72) - this.rightShinPivot.rotation.x) * airBlend;
-          // Natural airborne toe-point on ankles
-          if (this.leftAnklePivot) this.leftAnklePivot.rotation.x += ((rising ? 0.34 : -0.10) - this.leftAnklePivot.rotation.x) * airBlend;
-          if (this.rightAnklePivot) this.rightAnklePivot.rotation.x += ((rising ? 0.28 : -0.14) - this.rightAnklePivot.rotation.x) * airBlend;
-          if (this.rightArmPivot) {
-            this.rightArmPivot.rotation.x += (0.38 - this.rightArmPivot.rotation.x) * airBlend;
-            this.rightArmPivot.rotation.z += (0.28 - this.rightArmPivot.rotation.z) * airBlend;
-          }
-          if (this.leftArmPivot) {
-            this.leftArmPivot.rotation.x += (-0.42 - this.leftArmPivot.rotation.x) * airBlend;
-            this.leftArmPivot.rotation.z += (-0.28 - this.leftArmPivot.rotation.z) * airBlend;
-          }
-          if (this.rightForearmPivot) this.rightForearmPivot.rotation.x += (-0.55 - this.rightForearmPivot.rotation.x) * airBlend;
-          if (this.leftForearmPivot) this.leftForearmPivot.rotation.x += (-0.55 - this.leftForearmPivot.rotation.x) * airBlend;
-          if (this.headGroup) this.headGroup.rotation.set(rising ? -0.10 : 0.08, 0, 0);
-          this.proceduralRoot.position.x *= (1 - airBlend);
-        } else if (isMoving) {
-          const isSprinting = this.keys.shift || speedRatio > 0.72;
-          const slopeUp = Math.max(0, this.currentSlopeTan);
-          const slopeDown = Math.max(0, -this.currentSlopeTan);
-          const freq = (isSprinting ? 13.8 : 9.4) * (1.0 - slopeUp * 0.16);
-          this.walkCycle += freq * dt;
-          const amp = (0.34 + speedRatio * 0.40) * (1.0 + slopeUp * 0.18 - slopeDown * 0.12);
-          const swing = Math.sin(this.walkCycle) * amp;
-          const bob = Math.abs(Math.sin(this.walkCycle)) * (isSprinting ? 0.042 : 0.026) * (1.0 + slopeUp * 0.22);
-          const hipSway = Math.cos(this.walkCycle) * (isSprinting ? 0.016 : 0.012);
-          const torsoTwist = Math.cos(this.walkCycle) * (isSprinting ? 0.14 : 0.08);
-
-          this.proceduralRoot.position.x += (hipSway - this.proceduralRoot.position.x) * Math.min(1.0, 12.0 * dt);
-
-          // Hip stride + slope-adapted knee lift + realistic heel-strike / recovery bend
-          if (this.leftLegPivot) this.leftLegPivot.rotation.set(swing - slopeUp * 0.22, -0.06, -0.02);
-          if (this.rightLegPivot) this.rightLegPivot.rotation.set(-swing - slopeUp * 0.22, 0.06, 0.02);
-          if (this.leftShinPivot) {
-            this.leftShinPivot.rotation.x = Math.max(0.05, Math.sin(this.walkCycle - 0.90) * (isSprinting ? 0.78 : 0.56) + (isSprinting ? 0.36 : 0.24) + slopeUp * 0.28);
-          }
-          if (this.rightShinPivot) {
-            this.rightShinPivot.rotation.x = Math.max(0.05, Math.sin(-this.walkCycle - 0.90) * (isSprinting ? 0.78 : 0.56) + (isSprinting ? 0.36 : 0.24) + slopeUp * 0.28);
-          }
-          // Articulated ankle roll: toes lift on heel-strike & push off on rear toe-off
-          if (this.leftAnklePivot) {
-            this.leftAnklePivot.rotation.x = Math.sin(this.walkCycle + 0.65) * (isSprinting ? 0.36 : 0.24);
-          }
-          if (this.rightAnklePivot) {
-            this.rightAnklePivot.rotation.x = Math.sin(-this.walkCycle + 0.65) * (isSprinting ? 0.36 : 0.24);
-          }
-
-          // Natural relaxed arm swing with slight outward shoulder clearance (never scraping torso)
-          const armSwingAmp = isSprinting ? 1.05 : 0.85;
-          const baseElbow = isSprinting ? -0.78 : -0.26;
-          if (this.rightArmPivot) {
-            this.rightArmPivot.rotation.set(-swing * armSwingAmp, 0, 0.09 + speedRatio * 0.05);
-          }
-          if (this.rightForearmPivot) {
-            this.rightForearmPivot.rotation.x = baseElbow - Math.max(0, swing) * 0.36;
-          }
-          if (this.isInMissionBuilding) {
-            if (this.leftArmPivot) this.leftArmPivot.rotation.set(swing * 0.32 - 0.18, 0, -0.09);
-            if (this.leftForearmPivot) this.leftForearmPivot.rotation.x = -0.52;
-          } else {
-            if (this.leftArmPivot) {
-              this.leftArmPivot.rotation.set(swing * armSwingAmp, 0, -0.09 - speedRatio * 0.05);
+        // Advance expressive idle variation clock when standing peacefully
+        if (!isMoving && this.isGrounded && !this.isPistolEquipped && this.meleeTimer <= 0 && !this.isRolling && this.activeEmote === 'none') {
+          this.idleDuration += dt;
+          if (this.autoIdleKind !== 'none') {
+            this.autoIdleTimer -= dt;
+            if (this.autoIdleTimer <= 0) {
+              this.autoIdleKind = 'none';
+              this.autoIdleCooldown = 5.0 + Math.random() * 4.5;
             }
-            if (this.leftForearmPivot) {
-              this.leftForearmPivot.rotation.x = baseElbow - Math.max(0, -swing) * 0.36;
+          } else if (this.idleDuration > 3.2) {
+            this.autoIdleCooldown -= dt;
+            if (this.autoIdleCooldown <= 0) {
+              const r = (this.idleCycle * 7.31) % 3;
+              this.autoIdleKind = r < 1 ? 'watch' : r < 2 ? 'shoulders' : 'scan';
+              this.autoIdleTimer = this.autoIdleKind === 'watch' ? 2.6 : 2.2;
             }
-          }
-
-          // Counter-rotating torso + slope lean + dynamic forward lean + spring squat + stride bob
-          if (this.torsoPivot) {
-            this.torsoPivot.rotation.set(
-              0.04 + speedRatio * 0.16 + this.accelPitch + this.currentSlopeTan * 0.26,
-              torsoTwist,
-              this.turnRoll * 0.75 + Math.cos(this.walkCycle) * 0.025
-            );
-            this.torsoPivot.position.y = 0.72 + bob - this.landingSquat;
-          }
-          // Counter-stabilized head gaze with vertical inertia lag
-          if (this.headGroup) {
-            this.headGroup.position.y = 0.425 + this.headLagY;
-            this.headGroup.rotation.set(
-              -0.05 - speedRatio * 0.08 - this.currentSlopeTan * 0.14,
-              -torsoTwist * 0.72,
-              -this.turnRoll * 0.45
-            );
           }
         } else {
-          // Relaxed natural contrapposto idle (shifts weight between legs, soft elbows, breathing, glances)
-          const rest = Math.min(1.0, 8.5 * dt);
-          const breath = Math.sin(this.idleCycle * 1.85);
-          const shift = Math.sin(this.idleCycle * 0.42); // Slow organic weight transfer
-          const glance = Math.sin(this.idleCycle * 0.55) * Math.max(0, Math.sin(this.idleCycle * 0.21));
-          const leftSoft = Math.max(0, shift);
-          const rightSoft = Math.max(0, -shift);
+          this.idleDuration = 0;
+          this.autoIdleKind = 'none';
+        }
 
-          this.proceduralRoot.position.x += (shift * 0.018 - this.proceduralRoot.position.x) * rest;
+        // Advance interactive emote timer
+        if (this.activeEmote !== 'none') {
+          this.emoteTimer = Math.max(0, this.emoteTimer - dt);
+          if (this.emoteTimer <= 0) this.activeEmote = 'none';
+        }
 
-          // Asymmetric relaxed stance: slight outward angle + soft resting bend on unloaded knee
-          if (this.leftLegPivot) {
-            this.leftLegPivot.rotation.x += ((-0.07 * leftSoft) - this.leftLegPivot.rotation.x) * rest;
-            this.leftLegPivot.rotation.y += (-0.11 - this.leftLegPivot.rotation.y) * rest;
-            this.leftLegPivot.rotation.z += ((-0.045 - 0.015 * shift) - this.leftLegPivot.rotation.z) * rest;
-          }
-          if (this.rightLegPivot) {
-            this.rightLegPivot.rotation.x += ((-0.07 * rightSoft) - this.rightLegPivot.rotation.x) * rest;
-            this.rightLegPivot.rotation.y += (0.11 - this.rightLegPivot.rotation.y) * rest;
-            this.rightLegPivot.rotation.z += ((0.045 - 0.015 * shift) - this.rightLegPivot.rotation.z) * rest;
-          }
-          if (this.leftShinPivot) {
-            this.leftShinPivot.rotation.x += ((0.04 + 0.14 * leftSoft) - this.leftShinPivot.rotation.x) * rest;
-          }
-          if (this.rightShinPivot) {
-            this.rightShinPivot.rotation.x += ((0.04 + 0.14 * rightSoft) - this.rightShinPivot.rotation.x) * rest;
-          }
-          if (this.leftAnklePivot) {
-            this.leftAnklePivot.rotation.x += (0 - this.leftAnklePivot.rotation.x) * rest;
-          }
-          if (this.rightAnklePivot) {
-            this.rightAnklePivot.rotation.x += (0 - this.rightAnklePivot.rotation.x) * rest;
-          }
+        // Advance stride phase (only reverse when backpedaling while actively aiming!)
+        const slopeUp = Math.max(0, this.currentSlopeTan);
+        const slopeDown = Math.max(0, -this.currentSlopeTan);
+        const strideDir = (activelyAiming && this.strafeLocalZ < -0.22) ? -1 : 1;
+        const baseFreq = THREE.MathUtils.lerp(9.6, 14.2, this.sprintBlend) * THREE.MathUtils.lerp(1.0, 0.78, this.crouchBlend);
+        const effFreq = baseFreq * (1.0 - slopeUp * 0.16) * Math.max(0.45, Math.min(1.15, horizSpeed / (this.walkSpeed * 0.85)));
+        if (this.moveBlend > 0.04 && this.isGrounded) {
+          this.walkCycle += effFreq * strideDir * dt;
+        }
 
-          // Relaxed natural arms hanging slightly away from hips with gentle elbow bend (NOT soldier-stiff!)
-          const armBreath = breath * 0.025;
-          if (this.rightArmPivot) {
-            this.rightArmPivot.rotation.x += ((-0.05 + armBreath) - this.rightArmPivot.rotation.x) * rest;
-            this.rightArmPivot.rotation.z += ((0.11 + 0.015 * breath) - this.rightArmPivot.rotation.z) * rest;
-          }
-          if (this.rightForearmPivot) {
-            this.rightForearmPivot.rotation.x += ((-0.22 - armBreath * 0.8) - this.rightForearmPivot.rotation.x) * rest;
-          }
-          if (this.leftArmPivot) {
-            const targetLArmX = this.isInMissionBuilding ? -0.14 + armBreath : -0.05 - armBreath * 0.6;
-            this.leftArmPivot.rotation.x += (targetLArmX - this.leftArmPivot.rotation.x) * rest;
-            this.leftArmPivot.rotation.z += ((-0.11 - 0.015 * breath) - this.leftArmPivot.rotation.z) * rest;
-          }
-          const leftIdleBend = this.isInMissionBuilding ? -0.44 : -0.22 + armBreath * 0.5;
-          if (this.leftForearmPivot) {
-            this.leftForearmPivot.rotation.x += (leftIdleBend - this.leftForearmPivot.rotation.x) * rest;
-          }
+        const mb = this.moveBlend;
+        const sb = this.sprintBlend;
+        const cb = this.crouchBlend;
+        const ab = this.airBlend;
+        const br = this.brakeBlend;
+        const wc = this.walkCycle;
+        const strafeAbs = activelyAiming ? Math.min(1.0, Math.abs(this.strafeLocalX)) : 0.0;
+        const forwardMag = activelyAiming ? Math.max(0.55, 1.0 - strafeAbs * 0.40) : 1.0;
 
-          // Natural torso breathing, slight shoulder counter-tilt & relaxed posture
-          if (this.torsoPivot) {
-            this.torsoPivot.rotation.x += ((0.02 + breath * 0.014 + this.accelPitch) - this.torsoPivot.rotation.x) * rest;
-            this.torsoPivot.rotation.y += ((shift * 0.045) - this.torsoPivot.rotation.y) * rest;
-            this.torsoPivot.rotation.z += ((-shift * 0.028) - this.torsoPivot.rotation.z) * rest;
-            this.torsoPivot.position.y = 0.72 + breath * 0.011 - this.landingSquat;
-          }
-          // Subtle attentive street scan head glance + landing inertia lag
-          if (this.headGroup) {
-            this.headGroup.position.y = 0.425 + this.headLagY;
-            this.headGroup.rotation.x += ((breath * 0.018 - 0.01) - this.headGroup.rotation.x) * rest;
-            this.headGroup.rotation.y += ((glance * 0.28 - shift * 0.03) - this.headGroup.rotation.y) * rest;
-            this.headGroup.rotation.z += ((shift * 0.02) - this.headGroup.rotation.z) * rest;
+        // --- A. IDLE LAYER (Contrapposto weight shift + exertion panting + subtle glance) ---
+        const breathRate = 1.85 + this.exertion * 2.4;
+        const breathAmp = 1.0 + this.exertion * 1.45;
+        const breath = Math.sin(this.idleCycle * breathRate) * breathAmp;
+        const shift = Math.sin(this.idleCycle * 0.44);
+        const glance = Math.sin(this.idleCycle * 0.58) * Math.max(0, Math.sin(this.idleCycle * 0.23));
+        const leftSoft = Math.max(0, shift);
+        const rightSoft = Math.max(0, -shift);
+
+        let rootX = shift * 0.018 * (1 - mb);
+        let rootY = -this.landingSquat;
+        let rootRotX = 0;
+        let rootRotZ = this.turnRoll * 0.42;
+
+        // Idle joint baseline
+        let torsoX = 0.02 + breath * 0.014;
+        let torsoY = shift * 0.045;
+        let torsoZ = -shift * 0.028;
+        let torsoPosY = 0.72 + breath * 0.010;
+        let headX = breath * 0.018 - 0.01;
+        let headY = glance * 0.28 - shift * 0.03;
+        let headZ = shift * 0.02;
+
+        let lLegX = -0.07 * leftSoft;
+        let lLegY = -0.11;
+        let lLegZ = -0.045 - 0.015 * shift;
+        let rLegX = -0.07 * rightSoft;
+        let rLegY = 0.11;
+        let rLegZ = 0.045 - 0.015 * shift;
+        let lShinX = 0.04 + 0.14 * leftSoft;
+        let rShinX = 0.04 + 0.14 * rightSoft;
+        let lAnkX = 0;
+        let rAnkX = 0;
+
+        let lArmX = this.isInMissionBuilding ? -0.14 + breath * 0.025 : -0.05 - breath * 0.015;
+        let lArmY = 0;
+        let lArmZ = -0.11 - 0.015 * breath;
+        let lForeX = this.isInMissionBuilding ? -0.44 : -0.22 + breath * 0.014;
+
+        let rArmX = -0.05 + breath * 0.025;
+        let rArmY = 0;
+        let rArmZ = 0.11 + 0.015 * breath;
+        let rForeX = -0.22 - breath * 0.020;
+
+        // --- B. LOCOMOTION LAYER (Figure-8 Pelvis, Asymmetric Knees, 3-Phase Ankles, Forearm Lag) ---
+        if (mb > 0.001) {
+          const amp = (0.36 + 0.42 * sb) * (1.0 + slopeUp * 0.18 - slopeDown * 0.10) * THREE.MathUtils.lerp(1.0, 0.72, cb);
+          const sW = Math.sin(wc);
+          const cW = Math.cos(wc);
+          const stride = sW * amp * forwardMag;
+          // Double-frequency vertical figure-8 bounce + pelvic drop toward swinging leg
+          const fig8Bob = Math.abs(sW) * THREE.MathUtils.lerp(0.028, 0.048, sb) * (1.0 + slopeUp * 0.22);
+          const fig8Sway = cW * THREE.MathUtils.lerp(0.016, 0.024, sb);
+          const targetPelvisDrop = sW * THREE.MathUtils.lerp(0.042, 0.064, sb) * forwardMag;
+          const targetPelvisYaw = -cW * THREE.MathUtils.lerp(0.09, 0.16, sb) * forwardMag;
+          this.pelvisDrop += (targetPelvisDrop - this.pelvisDrop) * Math.min(1.0, 14.0 * dt);
+          this.pelvisYaw += (targetPelvisYaw - this.pelvisYaw) * Math.min(1.0, 14.0 * dt);
+
+          // Asymmetric knee flexion: subtle stance absorption dip + snappy swing lift
+          const lSwingLift = Math.max(0, Math.sin(wc - 0.85)) * THREE.MathUtils.lerp(0.62, 0.96, sb);
+          const lContactDip = Math.max(0, Math.sin(wc + 1.35)) * THREE.MathUtils.lerp(0.14, 0.24, sb);
+          const rSwingLift = Math.max(0, Math.sin(-wc - 0.85)) * THREE.MathUtils.lerp(0.62, 0.96, sb);
+          const rContactDip = Math.max(0, Math.sin(-wc + 1.35)) * THREE.MathUtils.lerp(0.14, 0.24, sb);
+
+          // 3-phase ankle articulation (dorsiflex heel-strike -> flat -> plantarflex toe-off!)
+          const lAnkGait = (Math.sin(wc + 0.55) * 0.26 + Math.sin(wc * 2.0) * 0.08) * THREE.MathUtils.lerp(0.85, 1.35, sb) * strideDir;
+          const rAnkGait = (Math.sin(-wc + 0.55) * 0.26 + Math.sin(-wc * 2.0) * 0.08) * THREE.MathUtils.lerp(0.85, 1.35, sb) * strideDir;
+
+          // Tactical hip-angle offset when strafe-aiming (no crab-like sideways leg flapping!)
+          const strafePelvisYaw = activelyAiming
+            ? -this.strafeLocalX * 0.48
+            : 0;
+
+          // Smooth rounded elbow flexion (eliminates hard Max(0, sin) velocity kinks during run/sprint!)
+          const armAmp = THREE.MathUtils.lerp(0.84, 1.06, sb) * forwardMag;
+          const lArmSwing = Math.sin(wc) * armAmp;
+          const rArmSwing = -lArmSwing;
+          const lForeLag = 0.5 + 0.5 * Math.sin(wc - 0.58);
+          const rForeLag = 0.5 + 0.5 * Math.sin(-wc - 0.58);
+          const baseElbow = THREE.MathUtils.lerp(-0.22, -0.76, sb);
+
+          // Smoothly blend Locomotion onto Idle baseline
+          rootX = THREE.MathUtils.lerp(rootX, fig8Sway, mb);
+          torsoPosY = THREE.MathUtils.lerp(torsoPosY, 0.72 + fig8Bob, mb);
+          torsoX = THREE.MathUtils.lerp(torsoX, 0.05 + sb * 0.17 + this.accelPitch + this.currentSlopeTan * 0.26 + (strideDir < 0 ? -0.10 : 0), mb);
+          torsoY = THREE.MathUtils.lerp(torsoY, -this.pelvisYaw * 1.15 - strafePelvisYaw * 0.72, mb);
+          torsoZ = THREE.MathUtils.lerp(torsoZ, this.turnRoll * 0.78 - this.pelvisDrop * 0.85, mb);
+          headX = THREE.MathUtils.lerp(headX, -0.05 - sb * 0.09 - this.currentSlopeTan * 0.14, mb);
+          headY = THREE.MathUtils.lerp(headY, this.pelvisYaw * 0.82 + strafePelvisYaw * 0.72, mb);
+          headZ = THREE.MathUtils.lerp(headZ, -this.turnRoll * 0.45 + this.pelvisDrop * 0.35, mb);
+
+          lLegX = THREE.MathUtils.lerp(lLegX, stride - slopeUp * 0.22 - br * 0.28, mb);
+          rLegX = THREE.MathUtils.lerp(rLegX, -stride - slopeUp * 0.22 + br * 0.24, mb);
+          lLegY = THREE.MathUtils.lerp(lLegY, -0.05 + this.pelvisYaw * 0.35 + strafePelvisYaw, mb);
+          rLegY = THREE.MathUtils.lerp(rLegY, 0.05 + this.pelvisYaw * 0.35 + strafePelvisYaw, mb);
+          lLegZ = THREE.MathUtils.lerp(lLegZ, -0.025, mb);
+          rLegZ = THREE.MathUtils.lerp(rLegZ, 0.025, mb);
+
+          lShinX = THREE.MathUtils.lerp(lShinX, 0.05 + lSwingLift + lContactDip + slopeUp * 0.28 + br * 0.34, mb);
+          rShinX = THREE.MathUtils.lerp(rShinX, 0.05 + rSwingLift + rContactDip + slopeUp * 0.28 + br * 0.22, mb);
+          lAnkX = THREE.MathUtils.lerp(lAnkX, lAnkGait, mb);
+          rAnkX = THREE.MathUtils.lerp(rAnkX, rAnkGait, mb);
+
+          rArmX = THREE.MathUtils.lerp(rArmX, rArmSwing + br * 0.36, mb);
+          rArmZ = THREE.MathUtils.lerp(rArmZ, 0.10 + sb * 0.06 + br * 0.22, mb);
+          rForeX = THREE.MathUtils.lerp(rForeX, baseElbow - rForeLag * rForeLag * 0.34, mb);
+
+          if (this.isInMissionBuilding) {
+            lArmX = THREE.MathUtils.lerp(lArmX, lArmSwing * 0.30 - 0.18, mb);
+            lForeX = THREE.MathUtils.lerp(lForeX, -0.52, mb);
+          } else {
+            lArmX = THREE.MathUtils.lerp(lArmX, lArmSwing - br * 0.32, mb);
+            lArmZ = THREE.MathUtils.lerp(lArmZ, -0.10 - sb * 0.06 - br * 0.22, mb);
+            lForeX = THREE.MathUtils.lerp(lForeX, baseElbow - lForeLag * lForeLag * 0.34, mb);
           }
         }
 
-        // 2nd-order damped spring cloth physics on rear/side jacket tails (speed billow + turn whip + jump lift)
+        // --- C. TURN-IN-PLACE MICRO-STEPPING (stops ice-skating spin!) ---
+        if (this.turnStepBlend > 0.01) {
+          const ts = this.turnStepBlend;
+          const liftL = Math.max(0, Math.sin(this.turnStepPhase)) * ts;
+          const liftR = Math.max(0, -Math.sin(this.turnStepPhase)) * ts;
+          lLegX -= liftL * 0.26;
+          lShinX += liftL * 0.42;
+          rLegX -= liftR * 0.26;
+          rShinX += liftR * 0.42;
+          torsoPosY += Math.max(liftL, liftR) * 0.014;
+        }
+
+        // --- D. CROUCH / STEALTH LAYER (Z / Left Ctrl toggle) ---
+        if (cb > 0.001) {
+          const crouchWalk = Math.sin(wc) * 0.42 * mb;
+          rootY -= 0.18 * cb;
+          torsoX = THREE.MathUtils.lerp(torsoX, 0.34 + mb * 0.10, cb);
+          headX = THREE.MathUtils.lerp(headX, -0.28, cb);
+          lLegX = THREE.MathUtils.lerp(lLegX, -0.68 + crouchWalk, cb);
+          rLegX = THREE.MathUtils.lerp(rLegX, -0.68 - crouchWalk, cb);
+          lShinX = THREE.MathUtils.lerp(lShinX, 1.18 + Math.max(0, -crouchWalk) * 0.35, cb);
+          rShinX = THREE.MathUtils.lerp(rShinX, 1.18 + Math.max(0, crouchWalk) * 0.35, cb);
+          lAnkX = THREE.MathUtils.lerp(lAnkX, -0.45, cb);
+          rAnkX = THREE.MathUtils.lerp(rAnkX, -0.45, cb);
+          if (!this.isPistolEquipped) {
+            lArmX = THREE.MathUtils.lerp(lArmX, -0.24 - crouchWalk * 0.45, cb);
+            rArmX = THREE.MathUtils.lerp(rArmX, -0.24 + crouchWalk * 0.45, cb);
+            lArmZ = THREE.MathUtils.lerp(lArmZ, -0.22, cb);
+            rArmZ = THREE.MathUtils.lerp(rArmZ, 0.22, cb);
+            lForeX = THREE.MathUtils.lerp(lForeX, -0.82, cb);
+            rForeX = THREE.MathUtils.lerp(rForeX, -0.82, cb);
+          }
+        }
+
+        // --- E. EXPRESSIVE EMOTES & AUTOMATIC IDLE VARIETY (1=Wave, 2=Check Watch, 3=Think) ---
+        const gestureKind = this.activeEmote !== 'none' ? this.activeEmote : (this.autoIdleKind === 'watch' ? 'watch' : 'none');
+        if (gestureKind !== 'none' && !this.isPistolEquipped && this.meleeTimer <= 0 && !this.isRolling && this.isGrounded && mb < 0.15) {
+          const total = this.activeEmote !== 'none' ? this.emoteDuration : 2.6;
+          const rem = this.activeEmote !== 'none' ? this.emoteTimer : this.autoIdleTimer;
+          const ep = 1 - rem / Math.max(0.01, total);
+          const env = Math.sin(Math.min(1, ep / 0.18) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - ep) / 0.22) * Math.PI * 0.5);
+          if (gestureKind === 'wave') {
+            const waveOsc = Math.sin(ep * Math.PI * 7.0);
+            rArmX = THREE.MathUtils.lerp(rArmX, -2.35, env);
+            rArmZ = THREE.MathUtils.lerp(rArmZ, 0.45 + waveOsc * 0.26, env);
+            rForeX = THREE.MathUtils.lerp(rForeX, -0.45 + waveOsc * 0.18, env);
+            torsoZ = THREE.MathUtils.lerp(torsoZ, -0.06, env);
+            headZ = THREE.MathUtils.lerp(headZ, 0.12, env);
+            headY = THREE.MathUtils.lerp(headY, 0.08, env);
+          } else if (gestureKind === 'watch') {
+            lArmX = THREE.MathUtils.lerp(lArmX, -1.05, env);
+            lArmY = THREE.MathUtils.lerp(lArmY, 0.42, env);
+            lArmZ = THREE.MathUtils.lerp(lArmZ, -0.22, env);
+            lForeX = THREE.MathUtils.lerp(lForeX, -1.35, env);
+            headX = THREE.MathUtils.lerp(headX, 0.36, env);
+            headY = THREE.MathUtils.lerp(headY, -0.22, env);
+            torsoX = THREE.MathUtils.lerp(torsoX, 0.09, env);
+          } else if (gestureKind === 'think') {
+            rArmX = THREE.MathUtils.lerp(rArmX, -1.18, env);
+            rArmY = THREE.MathUtils.lerp(rArmY, -0.35, env);
+            rArmZ = THREE.MathUtils.lerp(rArmZ, 0.08, env);
+            rForeX = THREE.MathUtils.lerp(rForeX, -1.72, env);
+            lArmX = THREE.MathUtils.lerp(lArmX, -0.45, env);
+            lForeX = THREE.MathUtils.lerp(lForeX, -1.25, env);
+            headX = THREE.MathUtils.lerp(headX, 0.10 + Math.sin(ep * Math.PI * 2) * 0.06, env);
+            headZ = THREE.MathUtils.lerp(headZ, -0.14, env);
+            torsoY = THREE.MathUtils.lerp(torsoY, 0.08, env);
+          }
+        } else if (this.autoIdleKind === 'shoulders' && mb < 0.15 && !this.isPistolEquipped) {
+          const ep = 1 - this.autoIdleTimer / 2.2;
+          const roll = Math.sin(ep * Math.PI * 2) * Math.sin(ep * Math.PI);
+          torsoPosY += Math.abs(roll) * 0.015;
+          torsoZ += roll * 0.04;
+          headY += Math.sin(ep * Math.PI * 3) * 0.18;
+        } else if (this.autoIdleKind === 'scan' && mb < 0.15 && !this.isPistolEquipped) {
+          const ep = 1 - this.autoIdleTimer / 2.2;
+          headY += Math.sin(ep * Math.PI * 2) * 0.42;
+          torsoY += Math.sin(ep * Math.PI * 2) * 0.14;
+        }
+
+        // --- F. AIRBORNE JUMP ARC LAYER (Rising Tuck -> Apex Float -> Falling Reach!) ---
+        if (ab > 0.001) {
+          const rising = THREE.MathUtils.clamp((this.verticalVelocity + 1.5) / 5.5, 0, 1);
+          const airTorsoX = THREE.MathUtils.lerp(0.24, 0.12, rising);
+          torsoX = THREE.MathUtils.lerp(torsoX, airTorsoX, ab);
+          headX = THREE.MathUtils.lerp(headX, THREE.MathUtils.lerp(0.10, -0.12, rising), ab);
+          lLegX = THREE.MathUtils.lerp(lLegX, THREE.MathUtils.lerp(-0.34, -0.58, rising), ab);
+          rLegX = THREE.MathUtils.lerp(rLegX, THREE.MathUtils.lerp(-0.48, -0.16, rising), ab);
+          lShinX = THREE.MathUtils.lerp(lShinX, THREE.MathUtils.lerp(0.46, 0.88, rising), ab);
+          rShinX = THREE.MathUtils.lerp(rShinX, THREE.MathUtils.lerp(0.76, 0.36, rising), ab);
+          lAnkX = THREE.MathUtils.lerp(lAnkX, THREE.MathUtils.lerp(-0.14, 0.34, rising), ab);
+          rAnkX = THREE.MathUtils.lerp(rAnkX, THREE.MathUtils.lerp(-0.18, 0.28, rising), ab);
+          rArmX = THREE.MathUtils.lerp(rArmX, THREE.MathUtils.lerp(-0.15, 0.42, rising), ab);
+          rArmZ = THREE.MathUtils.lerp(rArmZ, 0.34, ab);
+          lArmX = THREE.MathUtils.lerp(lArmX, THREE.MathUtils.lerp(-0.55, -0.45, rising), ab);
+          lArmZ = THREE.MathUtils.lerp(lArmZ, -0.34, ab);
+          rForeX = THREE.MathUtils.lerp(rForeX, -0.58, ab);
+          lForeX = THREE.MathUtils.lerp(lForeX, -0.58, ab);
+        }
+
+        // --- G. DODGE ROLL / BACKSTEP EVADE LAYER ([B]) ---
+        if (this.isRolling) {
+          const rp = 1 - this.rollTimer / this.rollDuration;
+          if (this.rollIsBackstep) {
+            const arc = Math.sin(rp * Math.PI);
+            rootY -= 0.14 * arc;
+            torsoX = -0.28 * arc;
+            headX = 0.22 * arc;
+            lLegX = -0.52 * arc;
+            rLegX = 0.22 * arc;
+            lShinX = 0.65 * arc;
+            rShinX = 0.35 * arc;
+            lArmX = -0.75 * arc;
+            rArmX = -0.75 * arc;
+            lForeX = -1.25 * arc;
+            rForeX = -1.25 * arc;
+            rootRotX = 0;
+          } else {
+            // Smooth 360° tucked forward shoulder roll!
+            const tuck = Math.sin(rp * Math.PI);
+            rootRotX = rp * Math.PI * 2;
+            rootY = -0.18 * tuck;
+            torsoX = 0.55 * tuck;
+            headX = 0.42 * tuck;
+            lLegX = -1.15 * tuck;
+            rLegX = -1.15 * tuck;
+            lShinX = 1.65 * tuck;
+            rShinX = 1.65 * tuck;
+            lArmX = -0.95 * tuck;
+            rArmX = -0.95 * tuck;
+            lForeX = -1.35 * tuck;
+            rForeX = -1.35 * tuck;
+          }
+        }
+
+        // Apply blended procedural pose cleanly to every joint!
+        const squatKnee = Math.max(0, this.landingSquat) * 2.4;
+        this.proceduralRoot.position.set(rootX, rootY - this.landingSquat * 0.15, 0);
+        this.proceduralRoot.rotation.set(rootRotX, 0, rootRotZ);
+        if (this.torsoPivot) {
+          this.torsoPivot.rotation.set(torsoX, torsoY, torsoZ);
+          this.torsoPivot.position.y = torsoPosY;
+        }
+        if (this.headGroup) {
+          this.headGroup.position.y = 0.425 + this.headLagY;
+          this.headGroup.rotation.set(headX, headY, headZ);
+        }
+        if (this.leftLegPivot) this.leftLegPivot.rotation.set(lLegX - squatKnee * 0.55, lLegY, lLegZ);
+        if (this.rightLegPivot) this.rightLegPivot.rotation.set(rLegX - squatKnee * 0.55, rLegY, rLegZ);
+        if (this.leftShinPivot) this.leftShinPivot.rotation.x = lShinX + squatKnee;
+        if (this.rightShinPivot) this.rightShinPivot.rotation.x = rShinX + squatKnee;
+        if (this.leftAnklePivot) this.leftAnklePivot.rotation.x = lAnkX;
+        if (this.rightAnklePivot) this.rightAnklePivot.rotation.x = rAnkX;
+        if (this.leftArmPivot) this.leftArmPivot.rotation.set(lArmX, lArmY, lArmZ);
+        if (this.leftForearmPivot) this.leftForearmPivot.rotation.x = lForeX;
+        // When pistol is equipped, let applyPistolAimPose smoothly own the right arm (zero arm-fighting jitter!)
+        if (!this.isPistolEquipped) {
+          if (this.rightArmPivot) this.rightArmPivot.rotation.set(rArmX, rArmY, rArmZ);
+          if (this.rightForearmPivot) this.rightForearmPivot.rotation.x = rForeX;
+        }
+
+        // 2nd-order damped spring cloth physics on rear/side jacket tails (speed billow + turn whip + jump lift + roll flare)
         const targetCoatPitch =
-          Math.min(0.46, speedRatio * 0.34 + (isMoving ? Math.abs(Math.sin(this.walkCycle)) * 0.07 : 0)) +
+          Math.min(0.48, speedRatio * 0.36 + mb * Math.abs(Math.sin(wc)) * 0.08 + (this.isRolling ? 0.38 : 0)) +
           (!this.isGrounded ? Math.max(-0.18, Math.min(0.42, -this.verticalVelocity * 0.065)) : 0) +
-          Math.max(0, -this.accelPitch * 1.4);
-        const targetCoatSway = Math.max(-0.28, Math.min(0.28, -this.turnRoll * 1.55));
+          Math.max(0, -this.accelPitch * 1.6);
+        const targetCoatSway = Math.max(-0.30, Math.min(0.30, -this.turnRoll * 1.65));
         const cK = 56.0;
-        const cDamp = 9.5;
+        const cDamp = 9.2;
         this.coatPitchVel += ((targetCoatPitch - this.coatPitch) * cK - this.coatPitchVel * cDamp) * dt;
-        this.coatPitch = Math.max(-0.15, Math.min(0.75, this.coatPitch + this.coatPitchVel * dt));
+        this.coatPitch = Math.max(-0.15, Math.min(0.80, this.coatPitch + this.coatPitchVel * dt));
         this.coatSwayVel += ((targetCoatSway - this.coatSway) * cK - this.coatSwayVel * cDamp) * dt;
-        this.coatSway = Math.max(-0.32, Math.min(0.32, this.coatSway + this.coatSwayVel * dt));
+        this.coatSway = Math.max(-0.34, Math.min(0.34, this.coatSway + this.coatSwayVel * dt));
         if (this.coatFlapL) {
-          this.coatFlapL.rotation.set(this.coatPitch, 0, this.coatSway - (isMoving ? Math.sin(this.walkCycle) * 0.04 * speedRatio : 0));
+          this.coatFlapL.rotation.set(this.coatPitch, 0, this.coatSway - mb * Math.sin(wc) * 0.05 * speedRatio);
         }
         if (this.coatFlapR) {
-          this.coatFlapR.rotation.set(this.coatPitch, 0, this.coatSway + (isMoving ? Math.sin(this.walkCycle) * 0.04 * speedRatio : 0));
+          this.coatFlapR.rotation.set(this.coatPitch, 0, this.coatSway + mb * Math.sin(wc) * 0.05 * speedRatio);
         }
 
-        if (this.isPistolEquipped) {
+        if (this.isDrinking && !this.isPistolEquipped && this.meleeTimer <= 0) {
+          this.drinkTimer = Math.max(0, this.drinkTimer - dt);
+          const p = 1 - this.drinkTimer / this.drinkDuration; // 0 -> 1
+          // Smooth 3-phase raise -> double sip/gulp -> lower & satisfied nod
+          let raise = 0;
+          let sipTilt = 0;
+          if (p < 0.20) {
+            raise = Math.sin((p / 0.20) * Math.PI * 0.5);
+          } else if (p < 0.78) {
+            raise = 1.0;
+            const sipP = (p - 0.20) / 0.58; // two distinct sips
+            const sip1 = sipP < 0.45 ? Math.sin((sipP / 0.45) * Math.PI) : 0;
+            const sip2 = sipP > 0.52 ? Math.sin(((sipP - 0.52) / 0.48) * Math.PI) : 0;
+            sipTilt = Math.max(sip1, sip2);
+          } else {
+            raise = Math.cos(((p - 0.78) / 0.22) * Math.PI * 0.5);
+          }
+          const nod = p > 0.80 && p < 0.96 ? Math.sin(((p - 0.80) / 0.16) * Math.PI) * 0.14 : 0;
+
+          if (this.rightArmPivot) {
+            this.rightArmPivot.rotation.order = 'YXZ';
+            this.rightArmPivot.rotation.set(
+              (-0.92 - sipTilt * 0.24) * raise,
+              -0.36 * raise,
+              (0.18 - sipTilt * 0.08) * raise
+            );
+          }
+          if (this.rightForearmPivot) {
+            this.rightForearmPivot.rotation.set((-1.55 - sipTilt * 0.28) * raise, -0.18 * raise, 0);
+          }
+          if (this.drinkCanGroup) {
+            this.drinkCanGroup.visible = true;
+            this.drinkCanGroup.rotation.set(Math.PI * 0.5 - sipTilt * 0.65, 0, 0);
+          }
+          if (this.headGroup) {
+            this.headGroup.rotation.x += (-0.36 * sipTilt - 0.08 * raise + nod);
+            this.headGroup.rotation.y += (-0.08 * raise);
+          }
+          if (this.torsoPivot) {
+            this.torsoPivot.rotation.x -= 0.08 * sipTilt;
+          }
+          // Relaxed opposite arm balance while sipping
+          if (this.leftArmPivot) this.leftArmPivot.rotation.z -= 0.08 * raise;
+
+          if (this.drinkTimer <= 0) {
+            this.isDrinking = false;
+            this.exertion = 0;
+            if (this.drinkCanGroup) {
+              this.drinkCanGroup.visible = false;
+              this.drinkCanGroup.rotation.set(Math.PI * 0.5, 0, 0);
+            }
+            const cb = this.drinkOnComplete;
+            this.drinkOnComplete = null;
+            cb?.();
+          }
+        } else if (this.isPistolEquipped) {
+          if (this.isDrinking) this.cancelDrinkCan();
           this.aimSwayTime += dt;
           this.pistolRecoil = Math.max(0, this.pistolRecoil - dt * 8.5);
           this.hipFireHoldTimer = Math.max(0, this.hipFireHoldTimer - dt);
@@ -1802,25 +2596,30 @@ export class PlayerCharacter {
 
     if (this.housePoseMode === 'sit') {
       const breath = Math.sin(this.housePoseTime * 1.9);
-      const dropY = (this.housePoseSeatHeight - 0.70) * t;
-      this.proceduralRoot.position.set(0, dropY, -0.06 * t);
+      // Hip joint sits at local y=0.65; thigh underside sits ~0.075m below hip (local y=0.575)
+      // Align thigh underside flush ON TOP of the seat surface instead of sinking through it.
+      const dropY = (this.housePoseSeatHeight - 0.575) * t;
+      this.proceduralRoot.position.set(0, dropY, -0.04 * t);
       this.proceduralRoot.rotation.set(0, 0, 0);
 
       if (this.torsoPivot) {
         this.torsoPivot.position.set(0, 0.72 + breath * 0.009, 0);
-        this.torsoPivot.rotation.set(-0.10 * t, 0, 0, 'YXZ');
+        this.torsoPivot.rotation.set(-0.08 * t, 0, 0, 'YXZ');
       }
       if (this.headGroup) {
-        this.headGroup.rotation.set(0.06 * t, Math.sin(this.housePoseTime * 0.65) * 0.09 * t, 0, 'YXZ');
+        this.headGroup.rotation.set(0.05 * t, Math.sin(this.housePoseTime * 0.65) * 0.09 * t, 0, 'YXZ');
       }
-      if (this.leftLegPivot) this.leftLegPivot.rotation.set(-1.46 * t, 0.06 * t, -0.05 * t);
-      if (this.rightLegPivot) this.rightLegPivot.rotation.set(-1.46 * t, -0.06 * t, 0.05 * t);
-      if (this.leftShinPivot) this.leftShinPivot.rotation.set(1.42 * t, 0, 0);
-      if (this.rightShinPivot) this.rightShinPivot.rotation.set(1.42 * t, 0, 0);
+      if (this.leftLegPivot) this.leftLegPivot.rotation.set(-1.48 * t, 0.06 * t, -0.05 * t);
+      if (this.rightLegPivot) this.rightLegPivot.rotation.set(-1.48 * t, -0.06 * t, 0.05 * t);
+      if (this.leftShinPivot) this.leftShinPivot.rotation.set(1.46 * t, 0, 0);
+      if (this.rightShinPivot) this.rightShinPivot.rotation.set(1.46 * t, 0, 0);
       if (this.leftArmPivot) this.leftArmPivot.rotation.set(-0.42 * t, 0.14 * t, -0.08 * t);
       if (this.rightArmPivot) this.rightArmPivot.rotation.set(-0.42 * t, -0.14 * t, 0.08 * t);
       if (this.leftForearmPivot) this.leftForearmPivot.rotation.set(-0.56 * t, 0, 0);
       if (this.rightForearmPivot) this.rightForearmPivot.rotation.set(-0.56 * t, 0, 0);
+      // Lift coat flaps backward/outward so they drape naturally over the seat instead of piercing it
+      if (this.coatFlapL) this.coatFlapL.rotation.set(0.55 * t, 0, -0.12 * t);
+      if (this.coatFlapR) this.coatFlapR.rotation.set(0.55 * t, 0, 0.12 * t);
     } else {
       // Supine sleeping pose: local +Y (head) tilts back to -Z (West pillow), chest & face up toward ceiling
       const breath = Math.sin(this.housePoseTime * 1.15);
@@ -1890,6 +2689,10 @@ export class PlayerCharacter {
     // Seat rider cleanly on the front pocket of the saddle (sportbike tucks slightly closer to tank)
     this.proceduralRoot.position.set(0, 0.16, isSport ? -0.095 : -0.125);
     this.proceduralRoot.rotation.set(0, 0, 0);
+    if (this.torsoPivot) this.torsoPivot.position.set(0, 0.72, 0);
+    if (this.headGroup) this.headGroup.position.set(0, 0.425, 0.005);
+    if (this.leftAnklePivot) this.leftAnklePivot.rotation.set(0, 0, 0);
+    if (this.rightAnklePivot) this.rightAnklePivot.rotation.set(0, 0, 0);
     if (this.shadowDisc) this.shadowDisc.visible = false;
     if (this.clipboardGroup) this.clipboardGroup.visible = false;
     if (this.magnifierGroup) this.magnifierGroup.visible = false;
@@ -2077,6 +2880,84 @@ export class PlayerCharacter {
     return true;
   }
 
+  /**
+   * Starts a 2.65s procedural soda-can drinking animation (raise -> double sip -> lower & refresh).
+   */
+  public startDrinkCan(colorHex: number, onComplete?: () => void): boolean {
+    if (this.isRidingMoto || this.housePoseMode !== 'none' || this.isRolling || this.isParkouring) {
+      return false;
+    }
+    if (this.isPistolEquipped) {
+      this.setPistolEquipped(false);
+    }
+    this.activeEmote = 'none';
+    this.emoteTimer = 0;
+    this.isCrouching = false;
+    this.isDrinking = true;
+    this.drinkTimer = this.drinkDuration;
+    this.drinkOnComplete = onComplete ?? null;
+    if (this.drinkCanBodyMat) this.drinkCanBodyMat.color.setHex(colorHex);
+    if (this.drinkCanGroup) {
+      this.drinkCanGroup.visible = true;
+      this.drinkCanGroup.rotation.set(Math.PI * 0.5, 0, 0);
+    }
+    return true;
+  }
+
+  public cancelDrinkCan(): void {
+    this.isDrinking = false;
+    this.drinkTimer = 0;
+    this.drinkOnComplete = null;
+    if (this.drinkCanGroup) {
+      this.drinkCanGroup.visible = false;
+      this.drinkCanGroup.rotation.set(Math.PI * 0.5, 0, 0);
+    }
+  }
+
+  public toggleCrouch(): boolean {
+    if (this.isRidingMoto || this.housePoseMode !== 'none') return this.isCrouching;
+    this.isCrouching = !this.isCrouching;
+    if (this.isCrouching) {
+      this.activeEmote = 'none';
+      this.emoteTimer = 0;
+    }
+    return this.isCrouching;
+  }
+
+  public triggerDodgeRoll(): boolean {
+    if (!this.isGrounded || this.isRidingMoto || this.housePoseMode !== 'none' || this.isRolling || this.rollCooldown > 0) {
+      return false;
+    }
+    const speed = Math.hypot(this.velX, this.velZ);
+    if (speed > 0.5) {
+      this.rollDirX = this.velX / speed;
+      this.rollDirZ = this.velZ / speed;
+      this.rollIsBackstep = false;
+    } else {
+      const fwd = this.getForwardDirection();
+      this.rollDirX = -fwd.x;
+      this.rollDirZ = -fwd.z;
+      this.rollIsBackstep = true;
+    }
+    this.isRolling = true;
+    this.rollTimer = this.rollDuration;
+    this.rollCooldown = 0.95;
+    this.activeEmote = 'none';
+    this.emoteTimer = 0;
+    this.coatPitchVel += 4.2;
+    return true;
+  }
+
+  public triggerEmote(kind: 'wave' | 'watch' | 'think'): boolean {
+    if (this.isRidingMoto || this.housePoseMode !== 'none' || this.isPistolEquipped || this.isRolling) {
+      return false;
+    }
+    this.activeEmote = kind;
+    this.emoteDuration = kind === 'wave' ? 2.1 : kind === 'watch' ? 2.2 : 2.6;
+    this.emoteTimer = this.emoteDuration;
+    return true;
+  }
+
   public applyIncomingHit(dirX: number, dirZ: number, strength: number = 1.6) {
     const len = Math.hypot(dirX, dirZ) || 1;
     this.hitRecoilX = (dirX / len) * strength;
@@ -2222,23 +3103,20 @@ export class PlayerCharacter {
 
     const b = this.aimBlend;
 
-    // Relaxed low-ready carry: pistol held comfortably down-forward at the hip
+    // Relaxed low-ready carry: pistol held steadily at the hip using persistent smoothed state (zero jitter!)
     if (b <= 0.005) {
-      const carrySwing = isMoving ? Math.sin(this.walkCycle) * 0.22 : 0;
+      const carrySwing = isMoving ? Math.sin(this.walkCycle) * 0.14 : 0;
+      const targetX = -0.26 - carrySwing;
+      const targetFX = -0.34 - this.pistolRecoil * 0.14;
+      const smooth = dt > 0 ? Math.min(1.0, 10.0 * dt) : 1.0;
+      this.pistolCarryArmX += (targetX - this.pistolCarryArmX) * smooth;
+      this.pistolCarryForeX += (targetFX - this.pistolCarryForeX) * smooth;
       if (this.rightArmPivot) {
         this.rightArmPivot.rotation.order = 'YXZ';
-        const curX = this.rightArmPivot.rotation.x;
-        const targetX = -0.26 - carrySwing;
-        this.rightArmPivot.rotation.set(
-          curX + (targetX - curX) * Math.min(1.0, 14.0 * dt),
-          this.rightArmPivot.rotation.y * (1 - Math.min(1.0, 14.0 * dt)),
-          0
-        );
+        this.rightArmPivot.rotation.set(this.pistolCarryArmX, 0, 0.06);
       }
       if (this.rightForearmPivot) {
-        const curFX = this.rightForearmPivot.rotation.x;
-        const targetFX = -0.34 - this.pistolRecoil * 0.14;
-        this.rightForearmPivot.rotation.set(curFX + (targetFX - curFX) * Math.min(1.0, 14.0 * dt), 0, 0);
+        this.rightForearmPivot.rotation.set(this.pistolCarryForeX, 0, 0);
       }
       return;
     }
@@ -2287,10 +3165,10 @@ export class PlayerCharacter {
     this.pistolAimPitch += (targetPitch - this.pistolAimPitch) * blend;
     this.pistolAimYaw += (clampedYaw - this.pistolAimYaw) * blend;
 
-    // Subtle organic breathing micro-sway while actively aiming
-    const swayAmt = dt > 0 ? (isMoving ? 0.014 : 0.007) * b : 0;
-    const swayPitch = Math.sin(this.aimSwayTime * 1.9) * swayAmt;
-    const swayYaw = Math.cos(this.aimSwayTime * 1.35) * swayAmt;
+    // Gentle, rock-steady breathing sway while aiming (eliminates hand/gun tremor!)
+    const swayAmt = dt > 0 ? (isMoving ? 0.005 : 0.0025) * b : 0;
+    const swayPitch = Math.sin(this.aimSwayTime * 1.45) * swayAmt;
+    const swayYaw = Math.cos(this.aimSwayTime * 1.05) * swayAmt;
     const effPitch = this.pistolAimPitch + swayPitch;
     const effYaw = this.pistolAimYaw + swayYaw;
 
@@ -2306,6 +3184,12 @@ export class PlayerCharacter {
       const baseTorsoX = this.torsoPivot.rotation.x;
       this.torsoPivot.rotation.y += (torsoYaw * b - this.torsoPivot.rotation.y) * blend;
       this.torsoPivot.rotation.x = baseTorsoX * (1 - b) + torsoAimPitch * b;
+    }
+    // Steady head gaze along aim direction (cancels idle/walk head wag while holding ADS)
+    if (this.headGroup) {
+      this.headGroup.rotation.y = this.headGroup.rotation.y * (1 - b) + (effYaw * 0.55) * b;
+      this.headGroup.rotation.x = this.headGroup.rotation.x * (1 - b) + (-effPitch * 0.45) * b;
+      this.headGroup.rotation.z *= (1 - b);
     }
 
     // Two-handed isosceles pistol stance:

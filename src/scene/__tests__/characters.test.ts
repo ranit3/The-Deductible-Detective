@@ -1954,4 +1954,121 @@ if (!npcRetaliated) {
 }
 console.log(`✓ Melee punch/kick combat verified: ${npcTestManager.npcs.length} city NPCs, fighter ${fighterNpc.config.name} injured & retaliated.`);
 
+// Verify procedural locomotion blends, crouch, dodge roll, backstep & emotes
+{
+  const procPlayer = new PlayerCharacter(scene);
+  procPlayer.setFirstPerson(false);
+  (procPlayer as any).keys.w = true;
+  (procPlayer as any).keys.shift = false;
+  procPlayer.update(0.05, camera, [], true, groundSampler);
+  const mb1 = (procPlayer as any).moveBlend;
+  if (mb1 <= 0 || mb1 >= 0.99) {
+    throw new Error(`Expected smooth partial moveBlend on first frame (no instant snap), got ${mb1}`);
+  }
+  for (let i = 0; i < 16; i++) procPlayer.update(0.04, camera, [], true, groundSampler);
+  const mbFull = (procPlayer as any).moveBlend;
+  if (mbFull < 0.9) throw new Error(`Expected moveBlend to converge toward 1, got ${mbFull}`);
+
+  // Crouch toggle lowers torso/pelvis smoothly
+  const crouching = procPlayer.toggleCrouch();
+  if (!crouching) throw new Error('Expected toggleCrouch() to enter crouch mode');
+  for (let i = 0; i < 15; i++) procPlayer.update(0.04, camera, [], true, groundSampler);
+  if ((procPlayer as any).crouchBlend < 0.85) {
+    throw new Error(`Expected crouchBlend > 0.85, got ${(procPlayer as any).crouchBlend}`);
+  }
+  procPlayer.toggleCrouch();
+
+  // Forward dodge roll while moving
+  if (!procPlayer.triggerDodgeRoll() || !procPlayer.isRolling) {
+    throw new Error('Expected forward dodge roll to activate while moving & grounded');
+  }
+  procPlayer.update(0.28, camera, [], true, groundSampler);
+  if (Math.abs((procPlayer as any).proceduralRoot.rotation.x) < 0.5) {
+    throw new Error('Expected forward roll pitch rotation mid-roll');
+  }
+  for (let i = 0; i < 15; i++) procPlayer.update(0.04, camera, [], true, groundSampler);
+  if (procPlayer.isRolling) throw new Error('Expected dodge roll to complete cleanly');
+
+  // Stop & test emotes + auto-cancel on movement
+  (procPlayer as any).keys.w = false;
+  for (let i = 0; i < 20; i++) procPlayer.update(0.04, camera, [], true, groundSampler);
+  if (!procPlayer.triggerEmote('wave') || procPlayer.activeEmote !== 'wave') {
+    throw new Error('Expected wave emote to trigger while idle');
+  }
+  procPlayer.update(0.25, camera, [], true, groundSampler);
+  (procPlayer as any).keys.w = true;
+  procPlayer.update(0.05, camera, [], true, groundSampler);
+  if ((procPlayer.activeEmote as string) !== 'none') {
+    throw new Error('Expected movement input to cancel standing emote cleanly');
+  }
+  (procPlayer as any).keys.w = false;
+
+  console.log(`✓ Procedural locomotion verified: smooth blend (${mb1.toFixed(2)} -> ${mbFull.toFixed(2)}), crouch, 360° dodge roll, and emotes.`);
+}
+
+// Verify GTA-style parkour: vault fence, climb up onto parked car roof, and mantle short wall
+{
+  const pkPlayer = new PlayerCharacter(scene);
+  pkPlayer.setFirstPerson(false);
+
+  // 1. Vault thin house fence (0.28 m thick, 0.9 m high)
+  const fenceBox = { minX: -2.0, maxX: 2.0, minZ: 0.6, maxZ: 0.88, maxY: 0.9 };
+  pkPlayer.setPosition(0, 0.0, 0.0);
+  pkPlayer.group.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0); // facing +Z
+  if (!pkPlayer.tryParkour([fenceBox], () => 0.0, [])) {
+    throw new Error('Expected tryParkour() to vault over thin house fence');
+  }
+  if (pkPlayer.parkourMode !== 'vault') {
+    throw new Error(`Expected vault mode for thin fence, got ${pkPlayer.parkourMode}`);
+  }
+  for (let i = 0; i < 20; i++) pkPlayer.update(0.04, camera, [fenceBox], true, () => 0.0, []);
+  if (pkPlayer.isParkouring || pkPlayer.position.z < 1.2) {
+    throw new Error(`Expected player to vault cleanly past fence! z=${pkPlayer.position.z.toFixed(2)}, parkouring=${pkPlayer.isParkouring}`);
+  }
+
+  // 2. Mantle / climb up onto short solid wall (1.6 m deep, 1.3 m high)
+  const wallBox = { minX: -2.0, maxX: 2.0, minZ: 5.7, maxZ: 7.3, maxY: 1.3 };
+  pkPlayer.setPosition(0, 0.0, 5.0);
+  pkPlayer.group.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0);
+  pkPlayer.update(0.3, camera, [], true, () => 0.0, []); // clear cooldown
+  if (!pkPlayer.tryParkour([wallBox], () => 0.0, [])) {
+    throw new Error('Expected tryParkour() to mantle onto short wall');
+  }
+  if ((pkPlayer.parkourMode as string) !== 'mantle') {
+    throw new Error(`Expected mantle mode for wide short wall, got ${pkPlayer.parkourMode}`);
+  }
+  for (let i = 0; i < 25; i++) pkPlayer.update(0.04, camera, [wallBox], true, () => 1.3, []);
+  if (pkPlayer.isParkouring || Math.abs(pkPlayer.position.y - 1.3) > 0.15) {
+    throw new Error(`Expected player on top of short wall (y=1.3), got y=${pkPlayer.position.y.toFixed(2)}`);
+  }
+
+  // 3. Climb up onto parked sedan hood/roof!
+  const parkedCar = env.town.cars.find((c) => c.bodyType === 'sedan')!;
+  parkedCar.position.set(20.0, 0.03, 20.0);
+  parkedCar.heading = 0;
+  parkedCar.speed = 0;
+  parkedCar.isRolledOver = false;
+  const roofH = parkedCar.getWalkableTopHeight(20.0, 20.0);
+  const hoodH = parkedCar.getWalkableTopHeight(20.0, 21.8);
+  if (roofH === null || hoodH === null || roofH <= hoodH) {
+    throw new Error(`Expected valid sedan roof (${roofH}) > hood (${hoodH}) walkable heights`);
+  }
+  pkPlayer.setPosition(20.0 - parkedCar.halfWidth - 0.65, 0.03, 20.0);
+  pkPlayer.group.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2); // facing +X into side of car
+  pkPlayer.update(0.3, camera, [], true, () => 0.03, [parkedCar]);
+  if (!pkPlayer.tryParkour([], () => 0.03, [parkedCar])) {
+    throw new Error('Expected tryParkour() to climb up onto parked sedan');
+  }
+  for (let i = 0; i < 25; i++) {
+    pkPlayer.update(0.04, camera, [], true, (x, z, cy) => {
+      const top = parkedCar.getWalkableTopHeight(x, z);
+      return top !== null && (cy ?? 0) >= top - 0.42 ? top : 0.03;
+    }, [parkedCar]);
+  }
+  if (pkPlayer.isParkouring || pkPlayer.position.y < roofH - 0.15) {
+    throw new Error(`Expected player standing on sedan roof (~${roofH.toFixed(2)}m), got y=${pkPlayer.position.y.toFixed(2)}`);
+  }
+  console.log(`✓ GTA parkour verified: fence vault, short-wall mantle (1.30m), and sedan roof climb (${pkPlayer.position.y.toFixed(2)}m).`);
+}
+
 console.log('--- ALL CHARACTER LOCOMOTION & VISUALS TESTS PASSED SUCCESSFULLY! ---');

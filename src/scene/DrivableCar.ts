@@ -1051,6 +1051,70 @@ export class DrivableCar {
     };
   }
 
+  /**
+   * Returns exact walkable top surface height (hood / roof / trunk) in world space
+   * so the player can climb up onto parked/slow cars and walk across them like GTA.
+   * Returns null for motorcycles, rolled-over cars, fast-moving cars, or points outside the body.
+   */
+  public getWalkableTopHeight(x: number, z: number): number | null {
+    if (this.bodyType === 'motorcycle' || this.bodyType === 'sportbike') return null;
+    if (this.isRolledOver || Math.abs(this.speed) >= 3.5) return null;
+
+    const dx = x - this.position.x;
+    const dz = z - this.position.z;
+    const cosH = Math.cos(this.heading);
+    const sinH = Math.sin(this.heading);
+    // Transform world delta into car local space (+Z forward, +X right)
+    const lx = dx * cosH - dz * sinH;
+    const lz = dx * sinH + dz * cosH;
+
+    if (Math.abs(lx) > this.halfWidth + 0.06 || Math.abs(lz) > this.halfLength + 0.06) {
+      return null;
+    }
+
+    const baseY = this.position.y;
+    let hoodH = 0.92;
+    let roofH = 1.44;
+    let trunkH = 1.04;
+    let hoodStartZ = this.halfLength * 0.34;
+    let trunkEndZ = -this.halfLength * 0.56;
+
+    if (this.bodyType === 'suv') {
+      hoodH = 1.18; roofH = 1.76; trunkH = 1.74;
+      hoodStartZ = this.halfLength * 0.42; trunkEndZ = -this.halfLength * 0.85;
+    } else if (this.bodyType === 'endeavour') {
+      hoodH = 1.26; roofH = 1.88; trunkH = 1.84;
+      hoodStartZ = this.halfLength * 0.40; trunkEndZ = -this.halfLength * 0.88;
+    } else if (this.bodyType === 'hatchback') {
+      hoodH = 0.96; roofH = 1.48; trunkH = 1.44;
+      hoodStartZ = this.halfLength * 0.38; trunkEndZ = -this.halfLength * 0.82;
+    } else if (this.bodyType === 'mini') {
+      hoodH = 0.90; roofH = 1.42; trunkH = 1.38;
+      hoodStartZ = this.halfLength * 0.36; trunkEndZ = -this.halfLength * 0.82;
+    } else if (this.bodyType === 'nsx') {
+      hoodH = 0.74; roofH = 1.18; trunkH = 0.88;
+      hoodStartZ = this.halfLength * 0.30; trunkEndZ = -this.halfLength * 0.48;
+    }
+
+    let localTop = roofH;
+    if (lz > hoodStartZ) {
+      const t = Math.min(1, (lz - hoodStartZ) / Math.max(0.25, this.halfLength - hoodStartZ));
+      localTop = roofH + (hoodH - roofH) * Math.min(1, t * 2.2);
+    } else if (lz < trunkEndZ) {
+      const t = Math.min(1, (trunkEndZ - lz) / Math.max(0.25, this.halfLength + trunkEndZ));
+      localTop = roofH + (trunkH - roofH) * Math.min(1, t * 2.2);
+    }
+    return baseY + localTop;
+  }
+
+  /**
+   * Subtle suspension dip when the player climbs or lands on the car roof/hood.
+   */
+  public applyRoofWeight(strength: number = 1.0): void {
+    this.heaveVel -= 0.14 * strength;
+    this.pitchVel += (Math.random() - 0.5) * 0.04 * strength;
+  }
+
   public getSpeedKmh(): number {
     return Math.round(Math.abs(this.speed) * 3.6);
   }

@@ -164,7 +164,7 @@ export class Environment {
     }
 
     // 3e. Corner Bite Street-Food Cafe & Patio (PLOT 01: x in [-25.1, -18.5], z in [-22.9, -11.4])
-    const cafeH = this.town?.cafe?.getGroundHeight(x, z);
+    const cafeH = this.town?.cafe?.getGroundHeight(x, z, currentY);
     if (cafeH !== null && cafeH !== undefined) {
       return cafeH;
     }
@@ -216,12 +216,13 @@ export class Environment {
     return this.mountain.isOffroadSurface(x, z);
   }
 
-  public update(elapsedSeconds: number, delta: number, focusPos?: THREE.Vector3): void {
+  public update(elapsedSeconds: number, delta: number, focusPos?: THREE.Vector3, frustum?: THREE.Frustum): void {
     this.mountain.update(elapsedSeconds, delta, focusPos);
+    this.town?.cafe?.update(elapsedSeconds, delta);
 
     if (focusPos) {
       // Phase P1–P3: Centralised streaming state machine (hysteresis + look-ahead + lazy queue)
-      this.cellManager.update(elapsedSeconds, delta, focusPos);
+      this.cellManager.update(elapsedSeconds, delta, focusPos, frustum);
       // Phase P4: Lightweight deterministic NPC record scheduler
       this.npcScheduler.update(delta, focusPos.x, focusPos.z);
     } else {

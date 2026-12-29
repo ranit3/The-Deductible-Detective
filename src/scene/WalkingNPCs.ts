@@ -1670,6 +1670,7 @@ export class WalkingNPC {
 export class WalkingNPCManager {
   public readonly npcs: WalkingNPC[] = [];
   private readonly _obstacles: ObstacleInfo[] = [];
+  private readonly _cullSphere = new THREE.Sphere();
   public liveAgentRadius: number = 58;
   public sleepAgentRadius: number = 70;
   public activeAgentCount: number = 0;
@@ -1881,7 +1882,9 @@ export class WalkingNPCManager {
     }>,
     staticColliders?: BoundingBox2D[],
     cameraPos?: THREE.Vector3,
-    colliderQuery?: (x: number, z: number, radius: number) => BoundingBox2D[]
+    colliderQuery?: (x: number, z: number, radius: number) => BoundingBox2D[],
+    frustum?: THREE.Frustum,
+    occlusionCuller?: { isEntityOccluded(pos: THREE.Vector3, radius: number, height: number): boolean }
   ) {
     let liveCount = 0;
     const focusX = playerPos?.x ?? cameraPos?.x;
@@ -1923,6 +1926,19 @@ export class WalkingNPCManager {
         const dSq = dx * dx + dz * dz;
         const limitSq = self.group.visible ? sleepSq : wakeSq;
         if (dSq > limitSq) {
+          self.group.visible = false;
+          continue;
+        }
+        // Lightweight camera-frustum cull: skip off-camera NPC AI/rig animation beyond close interaction radius
+        if (frustum && dSq > 14 * 14) {
+          this._cullSphere.set(self.position, 2.2);
+          if (!frustum.intersectsSphere(this._cullSphere)) {
+            self.group.visible = false;
+            continue;
+          }
+        }
+        // Conservative building-wall occlusion cull: skip NPCs hidden behind opaque buildings (>10m away)
+        if (occlusionCuller && dSq > 10 * 10 && occlusionCuller.isEntityOccluded(self.position, 0.45, 1.85)) {
           self.group.visible = false;
           continue;
         }

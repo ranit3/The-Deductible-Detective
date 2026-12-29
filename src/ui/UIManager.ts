@@ -63,6 +63,18 @@ export class UIManager {
   private drivingNeedleEl: SVGElement | null = null;
   private drivingSpeedArcEl: SVGElement | null = null;
   private drivingArcLen: number = 0;
+  private loadingTipTimer: number | null = null;
+  private loadingHideTimer: number | null = null;
+  private loadingTipIndex: number = 0;
+  private readonly loadingTips: string[] = [
+    'Press F near any parked car or bike to drive across the city and mountain roads.',
+    'Jump near cars, low walls, fences, or balconies with Space to climb and vault over them.',
+    'Hold Shift to sprint, press Z or Ctrl to crouch, and tap B to dodge roll.',
+    'Press M anytime to open the city map and explore stations, tunnels, and Corner Bite cafe.',
+    'Open Online Co-op from the main menu to host or join a 2-player session with a room code.',
+    'Press 1, 2, or 3 to play quick character emotes while exploring town.',
+    'Press Esc to open Settings and tweak HDRI lighting, shadows, AO, or graphics quality.'
+  ];
   private drivingDigitSpeedEl: HTMLElement | null = null;
   private drivingGearEl: HTMLElement | null = null;
   private drivingDmgTextEl: HTMLElement | null = null;
@@ -562,9 +574,50 @@ export class UIManager {
     }, 2800);
   }
 
+  public startLoadingTips() {
+    if (this.loadingTipTimer !== null) return;
+    const tipEl = document.getElementById('loadingTipText');
+    if (!tipEl) return;
+    tipEl.textContent = this.loadingTips[this.loadingTipIndex];
+    this.loadingTipTimer = window.setInterval(() => {
+      this.loadingTipIndex = (this.loadingTipIndex + 1) % this.loadingTips.length;
+      tipEl.style.opacity = '0';
+      window.setTimeout(() => {
+        tipEl.textContent = this.loadingTips[this.loadingTipIndex];
+        tipEl.style.opacity = '1';
+      }, 180);
+    }, 3200);
+  }
+
+  public setLoadingProgress(percent: number, stage?: string) {
+    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+    const barEl = document.getElementById('loadingProgressBar');
+    const pctEl = document.getElementById('loadingPercentLabel');
+    const stageEl = document.getElementById('loadingStageLabel');
+    if (barEl) barEl.style.width = `${clamped}%`;
+    if (pctEl) pctEl.textContent = `${String(clamped).padStart(2, '0')}%`;
+    if (stageEl && stage) stageEl.textContent = stage;
+  }
+
   public hideLoadingScreen() {
     const overlay = document.getElementById('loading-overlay');
-    if (overlay) overlay.classList.add('hidden');
+    if (this.loadingTipTimer !== null) {
+      window.clearInterval(this.loadingTipTimer);
+      this.loadingTipTimer = null;
+    }
+    this.setLoadingProgress(100, 'Open world ready!');
+    if (!overlay) return;
+    if (this.loadingHideTimer !== null) {
+      window.clearTimeout(this.loadingHideTimer);
+    }
+    // Brief hold at 100% then smooth fade-out and display:none to eliminate hidden animation overhead
+    this.loadingHideTimer = window.setTimeout(() => {
+      overlay.classList.add('hidden');
+      this.loadingHideTimer = window.setTimeout(() => {
+        overlay.style.display = 'none';
+        this.loadingHideTimer = null;
+      }, 480);
+    }, 260);
   }
 
   public setHudVisible(visible: boolean) {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { VirtualPointLight } from './LightPool';
 import { BoundingBox2D } from './PlayerCharacter';
+import { batchSceneAddedMeshes, batchStaticMeshes } from './StaticBatcher';
 import { Textures } from './Textures';
 
 /**
@@ -84,6 +85,7 @@ export class ModernCarGarage {
   }
 
   private buildGarage(): void {
+    const sceneExtStart = this.scene.children.length;
     const h = 3.85; // Modern tall workshop ceiling height
     const floorY = 0.10;
 
@@ -421,6 +423,15 @@ export class ModernCarGarage {
 
     // --- 7. Interior Garage Workshop Equipment (2-Post Lift, Tool Chest, Tire Rack, Lounge) ---
     this.buildWorkshopEquipment(floorY, mullionMat, brushedSteelMat);
+
+    // Batch static garage roof, workshop interior & exterior meshes
+    batchStaticMeshes(this.roofGroup, { excludeMaterials: [this.northGlassMat], namePrefix: 'BatchedGarageRoof' });
+    batchStaticMeshes(this.interiorGroup, { excludeMaterials: [this.northGlassMat], namePrefix: 'BatchedGarageInt' });
+    batchSceneAddedMeshes(this.scene, sceneExtStart, {
+      excludeObjects: [this.roofGroup, this.interiorGroup],
+      excludeMaterials: [this.northGlassMat],
+      namePrefix: 'BatchedGarageExt'
+    });
   }
 
   private buildWorkshopEquipment(

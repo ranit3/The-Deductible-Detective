@@ -3,20 +3,222 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
-  <title>The Deductible Detective - Forensic Claims Investigation</title>
+  <title>The Deductible Detective - Open World City Sandbox</title>
   
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Nunito:wght@700;800;900&display=swap" rel="stylesheet">
 </head>
 <body>
 
-  <!-- Loading Screen -->
-  <div id="loading-overlay">
-    <div class="loading-card">
-      <div class="loading-spinner"></div>
-      <h2 style="font-weight:900; color:var(--ink); margin-bottom:6px;">INITIALIZING CLAIMS BUREAU</h2>
-      <p style="font-size:13px; font-weight:800; color:#64748B;">Dispatching Deductible Detective to casualty location...</p>
+  <!-- Full-Bleed Cinematic Open-World Loading Screen (container-free) -->
+  <div id="loading-overlay" role="status" aria-live="polite" aria-label="Loading open world">
+    <!-- Full-bleed golden-hour open-world key art with slow Ken Burns drift (zero external network dependency) -->
+    <div class="loading-art-layer" aria-hidden="true">
+      <svg class="loading-key-art" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <!-- Deep twilight-to-golden-hour atmospheric sky -->
+          <linearGradient id="laSky" x1="0" y1="0" x2="0.15" y2="1">
+            <stop offset="0%" stop-color="#0B192C"/>
+            <stop offset="28%" stop-color="#1E3A5F"/>
+            <stop offset="56%" stop-color="#5B4F6B"/>
+            <stop offset="76%" stop-color="#C96F4B"/>
+            <stop offset="92%" stop-color="#F2B263"/>
+            <stop offset="100%" stop-color="#FDE39A"/>
+          </linearGradient>
+          <!-- Sun corona glow -->
+          <radialGradient id="laSunGlow" cx="68%" cy="62%" r="42%">
+            <stop offset="0%" stop-color="#FFFBE6" stop-opacity="0.98"/>
+            <stop offset="14%" stop-color="#FDE08A" stop-opacity="0.72"/>
+            <stop offset="38%" stop-color="#F29559" stop-opacity="0.32"/>
+            <stop offset="72%" stop-color="#C2594A" stop-opacity="0.08"/>
+            <stop offset="100%" stop-color="#1E3A5F" stop-opacity="0"/>
+          </radialGradient>
+          <!-- Soft diagonal sunbeams -->
+          <linearGradient id="laBeam" x1="0.8" y1="0.6" x2="0.15" y2="0.08">
+            <stop offset="0%" stop-color="#FFE9A8" stop-opacity="0.18"/>
+            <stop offset="55%" stop-color="#F4A261" stop-opacity="0.05"/>
+            <stop offset="100%" stop-color="#F4A261" stop-opacity="0"/>
+          </linearGradient>
+          <!-- Atmospheric mountain depth layers (Firewatch-style) -->
+          <linearGradient id="laMtnFar" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#6A4E69"/>
+            <stop offset="100%" stop-color="#3C2F4C"/>
+          </linearGradient>
+          <linearGradient id="laMtnMid" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#3D314A"/>
+            <stop offset="100%" stop-color="#1F2438"/>
+          </linearGradient>
+          <linearGradient id="laMtnNear" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#1C2938"/>
+            <stop offset="100%" stop-color="#0E1724"/>
+          </linearGradient>
+          <linearGradient id="laMist" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#F6B87A" stop-opacity="0"/>
+            <stop offset="55%" stop-color="#F6B87A" stop-opacity="0.22"/>
+            <stop offset="100%" stop-color="#F6B87A" stop-opacity="0"/>
+          </linearGradient>
+          <!-- Subtle reflective valley lake / avenue mist -->
+          <linearGradient id="laWater" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#F2B263" stop-opacity="0.52"/>
+            <stop offset="50%" stop-color="#8B5E5A" stop-opacity="0.34"/>
+            <stop offset="100%" stop-color="#101827" stop-opacity="0.88"/>
+          </linearGradient>
+          <!-- Headlight trail -->
+          <linearGradient id="laHeadlight" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#FFFBEB" stop-opacity="0.95"/>
+            <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+
+        <!-- Sky & golden sun corona -->
+        <rect width="1920" height="1080" fill="url(#laSky)"/>
+        <rect width="1920" height="1080" fill="url(#laSunGlow)"/>
+
+        <!-- Wispy high-altitude cirrus clouds catching gold underside -->
+        <g opacity="0.34">
+          <path d="M180,210 C320,175 490,192 660,170 C760,158 840,182 910,186 C760,210 540,224 310,222 Z" fill="#F6B87A"/>
+          <path d="M980,165 C1150,126 1380,148 1560,132 C1670,122 1780,152 1860,160 C1660,184 1420,188 1190,178 Z" fill="#FDE09B"/>
+          <path d="M40,340 C220,310 380,328 560,305 C690,290 790,320 880,326 C640,352 380,358 140,352 Z" fill="#E89268"/>
+          <path d="M1180,295 C1350,270 1560,282 1760,265 C1850,258 1900,272 1920,278 L1920,318 C1680,326 1420,318 1180,295 Z" fill="#FFD38A"/>
+        </g>
+
+        <!-- Faint twilight stars in upper sky -->
+        <g fill="#FFFDF5" opacity="0.55">
+          <circle cx="148" cy="86" r="1.4"/><circle cx="312" cy="142" r="1.1"/><circle cx="468" cy="64" r="1.6"/>
+          <circle cx="642" cy="118" r="1.0"/><circle cx="810" cy="52" r="1.5"/><circle cx="1044" cy="92" r="1.2"/>
+          <circle cx="1220" cy="68" r="1.7"/><circle cx="1485" cy="108" r="1.1"/><circle cx="1712" cy="76" r="1.4"/>
+        </g>
+
+        <!-- Crisp golden sun disk -->
+        <circle cx="1308" cy="656" r="96" fill="#FFF8DC" opacity="0.96"/>
+        <circle cx="1308" cy="656" r="132" fill="#FDE08A" opacity="0.22"/>
+
+        <!-- Diagonal volumetric sun shafts -->
+        <polygon points="1308,656 180,0 560,0" fill="url(#laBeam)"/>
+        <polygon points="1308,656 760,0 1090,0" fill="url(#laBeam)"/>
+        <polygon points="1308,656 1260,0 1640,0" fill="url(#laBeam)"/>
+
+        <!-- Distant Pinecrest Ridge range -->
+        <path d="M0,645 L140,565 L285,612 L465,495 L635,582 L820,468 L995,576 L1165,486 L1335,595 L1510,432 L1695,538 L1845,462 L1920,515 L1920,1080 L0,1080 Z" fill="url(#laMtnFar)"/>
+
+        <!-- Mid-horizon warm valley mist band -->
+        <rect x="0" y="520" width="1920" height="220" fill="url(#laMist)"/>
+
+        <!-- Second alpine ridge with sun-rim highlight edge -->
+        <path d="M0,692 L185,590 L370,664 L575,542 L785,638 L965,556 L1175,652 L1410,518 L1615,618 L1790,536 L1920,598 L1920,1080 L0,1080 Z" fill="url(#laMtnMid)"/>
+        <path d="M575,542 L785,638 L965,556 L1175,652 L1410,518 L1615,618" fill="none" stroke="#F6B87A" stroke-width="2.5" opacity="0.42"/>
+
+        <!-- Curving low-elevation railway viaduct & tunnel portal on right hillside -->
+        <g opacity="0.88">
+          <path d="M980,742 Q1290,716 1560,692 L1560,708 Q1290,730 980,758 Z" fill="#182233"/>
+          <!-- Compact low bridge piers -->
+          <rect x="1142" y="734" width="16" height="58" fill="#121B29"/>
+          <rect x="1264" y="724" width="16" height="62" fill="#121B29"/>
+          <rect x="1386" y="712" width="16" height="66" fill="#121B29"/>
+          <!-- Vaulted stone tunnel portal -->
+          <path d="M1530,722 L1530,668 Q1576,634 1622,668 L1622,722 Z" fill="#0F1726"/>
+          <path d="M1548,722 L1548,678 Q1576,654 1604,678 L1604,722 Z" fill="#06090F"/>
+          <!-- Tiny illuminated train headlight emerging near viaduct -->
+          <circle cx="1312" cy="722" r="5" fill="#FEF08A"/>
+          <rect x="1230" y="720" width="82" height="10" rx="2" fill="#233247"/>
+          <g fill="#FDE68A" opacity="0.85">
+            <rect x="1240" y="722" width="9" height="4" rx="1"/><rect x="1254" y="722" width="9" height="4" rx="1"/>
+            <rect x="1268" y="722" width="9" height="4" rx="1"/><rect x="1282" y="722" width="9" height="4" rx="1"/>
+            <rect x="1296" y="722" width="9" height="4" rx="1"/>
+          </g>
+        </g>
+
+        <!-- Midground valley pond reflection -->
+        <ellipse cx="1095" cy="792" rx="340" ry="34" fill="url(#laWater)"/>
+        <rect x="1180" y="772" width="210" height="3" rx="1.5" fill="#FDE68A" opacity="0.45"/>
+        <rect x="1235" y="784" width="130" height="2.5" rx="1" fill="#FDE68A" opacity="0.32"/>
+
+        <!-- City valley silhouette (distinct varied architecture: cafe, houses, showroom, towers, station) -->
+        <path d="M0,785 L75,785 L75,726 L128,726 L128,785 L162,785 L162,692 L222,692 L222,742 L265,742 L265,785 L318,785 L318,714 L384,714 L384,672 L438,672 L438,785 L495,785 L495,738 L572,738 L572,785 L624,785 L624,704 L696,704 L696,785 L746,785 L746,648 L808,648 L808,785 L862,785 L862,722 L928,722 L928,785 L978,785 L978,738 L1042,738 L1042,785 L1110,785 L1110,750 L1185,750 L1185,785 L1920,785 L1920,1080 L0,1080 Z" fill="url(#laMtnNear)"/>
+
+        <!-- Warm lit city windows & Corner Bite cafe string-lights glow -->
+        <g fill="#FDE68A" opacity="0.72">
+          <rect x="176" y="708" width="6" height="8" rx="1"/><rect x="190" y="708" width="6" height="8" rx="1"/>
+          <rect x="176" y="726" width="6" height="8" rx="1"/><rect x="204" y="726" width="6" height="8" rx="1"/>
+          <rect x="398" y="688" width="7" height="9" rx="1"/><rect x="414" y="688" width="7" height="9" rx="1"/>
+          <rect x="398" y="708" width="7" height="9" rx="1"/><rect x="414" y="728" width="7" height="9" rx="1"/>
+          <rect x="642" y="722" width="12" height="8" rx="1"/><rect x="664" y="722" width="12" height="8" rx="1"/>
+          <rect x="762" y="666" width="7" height="9" rx="1"/><rect x="780" y="666" width="7" height="9" rx="1"/>
+          <rect x="762" y="686" width="7" height="9" rx="1"/><rect x="780" y="706" width="7" height="9" rx="1"/>
+          <rect x="762" y="726" width="7" height="9" rx="1"/><rect x="780" y="746" width="7" height="9" rx="1"/>
+          <rect x="880" y="738" width="10" height="8" rx="1"/><rect x="900" y="738" width="10" height="8" rx="1"/>
+        </g>
+        <!-- Warm coral cafe storefront glow -->
+        <g fill="#E76F51" opacity="0.88">
+          <rect x="506" y="754" width="54" height="10" rx="2"/>
+          <rect x="328" y="746" width="44" height="8" rx="2"/>
+        </g>
+        <!-- Subtle hanging cafe patio string-light dots -->
+        <g fill="#FFF7C2" opacity="0.9">
+          <circle cx="512" cy="744" r="2.2"/><circle cx="526" cy="747" r="2.2"/><circle cx="540" cy="747" r="2.2"/><circle cx="554" cy="744" r="2.2"/>
+        </g>
+
+        <!-- Foreground highway embankment & sweeping perspective road -->
+        <path d="M0,842 Q420,806 860,828 Q1380,854 1920,762 L1920,1080 L0,1080 Z" fill="#0B111C"/>
+        <path d="M0,884 Q560,842 1140,860 Q1580,874 1920,808 L1920,862 Q1560,926 1120,910 Q560,892 0,942 Z" fill="#131C2B"/>
+        <!-- Golden dashed highway divider & distant light streaks -->
+        <path d="M0,913 Q560,867 1130,885 Q1570,899 1920,835" fill="none" stroke="#F4A261" stroke-width="2.5" stroke-dasharray="32 36" opacity="0.38"/>
+        <rect x="1340" y="852" width="110" height="3.5" rx="2" fill="url(#laHeadlight)" transform="rotate(-8 1340 852)"/>
+        <rect x="780" y="858" width="90" height="3" rx="1.5" fill="url(#laHeadlight)" opacity="0.7"/>
+
+        <!-- Crisp dark foreground pine silhouettes along left & right frame edges -->
+        <g fill="#070B12">
+          <!-- Left pines (subtle framing behind negative space) -->
+          <polygon points="48,1080 96,745 144,1080"/>
+          <polygon points="10,1080 42,792 80,1080"/>
+          <polygon points="122,1080 156,808 190,1080"/>
+          <!-- Right hillside pines -->
+          <polygon points="1685,1080 1732,695 1780,1080"/>
+          <polygon points="1752,1080 1806,625 1860,1080"/>
+          <polygon points="1834,1080 1882,668 1928,1080"/>
+        </g>
+
+        <!-- Grounded dark foreground ridge -->
+        <path d="M0,956 Q480,938 1020,966 Q1520,992 1920,906 L1920,1080 L0,1080 Z" fill="#05080E"/>
+      </svg>
+    </div>
+
+    <!-- Cinematic vignette & bottom-left readability scrim (no boxes/cards) -->
+    <div class="loading-vignette" aria-hidden="true"></div>
+    <div class="loading-scrim" aria-hidden="true"></div>
+
+    <!-- Subtle drifting golden dust particles -->
+    <div class="loading-dust" aria-hidden="true"></div>
+
+    <!-- Bare top-left eyebrow watermark -->
+    <header class="loading-topbar">
+      <span class="loading-eyebrow-text">OPEN WORLD &nbsp;·&nbsp; CITY SANDBOX</span>
+      <span class="loading-version-text">BUILD 1.0</span>
+    </header>
+
+    <!-- Bottom floating game title lockup & minimalist telemetry -->
+    <footer class="loading-footer">
+      <div class="loading-lockup">
+        <div class="loading-title-kicker">THE DEDUCTIBLE</div>
+        <h1 class="loading-title-hero">DETECTIVE</h1>
+        <p id="loadingTipText" class="loading-tip-line">
+          Press F near any parked car or bike to drive across the city and mountain roads.
+        </p>
+      </div>
+
+      <div class="loading-telemetry">
+        <span id="loadingStageLabel" class="loading-stage-text">Initializing open-world engine</span>
+        <span class="loading-telemetry-sep" aria-hidden="true"></span>
+        <span id="loadingPercentLabel" class="loading-percent-text">08%</span>
+      </div>
+    </footer>
+
+    <!-- Razor-thin full-width bottom edge progress line with glowing leading spark -->
+    <div class="loading-edge-track" aria-hidden="true">
+      <div id="loadingProgressBar" class="loading-edge-fill" style="width: 8%;">
+        <span class="loading-edge-spark"></span>
+      </div>
     </div>
   </div>
 

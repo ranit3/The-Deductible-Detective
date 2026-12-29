@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { VirtualPointLight } from './LightPool';
 import { BoundingBox2D } from './PlayerCharacter';
+import { batchSceneAddedMeshes, batchStaticMeshes } from './StaticBatcher';
 import { Textures } from './Textures';
 import type { BreakableFenceManager } from './BreakableFence';
 
@@ -400,6 +401,7 @@ export class HawthorneHouse {
   }
 
   private buildHouse(): void {
+    const sceneExtStart = this.scene.children.length;
     const b = this.bounds;
     const w = b.maxX - b.minX; // 8.0m
     const d = b.maxZ - b.minZ; // 7.2m
@@ -549,6 +551,41 @@ export class HawthorneHouse {
     this.buildAttachedGarage(
       sidingMat, creamTrimMat, stoneMat, roofShingleMat, shutterMat, brassMat, copperMat, darkWoodMat, hedgeMat
     );
+
+    // Batch static meshes across house & garage groups (preserving doors, fireplace flame & cutaway north walls)
+    const dynamicObjs: THREE.Object3D[] = [];
+    if (this.fireFlameMesh) dynamicObjs.push(this.fireFlameMesh);
+    for (const d of this.doors) {
+      for (const p of d.pivots) dynamicObjs.push(p.obj);
+      if (d.overheadPanels) {
+        for (const op of d.overheadPanels) dynamicObjs.push(op.obj);
+      }
+    }
+    const cutawayMats = [this.northWall1Mat, this.northWall2Mat, this.garageNorthWallMat];
+    const batchOpts = (prefix: string) => ({
+      excludeObjects: dynamicObjs,
+      excludeMaterials: cutawayMats,
+      namePrefix: prefix
+    });
+    batchStaticMeshes(this.roofGroup, batchOpts('BatchedHouseRoof'));
+    batchStaticMeshes(this.secondFloorGroup, batchOpts('BatchedHouseF2'));
+    batchStaticMeshes(this.interior1Group, batchOpts('BatchedHouseInt1'));
+    batchStaticMeshes(this.interior2Group, batchOpts('BatchedHouseInt2'));
+    batchStaticMeshes(this.garageRoofGroup, batchOpts('BatchedHGasRoof'));
+    batchStaticMeshes(this.garageInteriorGroup, batchOpts('BatchedHGasInt'));
+    batchSceneAddedMeshes(this.scene, sceneExtStart, {
+      excludeObjects: [
+        this.roofGroup,
+        this.secondFloorGroup,
+        this.interior1Group,
+        this.interior2Group,
+        this.garageRoofGroup,
+        this.garageInteriorGroup,
+        ...dynamicObjs
+      ],
+      excludeMaterials: cutawayMats,
+      namePrefix: 'BatchedHouseExt'
+    });
   }
 
   private buildFrontPorchAndYard(
@@ -1609,7 +1646,7 @@ export class HawthorneHouse {
         bal.position.set(sideX, f2 + 0.44, bz);
         g.add(bal);
       }
-      this.colliders.push({ minX: sideX - 0.12, maxX: sideX + 0.12, minZ: b.balcMaxZ, maxZ: b.balcMinZ, minY: 2.25, maxY: 4.5 });
+      this.colliders.push({ minX: sideX - 0.12, maxX: sideX + 0.12, minZ: b.balcMinZ, maxZ: b.balcMaxZ, minY: 2.25, maxY: 4.5 });
       // Balcony roof support column
       const col = new THREE.Mesh(new THREE.BoxGeometry(0.16, h2 - 0.1, 0.16), creamTrimMat);
       col.position.set(sideX, f2 + (h2 - 0.1) * 0.5, b.balcMaxZ + 0.06);

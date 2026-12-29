@@ -137,7 +137,7 @@ export class MountainOffroad {
   public campingArea: CampingArea | null = null;
   private terrainUniformTime = { value: 0 };
   private grassUniformTime = { value: 0 };
-  private grassMesh: THREE.InstancedMesh | null = null;
+  private grassMeshes: THREE.InstancedMesh[] = [];
   private mountainPropsGroup: THREE.Group = new THREE.Group();
   private shadowFloraMeshes: THREE.InstancedMesh[] = [];
   private terrainChunks: Array<{ mesh: THREE.Mesh; cx: number; cz: number }> = [];
@@ -1759,22 +1759,33 @@ export class MountainOffroad {
     }
 
     const dummy = new THREE.Object3D();
+    // Split boulders into 2x2 spatial quadrants with explicit bounding spheres for per-zone frustum culling
     boulderGeos.forEach((geo, v) => {
       const list = boulderBatches[v];
       if (list.length === 0) return;
-      const inst = new THREE.InstancedMesh(geo, boulderMat, list.length);
-      inst.castShadow = true;
-      inst.receiveShadow = true;
-      list.forEach((item, idx) => {
-        dummy.position.copy(item.pos);
-        dummy.rotation.set(item.rotX, item.rotY, 0);
-        dummy.scale.copy(item.scale);
-        dummy.updateMatrix();
-        inst.setMatrixAt(idx, dummy.matrix);
+      const quads: Array<typeof list> = [[], [], [], []];
+      list.forEach((item) => {
+        const q = (item.pos.x >= 135 ? 1 : 0) + (item.pos.z >= 10 ? 2 : 0);
+        quads[q].push(item);
       });
-      inst.instanceMatrix.needsUpdate = true;
-      this.shadowFloraMeshes.push(inst);
-      this.mountainPropsGroup.add(inst);
+      quads.forEach((qList) => {
+        if (qList.length === 0) return;
+        const inst = new THREE.InstancedMesh(geo, boulderMat, qList.length);
+        inst.castShadow = true;
+        inst.receiveShadow = true;
+        qList.forEach((item, idx) => {
+          dummy.position.copy(item.pos);
+          dummy.rotation.set(item.rotX, item.rotY, 0);
+          dummy.scale.copy(item.scale);
+          dummy.updateMatrix();
+          inst.setMatrixAt(idx, dummy.matrix);
+        });
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingBox();
+        inst.computeBoundingSphere();
+        this.shadowFloraMeshes.push(inst);
+        this.mountainPropsGroup.add(inst);
+      });
     });
 
     // --- 2. Organic Alpine Conifers (3 multi-branch curved-trunk variants, NO basic cones!) ---
@@ -1863,30 +1874,42 @@ export class MountainOffroad {
       });
     });
 
+    // Split conifers into 2x2 spatial quadrants with explicit bounding spheres so off-camera slopes cull cleanly
     treePrototypes.forEach((proto, v) => {
       const list = treeBatches[v];
       if (list.length === 0) return;
-
-      const trunkInst = new THREE.InstancedMesh(proto.trunkGeo, barkMat, list.length);
-      const foliageInst = new THREE.InstancedMesh(proto.foliageGeo, needleMat, list.length);
-      trunkInst.castShadow = true;
-      trunkInst.receiveShadow = true;
-      foliageInst.castShadow = true;
-      foliageInst.receiveShadow = true;
-
-      list.forEach((t, idx) => {
-        dummy.position.copy(t.pos);
-        dummy.rotation.set(t.leanX, t.rotY, t.leanZ);
-        dummy.scale.setScalar(t.scale);
-        dummy.updateMatrix();
-        trunkInst.setMatrixAt(idx, dummy.matrix);
-        foliageInst.setMatrixAt(idx, dummy.matrix);
+      const quads: Array<typeof list> = [[], [], [], []];
+      list.forEach((t) => {
+        const q = (t.pos.x >= 140 ? 1 : 0) + (t.pos.z >= 10 ? 2 : 0);
+        quads[q].push(t);
       });
-      trunkInst.instanceMatrix.needsUpdate = true;
-      foliageInst.instanceMatrix.needsUpdate = true;
-      this.shadowFloraMeshes.push(trunkInst, foliageInst);
-      this.mountainPropsGroup.add(trunkInst);
-      this.mountainPropsGroup.add(foliageInst);
+      quads.forEach((qList) => {
+        if (qList.length === 0) return;
+        const trunkInst = new THREE.InstancedMesh(proto.trunkGeo, barkMat, qList.length);
+        const foliageInst = new THREE.InstancedMesh(proto.foliageGeo, needleMat, qList.length);
+        trunkInst.castShadow = true;
+        trunkInst.receiveShadow = true;
+        foliageInst.castShadow = true;
+        foliageInst.receiveShadow = true;
+
+        qList.forEach((t, idx) => {
+          dummy.position.copy(t.pos);
+          dummy.rotation.set(t.leanX, t.rotY, t.leanZ);
+          dummy.scale.setScalar(t.scale);
+          dummy.updateMatrix();
+          trunkInst.setMatrixAt(idx, dummy.matrix);
+          foliageInst.setMatrixAt(idx, dummy.matrix);
+        });
+        trunkInst.instanceMatrix.needsUpdate = true;
+        foliageInst.instanceMatrix.needsUpdate = true;
+        trunkInst.computeBoundingBox();
+        trunkInst.computeBoundingSphere();
+        foliageInst.computeBoundingBox();
+        foliageInst.computeBoundingSphere();
+        this.shadowFloraMeshes.push(trunkInst, foliageInst);
+        this.mountainPropsGroup.add(trunkInst);
+        this.mountainPropsGroup.add(foliageInst);
+      });
     });
 
     // --- 3. Wind-Swaying Alpine Grass Tufts (Instanced multi-blade curved geometry) ---
@@ -1935,12 +1958,25 @@ export class MountainOffroad {
     }
 
     if (grassTransforms.length > 0) {
-      const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassTransforms.length);
-      grassInst.receiveShadow = true;
-      grassTransforms.forEach((m, idx) => grassInst.setMatrixAt(idx, m));
-      grassInst.instanceMatrix.needsUpdate = true;
-      this.grassMesh = grassInst;
-      this.mountainPropsGroup.add(grassInst);
+      // Split alpine grass into 2x2 spatial chunks with explicit bounding spheres (prevents culling failure)
+      const grassQuads: THREE.Matrix4[][] = [[], [], [], []];
+      const posTmp = new THREE.Vector3();
+      for (let i = 0; i < grassTransforms.length; i++) {
+        posTmp.setFromMatrixPosition(grassTransforms[i]);
+        const q = (posTmp.x >= 136 ? 1 : 0) + (posTmp.z >= 10 ? 2 : 0);
+        grassQuads[q].push(grassTransforms[i]);
+      }
+      grassQuads.forEach((qList) => {
+        if (qList.length === 0) return;
+        const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, qList.length);
+        grassInst.receiveShadow = true;
+        qList.forEach((m, idx) => grassInst.setMatrixAt(idx, m));
+        grassInst.instanceMatrix.needsUpdate = true;
+        grassInst.computeBoundingBox();
+        grassInst.computeBoundingSphere();
+        this.grassMeshes.push(grassInst);
+        this.mountainPropsGroup.add(grassInst);
+      });
     }
   }
 
@@ -2355,8 +2391,9 @@ export class MountainOffroad {
     const showCamp = campDistSq <= 95 * 95;
 
     this.mountainPropsGroup.visible = fx > -55;
-    if (this.grassMesh) {
-      this.grassMesh.visible = fx > 34;
+    const showGrass = fx > 34;
+    for (let i = 0; i < this.grassMeshes.length; i++) {
+      this.grassMeshes[i].visible = showGrass;
     }
     if (this.waterMesh) {
       this.waterMesh.visible = fx > -10;
@@ -2396,7 +2433,7 @@ export class MountainOffroad {
       this.terrainUniformTime.value = elapsedSeconds;
     }
     if (nearMountain) {
-      if (this.grassMesh?.visible) {
+      if (this.grassMeshes.length > 0 && this.grassMeshes[0].visible) {
         this.grassUniformTime.value = elapsedSeconds;
       }
       if (this.anemometerRotor) {

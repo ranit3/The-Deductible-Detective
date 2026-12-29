@@ -26,7 +26,7 @@ import './styles/report.css';
 class App {
   private caseManager: CaseManager;
   private sound: SoundEffects;
-  private sceneManager: SceneManager;
+  private sceneManager!: SceneManager;
   private ui: UIManager;
   private mpRoom: MultiplayerRoom;
 
@@ -37,6 +37,7 @@ class App {
   private currentNearHouseTarget: HouseInteractTarget | null = null;
   private activeHouseSeat: HouseSeat | null = null;
   private isNearDealershipDesk: boolean = false;
+  private isNearVendingMachine: boolean = false;
   private hoveredClueHit: RaycastHitInfo | null = null;
   private hasEnteredWorld: boolean = false;
 
@@ -53,14 +54,28 @@ class App {
     // 3. Initialize UI Layer (HTML/CSS Overlays on top of Canvas)
     this.ui = new UIManager(this.caseManager, this.sound);
     this.ui.setHudVisible(false);
+    this.ui.startLoadingTips();
+    this.ui.setLoadingProgress(10, 'Initializing open-world engine…');
 
-    // 4. Initialize 3D Scene Layer (Three.js rendering only)
-    this.sceneManager = new SceneManager(container, () => {
-      this.ui.hideLoadingScreen();
-      this.onEngineReady();
+    // 4. Yield a paint frame so the loading screen renders immediately before heavy 3D init
+    requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        this.ui.setLoadingProgress(14, 'Building 3D city & mountain ridge…');
+        this.sceneManager = new SceneManager(
+          container,
+          () => {
+            queueMicrotask(() => {
+              this.onEngineReady();
+              this.ui.hideLoadingScreen();
+            });
+          },
+          (percent, stage) => {
+            this.ui.setLoadingProgress(percent, stage);
+          }
+        );
+        this.bindEvents();
+      }, 0);
     });
-
-    this.bindEvents();
   }
 
   private onEngineReady() {
@@ -319,6 +334,12 @@ class App {
     this.sceneManager.onNearDealershipDesk = (isNear) => {
       if (this.isNearDealershipDesk === isNear) return;
       this.isNearDealershipDesk = isNear;
+      this.updateInteractionPrompt();
+    };
+
+    this.sceneManager.onNearVendingMachine = (isNear) => {
+      if (this.isNearVendingMachine === isNear) return;
+      this.isNearVendingMachine = isNear;
       this.updateInteractionPrompt();
     };
 
@@ -672,6 +693,11 @@ class App {
         true,
         `<span class="kbd">E</span> Browse &amp; Buy Vehicles: <strong>Auto Gallery Reception</strong>`
       );
+    } else if (this.isNearVendingMachine) {
+      this.ui.showPrompt(
+        true,
+        `<span class="kbd">E</span> Buy Cold Drink ($2): <strong>Corner Bite Vending</strong>`
+      );
     } else if (this.currentNearHouseTarget) {
       const t = this.currentNearHouseTarget;
       const actionText =
@@ -858,6 +884,16 @@ class App {
           this.ui.hideClueCard();
           this.sceneManager.releasePointerLock();
           this.ui.dealershipView.open();
+        } else if (this.isNearVendingMachine) {
+          const flavor = this.sceneManager.triggerVendingMachine((name) => {
+            this.ui.showToast(`✨ Refreshed! Finished ${name}.`);
+          });
+          if (flavor) {
+            this.sound.playSodaPop();
+            this.ui.showToast(`🥤 Dispensed ${flavor.name}!`);
+            this.isNearVendingMachine = false;
+            this.updateInteractionPrompt();
+          }
         } else if (this.currentNearHouseTarget) {
           const res = this.sceneManager.triggerHouseInteraction();
           if (res) {
@@ -1028,17 +1064,27 @@ class App {
         this.repairTargetVehicle();
       }
 
-      // 4. Open Notebook (N)
+      // 4. Open Notebook (N) — only inside the mission building
       else if (e.code === 'KeyN') {
+        if (!this.sceneManager.isInsideMissionBuilding()) return;
         this.sound.playPageFlip();
         this.ui.notebookView.toggle();
         if (this.ui.notebookView.isOpen) this.sceneManager.releasePointerLock();
       }
 
-      // 5. File Report (R)
+      // 5. Reload Pistol (R) in open world when gun is equipped; File Report only inside the mission building
       else if (e.code === 'KeyR') {
-        this.sceneManager.releasePointerLock();
-        this.ui.reportView.show();
+        if (this.sceneManager.player.isPistolEquipped && !this.sceneManager.activeCar) {
+          const ps = this.sceneManager.pistolSystem;
+          if (ps.startReload()) {
+            this.sound.playPageFlip();
+            this.ui.setPistolHUD(true, ps.ammo, ps.magSize, ps.isReloading);
+            this.ui.showToast('🔄 Reloading 9mm...');
+          }
+        } else if (this.sceneManager.isInsideMissionBuilding()) {
+          this.sceneManager.releasePointerLock();
+          this.ui.reportView.show();
+        }
       }
 
       // 6. Open City Map (M)

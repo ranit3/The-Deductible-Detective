@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import type { HouseInteractTarget, HouseSeat } from './HawthorneHouse';
 import { BoundingBox2D } from './PlayerCharacter';
+import { batchStaticMeshes } from './StaticBatcher';
 import { Textures } from './Textures';
 
 /**
@@ -19,6 +21,40 @@ export class StreetCafe {
   public readonly group: THREE.Group = new THREE.Group();
   public readonly detailGroup: THREE.Group = new THREE.Group();
   public readonly colliders: BoundingBox2D[] = [];
+  public readonly seats: HouseSeat[] = [];
+  private cookGroup: THREE.Group | null = null;
+  private cookHead: THREE.Group | null = null;
+  private cookTorso: THREE.Group | null = null;
+  private cookRightArm: THREE.Group | null = null;
+  private cookRightForearm: THREE.Group | null = null;
+  private cookLeftArm: THREE.Group | null = null;
+  private cookSpatula: THREE.Group | null = null;
+  private cookPatty: THREE.Mesh | null = null;
+  private cookSteamPuffs: Array<{ mesh: THREE.Mesh; baseX: number; baseY: number; baseZ: number; phase: number; speed: number }> = [];
+  // Vending machine animated state
+  private vendFlapPivot: THREE.Group | null = null;
+  private vendDropCan: THREE.Group | null = null;
+  private vendDropCanBodyMat: THREE.MeshStandardMaterial | null = null;
+  private vendStatusLedMat: THREE.MeshStandardMaterial | null = null;
+  private vendDispenseTimer: number = 0;
+  private readonly vendDispenseDuration: number = 0.85;
+  private vendFlavorIndex: number = 0;
+  private readonly vendPos = new THREE.Vector3(-22.15, 0.10, -22.28);
+  private readonly vendFlavors: Array<{ name: string; color: number }> = [
+    { name: 'Cherry Cola', color: 0xef4444 },
+    { name: 'Electric Citrus', color: 0x38bdf8 },
+    { name: 'Lime Fizz', color: 0x22c55e },
+    { name: 'Orange Splash', color: 0xf97316 },
+    { name: 'Berry Pop', color: 0xec4899 },
+    { name: 'Golden Ginger', color: 0xfbbf24 }
+  ];
+  private readonly walkableSurfaces: Array<{
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    topY: number;
+  }> = [];
 
   public readonly bounds = {
     lotMinX: -25.1,
@@ -41,9 +77,22 @@ export class StreetCafe {
   }
 
   /**
-   * Returns exact patio / deck elevation when walking onto the Corner Bite lot.
+   * Returns exact patio / deck / prop-top elevation when walking onto or jumping over Corner Bite.
    */
-  public getGroundHeight(x: number, z: number): number | null {
+  public getGroundHeight(x: number, z: number, currentY?: number): number | null {
+    // Allow standing cleanly on top of climbed tables, chairs, stools, planters & counters
+    if (currentY !== undefined) {
+      let bestTop: number | null = null;
+      for (let i = 0; i < this.walkableSurfaces.length; i++) {
+        const s = this.walkableSurfaces[i];
+        if (x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ) {
+          if (currentY >= s.topY - 0.35 && (bestTop === null || s.topY > bestTop)) {
+            bestTop = s.topY;
+          }
+        }
+      }
+      if (bestTop !== null) return bestTop;
+    }
     // Raised cedar dining deck (front/Main Street patio)
     if (x >= -24.7 && x <= -19.1 && z >= -15.9 && z <= -12.3) {
       return 0.16;
@@ -55,8 +104,456 @@ export class StreetCafe {
     return null;
   }
 
+  private addSolidProp(
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number,
+    maxY: number,
+    minY: number = 0.0,
+    walkableTop: boolean = true
+  ): void {
+    this.colliders.push({ minX, maxX, minZ, maxZ, minY, maxY });
+    if (walkableTop) {
+      this.walkableSurfaces.push({ minX, maxX, minZ, maxZ, topY: maxY });
+    }
+  }
+
   public setDetailVisible(visible: boolean): void {
     this.detailGroup.visible = visible;
+  }
+
+  /**
+   * Returns the nearest interactive Corner Bite seat (bar stool or patio chair/table).
+   */
+  public findNearestInteractable(pos: THREE.Vector3): HouseInteractTarget | null {
+    let best: HouseSeat | null = null;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < this.seats.length; i++) {
+      const s = this.seats[i];
+      if (Math.abs(pos.y - s.floorY) > 1.2) continue;
+      const dx = pos.x - s.pos.x;
+      const dz = pos.z - s.pos.z;
+      const dSq = dx * dx + dz * dz;
+      const maxR = s.interactRadius;
+      if (dSq <= maxR * maxR && dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = s;
+      }
+    }
+    if (!best) return null;
+    return { type: 'sit', id: best.id, label: best.label, seat: best };
+  }
+
+  /**
+   * Returns true when the player is standing in front of the Corner Bite soda vending machine.
+   */
+  public isNearVendingMachine(pos: THREE.Vector3): boolean {
+    if (Math.abs(pos.y - 0.10) > 1.2) return false;
+    const dx = pos.x - this.vendPos.x;
+    const dz = pos.z - (this.vendPos.z - 0.65);
+    return dx * dx + dz * dz <= 1.85 * 1.85;
+  }
+
+  public isVendingBusy(): boolean {
+    return this.vendDispenseTimer > 0;
+  }
+
+  /**
+   * Dispenses the next chilled soda flavor with chute flap + tumbling can animation.
+   */
+  public dispenseDrink(): { name: string; color: number } | null {
+    if (this.vendDispenseTimer > 0) return null;
+    const flavor = this.vendFlavors[this.vendFlavorIndex % this.vendFlavors.length];
+    this.vendFlavorIndex++;
+    this.vendDispenseTimer = this.vendDispenseDuration;
+    if (this.vendDropCan && this.vendDropCanBodyMat) {
+      this.vendDropCanBodyMat.color.setHex(flavor.color);
+      this.vendDropCan.visible = true;
+    }
+    return flavor;
+  }
+
+  /**
+   * Animates the cafe cook (breathing, window glances, spatula patty-flip), steam wisps & vending dispense.
+   */
+  public update(elapsedSeconds: number, delta: number = 0.016): void {
+    if (!this.detailGroup.visible) return;
+    const t = elapsedSeconds;
+    const dt = Math.min(0.05, Math.max(0, delta));
+
+    // Animate vending machine dispense flap, tumbling soda can & green ready/dispense LED
+    if (this.vendDispenseTimer > 0) {
+      this.vendDispenseTimer = Math.max(0, this.vendDispenseTimer - dt);
+      const p = 1 - this.vendDispenseTimer / this.vendDispenseDuration; // 0 -> 1
+      if (this.vendStatusLedMat) {
+        const blink = Math.sin(p * Math.PI * 8) > 0;
+        this.vendStatusLedMat.emissive.setHex(blink ? 0x4ade80 : 0x166534);
+        this.vendStatusLedMat.emissiveIntensity = blink ? 2.6 : 0.6;
+      }
+      if (this.vendFlapPivot) {
+        const flapOpen = p < 0.7 ? Math.sin(Math.min(1, p / 0.38) * Math.PI) : 0;
+        this.vendFlapPivot.rotation.x = flapOpen * 0.95;
+      }
+      if (this.vendDropCan) {
+        if (p < 0.28) {
+          const dropT = p / 0.28;
+          this.vendDropCan.position.set(-22.24, 0.78 - dropT * dropT * 0.44, -22.58);
+          this.vendDropCan.rotation.set(dropT * Math.PI * 1.4, 0, Math.PI * 0.5);
+        } else if (p < 0.85) {
+          const restT = (p - 0.28) / 0.57;
+          const bounce = Math.abs(Math.sin(restT * Math.PI * 2.0)) * (1 - restT) * 0.07;
+          this.vendDropCan.position.set(-22.24, 0.34 + bounce, -22.64 - Math.min(1, restT * 2.4) * 0.08);
+          this.vendDropCan.rotation.set(Math.PI * 0.5 * (1 - Math.min(1, restT * 2.2)), 0, Math.PI * 0.5 * (1 - Math.min(1, restT * 2.2)));
+        } else {
+          this.vendDropCan.visible = false;
+        }
+      }
+      if (this.vendDispenseTimer <= 0) {
+        if (this.vendFlapPivot) this.vendFlapPivot.rotation.x = 0;
+        if (this.vendDropCan) this.vendDropCan.visible = false;
+        if (this.vendStatusLedMat) {
+          this.vendStatusLedMat.emissive.setHex(0x22c55e);
+          this.vendStatusLedMat.emissiveIntensity = 1.4;
+        }
+      }
+    }
+
+    if (this.cookTorso) {
+      const breath = Math.sin(t * 2.1);
+      this.cookTorso.position.y = 0.72 + breath * 0.012;
+      this.cookTorso.rotation.y = Math.sin(t * 0.65) * 0.14;
+      this.cookTorso.rotation.z = Math.sin(t * 0.48) * 0.03;
+    }
+
+    if (this.cookHead) {
+      // Alternates glancing between West counter customers, North window & subtle friendly nod
+      const glance = Math.sin(t * 0.42) * 0.42;
+      const nod = Math.pow(Math.max(0, Math.sin(t * 1.15)), 8) * 0.12;
+      this.cookHead.rotation.set(0.03 + nod, glance, Math.sin(t * 0.55) * 0.04, 'YXZ');
+    }
+
+    if (this.cookRightArm && this.cookRightForearm) {
+      // Periodic spatula flip cycle every ~4.5 seconds
+      const cycle = t % 4.5;
+      const flipPhase = cycle > 2.6 && cycle < 3.55 ? (cycle - 2.6) / 0.95 : 0;
+      const flipWave = Math.sin(flipPhase * Math.PI);
+
+      this.cookRightArm.rotation.x = -0.52 - Math.sin(t * 1.3) * 0.06 - flipWave * 0.34;
+      this.cookRightArm.rotation.z = -0.14;
+      this.cookRightForearm.rotation.x = -0.58 - flipWave * 0.42;
+      if (this.cookSpatula) {
+        this.cookSpatula.rotation.z = flipWave * 0.65;
+      }
+      if (this.cookPatty) {
+        // Patty hops gently off the spatula blade and lands back during flip
+        this.cookPatty.position.y = 0.024 + flipWave * 0.22;
+        this.cookPatty.rotation.x = flipWave * Math.PI;
+      }
+    }
+
+    if (this.cookLeftArm) {
+      this.cookLeftArm.rotation.x = -0.18 + Math.sin(t * 0.9 + 1.2) * 0.08;
+      this.cookLeftArm.rotation.z = 0.10 + Math.sin(t * 0.6) * 0.04;
+    }
+
+    for (let i = 0; i < this.cookSteamPuffs.length; i++) {
+      const p = this.cookSteamPuffs[i];
+      const u = (t * p.speed + p.phase) % 1;
+      p.mesh.position.set(
+        p.baseX + Math.sin(t * 1.4 + p.phase * 6.0) * 0.06 * u,
+        p.baseY + u * 0.55,
+        p.baseZ + Math.cos(t * 1.1 + p.phase * 5.0) * 0.05 * u
+      );
+      const s = 0.55 + u * 1.35;
+      p.mesh.scale.setScalar(s);
+      (p.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - u) * 0.34;
+    }
+  }
+
+  /**
+   * Builds a richly sculpted, procedurally textured street-food chef inside the Corner Bite kiosk.
+   */
+  private buildChef(cx: number, floorY: number, cz: number, steelMat: THREE.Material): void {
+    const cook = new THREE.Group();
+    cook.name = 'CornerBiteCook';
+    cook.position.set(cx, floorY, cz);
+    cook.rotation.y = -Math.PI / 2; // Facing West toward counter & bar-stool customers
+
+    const skinMat = Textures.buildPBRMaterial(
+      { color: 0xffffff, roughness: 0.64 },
+      Textures.createSkinTexture('#D8A47C', true),
+      { normalStrength: 0.6, minRough: 0.52, maxRough: 0.78 }
+    );
+    const jacketMat = Textures.buildPBRMaterial(
+      { color: 0xf8fafc, roughness: 0.78 },
+      Textures.createKnitTeeTexture('#F8FAFC'),
+      { normalStrength: 0.7, minRough: 0.68, maxRough: 0.90 }
+    );
+    const pantsMat = Textures.buildPBRMaterial(
+      { color: 0xffffff, roughness: 0.84 },
+      Textures.createDetailedDenimTexture('#1F2937'),
+      { normalStrength: 0.9, minRough: 0.74, maxRough: 0.94 }
+    );
+    const apronMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.82 });
+    const apronDarkMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.85 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x2c1b12, roughness: 0.72 });
+    const shoeMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.62 });
+    const soleMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.75 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.30, metalness: 0.85 });
+    const towelMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.9 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x9a6434, roughness: 0.72 });
+    const pattyMat = new THREE.MeshStandardMaterial({ color: 0x4b2b1d, roughness: 0.85 });
+
+    // Sculpted LatheGeometry helper for smooth anatomical legs & arms
+    const legGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.048, -0.58),
+      new THREE.Vector2(0.056, -0.34),
+      new THREE.Vector2(0.066, -0.26),
+      new THREE.Vector2(0.072, -0.10),
+      new THREE.Vector2(0.080, 0.0)
+    ], 12);
+    const upperArmGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.044, -0.22),
+      new THREE.Vector2(0.050, -0.12),
+      new THREE.Vector2(0.058, 0.0)
+    ], 12);
+    const forearmGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.030, -0.23),
+      new THREE.Vector2(0.037, -0.12),
+      new THREE.Vector2(0.044, 0.0)
+    ], 10);
+
+    // Legs & slip-resistant kitchen shoes
+    for (const side of [-1, 1]) {
+      const leg = new THREE.Group();
+      leg.position.set(side * 0.105, 0.68, 0);
+      const limb = new THREE.Mesh(legGeo, pantsMat);
+      limb.castShadow = true;
+      leg.add(limb);
+
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.068, 0.215), shoeMat);
+      shoe.position.set(0, -0.625, 0.04);
+      shoe.castShadow = true;
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.122, 0.022, 0.225), soleMat);
+      sole.position.set(0, -0.665, 0.04);
+      leg.add(shoe, sole);
+      cook.add(leg);
+    }
+
+    // Torso pivot (chef jacket, double buttons, crimson bistro apron, belt & towel)
+    const torso = new THREE.Group();
+    torso.position.set(0, 0.72, 0);
+    this.cookTorso = torso;
+    cook.add(torso);
+
+    // Waist / pelvis
+    const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.165, 0.15, 14), pantsMat);
+    pelvis.scale.set(1.08, 1.0, 0.80);
+    pelvis.position.set(0, 0.02, 0);
+    torso.add(pelvis);
+
+    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.176, 0.176, 0.04, 14), trimMat);
+    belt.scale.set(1.08, 1.0, 0.81);
+    belt.position.set(0, 0.075, 0);
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.036, 0.016), brassMat);
+    buckle.position.set(0, 0.075, 0.145);
+    torso.add(belt, buckle);
+
+    // Double-breasted white chef jacket sculpted torso
+    const jacketGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.165, 0.08),
+      new THREE.Vector2(0.178, 0.24),
+      new THREE.Vector2(0.198, 0.42),
+      new THREE.Vector2(0.172, 0.50),
+      new THREE.Vector2(0.095, 0.54)
+    ], 16);
+    const jacket = new THREE.Mesh(jacketGeo, jacketMat);
+    jacket.scale.set(1.10, 1.0, 0.78);
+    jacket.castShadow = true;
+    jacket.receiveShadow = true;
+    torso.add(jacket);
+
+    // Mandarin collar with dark charcoal piping
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.096, 0.055, 14), jacketMat);
+    collar.position.set(0, 0.54, 0);
+    const collarTrim = new THREE.Mesh(new THREE.TorusGeometry(0.090, 0.008, 6, 16), trimMat);
+    collarTrim.rotation.x = Math.PI / 2;
+    collarTrim.position.set(0, 0.562, 0);
+    torso.add(collar, collarTrim);
+
+    // Red neckerchief tucked at collar
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.098, 0.016, 8, 14), apronMat);
+    scarf.rotation.x = Math.PI / 2 + 0.15;
+    scarf.position.set(0, 0.515, 0.012);
+    const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.09, 0.012), apronMat);
+    scarfTail.position.set(0.015, 0.46, 0.132);
+    scarfTail.rotation.z = -0.22;
+    torso.add(scarf, scarfTail);
+
+    // Double row of 6 dark chef coat buttons + vertical flap line
+    for (const bx of [-0.046, 0.046]) {
+      for (const by of [0.27, 0.35, 0.43]) {
+        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), trimMat);
+        btn.position.set(bx, by, 0.148);
+        btn.scale.z = 0.5;
+        torso.add(btn);
+      }
+    }
+
+    // Crimson bib apron (front panel, waist ties, brass grommets, pocket + towel & tasting spoon!)
+    const apronBib = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.24, 0.016), apronMat);
+    apronBib.position.set(0, 0.23, 0.148);
+    const apronSkirt = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.018), apronMat);
+    apronSkirt.position.set(0, -0.09, 0.152);
+    apronSkirt.castShadow = true;
+    const apronBand = new THREE.Mesh(new THREE.CylinderGeometry(0.184, 0.184, 0.036, 14), apronDarkMat);
+    apronBand.scale.set(1.10, 1.0, 0.84);
+    apronBand.position.set(0, 0.11, 0);
+    const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.12, 0.014), apronDarkMat);
+    pocket.position.set(-0.045, 0.01, 0.165);
+    const towel = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.15, 0.022), towelMat);
+    towel.position.set(0.11, 0.02, 0.166);
+    towel.rotation.z = 0.14;
+    const spoonHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.006, 0.18, 6), woodMat);
+    spoonHandle.position.set(-0.075, 0.07, 0.172);
+    spoonHandle.rotation.z = 0.18;
+    const apronStrapL = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.22, 0.012), apronDarkMat);
+    apronStrapL.position.set(-0.09, 0.41, 0.122);
+    apronStrapL.rotation.x = -0.35;
+    const apronStrapR = apronStrapL.clone();
+    apronStrapR.position.x = 0.09;
+    torso.add(apronBib, apronSkirt, apronBand, pocket, towel, spoonHandle, apronStrapL, apronStrapR);
+
+    // Head, sculpted face, mustache, ears, hair & tall pleated white chef toque!
+    const head = new THREE.Group();
+    head.position.set(0, 0.65, 0.005);
+    this.cookHead = head;
+    torso.add(head);
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.064, 0.10, 10), skinMat);
+    neck.position.set(0, -0.09, 0);
+    head.add(neck);
+
+    const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.126, 18, 16), skinMat);
+    cranium.scale.set(0.95, 1.04, 0.96);
+    cranium.castShadow = true;
+    head.add(cranium);
+
+    // Ears
+    for (const side of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 6), skinMat);
+      ear.scale.set(0.55, 1.0, 0.72);
+      ear.position.set(side * 0.12, -0.005, -0.005);
+      head.add(ear);
+    }
+
+    // Hair sides/back peeking under toque
+    const hairBack = new THREE.Mesh(
+      new THREE.SphereGeometry(0.128, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      hairMat
+    );
+    hairBack.rotation.x = -0.35;
+    hairBack.position.set(0, 0.02, -0.015);
+    head.add(hairBack);
+
+    // Expressive eyebrows, eyes with specular catchlight, nose, warm smile & chef mustache
+    for (const side of [-1, 1]) {
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.019, 8, 8), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 }));
+      sclera.position.set(side * 0.044, 0.018, 0.108);
+      sclera.scale.z = 0.6;
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.010, 8, 8), new THREE.MeshBasicMaterial({ color: 0x1e293b }));
+      iris.position.set(side * 0.044, 0.018, 0.118);
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.010, 0.014), hairMat);
+      brow.position.set(side * 0.044, 0.044, 0.110);
+      brow.rotation.z = side * -0.08;
+      head.add(sclera, iris, brow);
+
+      // Curled handlebar mustache halves
+      const stache = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.036, 4, 8), hairMat);
+      stache.rotation.z = Math.PI / 2 + side * -0.22;
+      stache.position.set(side * 0.026, -0.034, 0.112);
+      head.add(stache);
+    }
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.020, 8, 8), skinMat);
+    nose.scale.set(0.88, 1.0, 1.25);
+    nose.position.set(0, -0.008, 0.122);
+    head.add(nose);
+
+    // Classic pleated tall white chef toque (headband + puffy crown)
+    const toqueBand = new THREE.Mesh(new THREE.CylinderGeometry(0.126, 0.122, 0.095, 16), jacketMat);
+    toqueBand.position.set(0, 0.11, -0.004);
+    toqueBand.castShadow = true;
+    const toqueStripe = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.127, 0.018, 16), apronMat);
+    toqueStripe.position.set(0, 0.072, -0.004);
+    const toqueCrown = new THREE.Mesh(new THREE.LatheGeometry([
+      new THREE.Vector2(0.118, 0.15),
+      new THREE.Vector2(0.158, 0.21),
+      new THREE.Vector2(0.168, 0.28),
+      new THREE.Vector2(0.132, 0.34),
+      new THREE.Vector2(0.04, 0.36),
+      new THREE.Vector2(0.0, 0.36)
+    ], 14), jacketMat);
+    toqueCrown.position.set(0, 0, -0.006);
+    toqueCrown.castShadow = true;
+    head.add(toqueBand, toqueStripe, toqueCrown);
+
+    // Articulated arms (rolled-up white chef sleeves + muscular forearms + hands)
+    const buildArm = (side: -1 | 1) => {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(side * 0.225, 0.44, 0.0);
+      const sleeve = new THREE.Mesh(upperArmGeo, jacketMat);
+      sleeve.castShadow = true;
+      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.012, 6, 12), jacketMat);
+      cuff.rotation.x = Math.PI / 2;
+      cuff.position.set(0, -0.20, 0);
+      const forearm = new THREE.Group();
+      forearm.position.set(0, -0.21, 0);
+      const skinArm = new THREE.Mesh(forearmGeo, skinMat);
+      skinArm.castShadow = true;
+      const hand = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.068, 0.036), skinMat);
+      hand.position.set(0, -0.24, 0.01);
+      forearm.add(skinArm, hand);
+      shoulder.add(sleeve, cuff, forearm);
+      if (side === -1) {
+        // Small thermometer / pen pocket on left upper sleeve
+        const pen = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.09, 6), apronMat);
+        pen.position.set(-0.048, -0.09, 0.018);
+        shoulder.add(pen);
+      }
+      return { shoulder, forearm, hand };
+    };
+
+    const leftArm = buildArm(-1);
+    const rightArm = buildArm(1);
+    this.cookLeftArm = leftArm.shoulder;
+    this.cookRightArm = rightArm.shoulder;
+    this.cookRightForearm = rightArm.forearm;
+    torso.add(leftArm.shoulder, rightArm.shoulder);
+
+    // Stainless steel burger spatula + sizzling smash patty in right hand!
+    const spatula = new THREE.Group();
+    spatula.position.set(0, -0.245, 0.028);
+    spatula.rotation.x = Math.PI / 2;
+    const spHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.14, 8), woodMat);
+    spHandle.position.set(0, 0.04, 0);
+    const spShaft = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.14, 0.006), steelMat);
+    spShaft.position.set(0, 0.16, 0);
+    const spBlade = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.115, 0.006), steelMat);
+    spBlade.position.set(0, 0.25, 0.008);
+    spBlade.rotation.x = 0.22;
+    const patty = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.022, 10), pattyMat);
+    patty.position.set(0, 0.024, 0.008);
+    patty.rotation.x = Math.PI / 2;
+    spBlade.add(patty);
+    spatula.add(spHandle, spShaft, spBlade);
+    rightArm.forearm.add(spatula);
+    this.cookSpatula = spatula;
+    this.cookPatty = patty;
+
+    this.cookGroup = cook;
+    this.detailGroup.add(cook);
   }
 
   private buildCafe(): void {
@@ -150,12 +647,14 @@ export class StreetCafe {
     patioSlab.receiveShadow = true;
     this.group.add(patioSlab);
 
-    // Subtle limestone perimeter edging along west/north/south edges (flush at y = 0.11)
+    // Subtle limestone perimeter edging along north/south/east edges (flush at y = 0.11)
     const curbN = new THREE.Mesh(new THREE.BoxGeometry(lotW + 0.08, 0.12, 0.18), limestoneMat);
     curbN.position.set(lotCX, 0.05, this.bounds.lotMaxZ);
     const curbS = curbN.clone();
     curbS.position.z = this.bounds.lotMinZ;
-    this.group.add(curbN, curbS);
+    const curbE = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, lotD + 0.08), limestoneMat);
+    curbE.position.set(this.bounds.lotMaxX, 0.05, lotCZ);
+    this.group.add(curbN, curbS, curbE);
 
     // Raised warm cedar dining terrace on the Main Street half (z in [-15.9, -12.3])
     const timberDeck = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.08, 3.6), deckWoodMat);
@@ -229,7 +728,7 @@ export class StreetCafe {
     northKick.position.set(kx, kFloorY + 0.09, kz + kd * 0.5 + 0.01);
     this.group.add(westKick, northKick);
 
-    // Wide butcher-block wood serving counters (with overhang for bar stools!)
+    // Wide butcher-block wood serving counters (with overhang for bar stools + seamless NW corner fill!)
     const westCounter = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.08, kd + 0.04), butcherBlockMat);
     westCounter.position.set(kx - kw * 0.5 - 0.08, kFloorY + counterH + 0.04, kz);
     westCounter.castShadow = true;
@@ -238,7 +737,16 @@ export class StreetCafe {
     northCounter.position.set(kx, kFloorY + counterH + 0.04, kz + kd * 0.5 + 0.08);
     northCounter.castShadow = true;
     northCounter.receiveShadow = true;
-    this.group.add(westCounter, northCounter);
+    const cornerCounter = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.46), butcherBlockMat);
+    cornerCounter.position.set(kx - kw * 0.5 - 0.23, kFloorY + counterH + 0.04, kz + kd * 0.5 + 0.21);
+    cornerCounter.castShadow = true;
+    cornerCounter.receiveShadow = true;
+    // Under-counter apron skirt sealing the overhanging lip cleanly into the wainscot walls
+    const westApron = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.10, kd - 0.06), darkIronMat);
+    westApron.position.set(kx - kw * 0.5 - 0.10, kFloorY + counterH - 0.05, kz);
+    const northApron = new THREE.Mesh(new THREE.BoxGeometry(kw - 0.06, 0.10, 0.22), darkIronMat);
+    northApron.position.set(kx, kFloorY + counterH - 0.05, kz + kd * 0.5 + 0.10);
+    this.group.add(westCounter, northCounter, cornerCounter, westApron, northApron);
 
     // Corner steel structural columns supporting roof overhang
     for (const [cx, cz] of [
@@ -259,9 +767,9 @@ export class StreetCafe {
     fascia.castShadow = true;
     this.group.add(fascia);
 
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(kw + 0.85, 0.16, kd + 0.85), roofMat);
-    roof.position.set(kx - 0.08, kFloorY + kh + 0.58, kz);
-    roof.rotation.z = 0.055; // Subtle architectural shed slope draining west
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(kw + 0.85, 0.18, kd + 0.85), roofMat);
+    roof.position.set(kx - 0.08, kFloorY + kh + 0.51, kz);
+    roof.rotation.z = 0.055; // Subtle architectural shed slope draining west, seated flush on fascia
     roof.castShadow = true;
     roof.receiveShadow = true;
     this.group.add(roof);
@@ -336,9 +844,9 @@ export class StreetCafe {
     menuFace.rotation.y = -Math.PI / 2;
     this.group.add(menuBack, menuFace);
 
-    // Exterior menu board on South wall facing Harbor Pkwy!
+    // Exterior menu board on South wall facing Harbor Pkwy (shifted East so vending machine never blocks it!)
     const southMenu = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.3), menuMat);
-    southMenu.position.set(kx - 0.5, kFloorY + 1.85, kz - kd * 0.5 - 0.02);
+    southMenu.position.set(kx + 0.45, kFloorY + 2.02, kz - kd * 0.5 - 0.02);
     southMenu.rotation.y = Math.PI;
     this.group.add(southMenu);
 
@@ -634,22 +1142,23 @@ export class StreetCafe {
       this.detailGroup.add(wire);
     }
 
-    // Sidewalk A-Frame chalkboard sign near front entry!
+    // Sidewalk A-Frame chalkboard sign near front entry (per-side pivoted panels seal front/back faces cleanly)
     const aTex = Textures.createCafeAFrameTexture();
     const aMat = new THREE.MeshStandardMaterial({ map: aTex ?? undefined, roughness: 0.55 });
     const aGroup = new THREE.Group();
     aGroup.position.set(-24.15, floorY, -11.95);
     aGroup.rotation.y = 0.28;
     for (const side of [-1, 1]) {
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.86, 0.04), darkIronMat);
-      panel.position.set(0, 0.42, side * 0.14);
-      panel.rotation.x = side * -0.18;
+      const leaf = new THREE.Group();
+      leaf.position.set(0, 0.42, side * 0.14);
+      leaf.rotation.x = side * -0.18;
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.86, 0.045), darkIronMat);
       panel.castShadow = true;
       const face = new THREE.Mesh(new THREE.PlaneGeometry(0.50, 0.78), aMat);
-      face.position.set(0, 0.42, side * 0.165);
-      face.rotation.x = side * -0.18;
+      face.position.set(0, 0, side * 0.025);
       if (side < 0) face.rotation.y = Math.PI;
-      aGroup.add(panel, face);
+      leaf.add(panel, face);
+      aGroup.add(leaf);
     }
     this.detailGroup.add(aGroup);
 
@@ -681,29 +1190,293 @@ export class StreetCafe {
     binLid.position.set(-19.25, floorY + 0.78, -11.95);
     this.detailGroup.add(bin, binLid);
 
-    // Vintage red outdoor soda vending fridge tucked against South wall
-    const vend = new THREE.Mesh(
-      new THREE.BoxGeometry(0.76, 1.68, 0.56),
-      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.36, metalness: 0.35 })
-    );
-    vend.position.set(-22.15, floorY + 0.84, -22.28);
+    // Detailed retro-modern interactive soda vending machine (South wall, clears menu board!)
+    const vx = this.vendPos.x;
+    const vz = this.vendPos.z;
+    const vendBodyMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.34, metalness: 0.36 });
+    const vend = new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.72, 0.58), vendBodyMat);
+    vend.position.set(vx, floorY + 0.90, vz);
     vend.castShadow = true;
-    const vendGlow = new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.05, 0.04), brassMat);
-    vendGlow.position.set(-22.15, floorY + 0.98, -22.58);
-    this.detailGroup.add(vend, vendGlow);
-
-    // Register compact colliders ONLY around the solid kiosk box & patio corner posts (aisles stay walkable!)
-    this.colliders.push(
-      {
-        minX: this.bounds.kioskMinX - 0.1,
-        maxX: this.bounds.kioskMaxX + 0.1,
-        minZ: this.bounds.kioskMinZ - 0.1,
-        maxZ: this.bounds.kioskMaxZ + 0.1,
-        minY: floorY,
-        maxY: kFloorY + kh + 0.6
-      },
-      // East privacy fence
-      { minX: -18.85, maxX: -18.58, minZ: -22.3, maxZ: -12.3, minY: floorY, maxY: floorY + 1.6 }
+    vend.receiveShadow = true;
+    // 4 rubber leveling feet seated flush on cobblestones
+    for (const [fx, fz] of [[-0.34, -0.22], [0.34, -0.22], [-0.34, 0.22], [0.34, 0.22]]) {
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.05, 8), darkIronMat);
+      foot.position.set(vx + fx, floorY + 0.025, vz + fz);
+      this.detailGroup.add(foot);
+    }
+    // Side stainless corner trim rails & louver vents
+    for (const side of [-1, 1]) {
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.72, 0.04), steelMat);
+      trim.position.set(vx + side * 0.415, floorY + 0.90, vz - 0.29);
+      this.detailGroup.add(trim);
+    }
+    // Illuminated "COLD DRINKS • $2" header marquee
+    const vendHeaderTex = Textures.createVendingHeaderTexture();
+    const vendHeaderBack = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.24, 0.04), darkIronMat);
+    vendHeaderBack.position.set(vx, floorY + 1.60, vz - 0.295);
+    const vendHeaderFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.68, 0.20),
+      new THREE.MeshStandardMaterial({
+        map: vendHeaderTex ?? undefined,
+        emissive: new THREE.Color(0x7f1d1d),
+        emissiveIntensity: 0.45,
+        roughness: 0.25
+      })
     );
+    vendHeaderFace.position.set(vx, floorY + 1.60, vz - 0.318);
+    vendHeaderFace.rotation.y = Math.PI;
+
+    // Recessed chilled display bay (left side)
+    const vendFrame = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.96, 0.05), darkIronMat);
+    vendFrame.position.set(vx - 0.09, floorY + 0.98, vz - 0.29);
+    const vendBack = new THREE.Mesh(
+      new THREE.BoxGeometry(0.50, 0.90, 0.03),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x1e3a5f, emissiveIntensity: 0.72, roughness: 0.38 })
+    );
+    vendBack.position.set(vx - 0.09, floorY + 0.98, vz - 0.305);
+    const vendGlass = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.50, 0.90),
+      new THREE.MeshStandardMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.16, roughness: 0.08, metalness: 0.25, depthWrite: false })
+    );
+    vendGlass.position.set(vx - 0.09, floorY + 0.98, vz - 0.338);
+    vendGlass.rotation.y = Math.PI;
+
+    // Right-side coin / keypad / status LED control panel
+    const ctrlPanel = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.92, 0.05), darkIronMat);
+    ctrlPanel.position.set(vx + 0.28, floorY + 0.98, vz - 0.29);
+    const statusLedMat = new THREE.MeshStandardMaterial({
+      color: 0x4ade80,
+      emissive: 0x22c55e,
+      emissiveIntensity: 1.4,
+      roughness: 0.2
+    });
+    const statusLed = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.032, 0.02), statusLedMat);
+    statusLed.position.set(vx + 0.28, floorY + 1.32, vz - 0.318);
+    this.vendStatusLedMat = statusLedMat;
+    const billSlot = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.045, 0.025), steelMat);
+    billSlot.position.set(vx + 0.28, floorY + 1.18, vz - 0.318);
+    const coinSlot = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.06, 0.025), brassMat);
+    coinSlot.position.set(vx + 0.28, floorY + 1.07, vz - 0.318);
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 2; c++) {
+        const keyBtn = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.036, 0.02), steelMat);
+        keyBtn.position.set(vx + 0.255 + c * 0.05, floorY + 0.94 - r * 0.058, vz - 0.318);
+        this.detailGroup.add(keyBtn);
+      }
+    }
+
+    // Bottom recessed dispense chute + hinged PUSH flap
+    const chuteRecess = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.26, 0.14), new THREE.MeshStandardMaterial({ color: 0x090d14, roughness: 0.9 }));
+    chuteRecess.position.set(vx - 0.09, floorY + 0.28, vz - 0.26);
+    const chuteLip = new THREE.Mesh(new THREE.BoxGeometry(0.60, 0.03, 0.10), steelMat);
+    chuteLip.position.set(vx - 0.09, floorY + 0.16, vz - 0.32);
+    const flapPivot = new THREE.Group();
+    flapPivot.position.set(vx - 0.09, floorY + 0.39, vz - 0.32);
+    const flapMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.50, 0.21, 0.022),
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.52, roughness: 0.18, metalness: 0.45 })
+    );
+    flapMesh.position.set(0, -0.105, 0);
+    const flapHandle = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.024, 0.03), darkIronMat);
+    flapHandle.position.set(0, -0.15, -0.012);
+    flapPivot.add(flapMesh, flapHandle);
+    this.vendFlapPivot = flapPivot;
+
+    // Animated dropped soda can (tumbles out of dispense chute when [E] is pressed)
+    const dropCan = new THREE.Group();
+    dropCan.visible = false;
+    const dropBodyMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.24, metalness: 0.52 });
+    const dropBody = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.125, 12), dropBodyMat);
+    const dropTop = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.035, 0.016, 12), steelMat);
+    dropTop.position.y = 0.068;
+    const dropBot = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.030, 0.014, 12), steelMat);
+    dropBot.position.y = -0.068;
+    dropCan.add(dropBody, dropTop, dropBot);
+    dropCan.position.set(vx - 0.09, floorY + 0.65, vz - 0.30);
+    this.vendDropCan = dropCan;
+    this.vendDropCanBodyMat = dropBodyMat;
+
+    this.detailGroup.add(
+      vend, vendHeaderBack, vendHeaderFace, vendFrame, vendBack, vendGlass,
+      ctrlPanel, statusLed, billSlot, coinSlot,
+      chuteRecess, chuteLip, flapPivot, dropCan
+    );
+
+    const vendColors = [0xef4444, 0x38bdf8, 0x4ade80, 0xfbbf24, 0xf97316, 0xec4899];
+    for (let r = 0; r < 3; r++) {
+      const shelfY = floorY + 0.72 + r * 0.28;
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.02, 0.05), steelMat);
+      shelf.position.set(vx - 0.09, shelfY - 0.072, vz - 0.315);
+      this.detailGroup.add(shelf);
+      for (let c = 0; c < 4; c++) {
+        const canX = vx - 0.25 + c * 0.108;
+        const can = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.032, 0.032, 0.12, 10),
+          new THREE.MeshStandardMaterial({ color: vendColors[(r * 4 + c) % vendColors.length], roughness: 0.26, metalness: 0.45 })
+        );
+        can.position.set(canX, shelfY, vz - 0.315);
+        const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.032, 0.012, 10), steelMat);
+        rim.position.set(canX, shelfY + 0.064, vz - 0.315);
+        this.detailGroup.add(can, rim);
+      }
+    }
+
+    // =========================================================================
+    // 8. COMPLETE GROUND-ANCHORED COLLIDERS (zero walk-through, zero edge gaps!)
+    //    All props use minY = 0.0 so players approaching from sidewalk/patio never slip under.
+    // =========================================================================
+    // Main solid kiosk pavilion (walls, roof & service window)
+    this.addSolidProp(
+      this.bounds.kioskMinX - 0.04,
+      this.bounds.kioskMaxX + 0.04,
+      this.bounds.kioskMinZ - 0.04,
+      this.bounds.kioskMaxZ + 0.04,
+      kFloorY + kh + 0.62,
+      0.0,
+      false
+    );
+    // Overhanging L-shaped butcher-block serving counters (seals full 0.36m west & 0.34m north lip + NW corner)
+    this.addSolidProp(kx - kw * 0.5 - 0.46, kx - kw * 0.5 + 0.30, kz - kd * 0.5 - 0.02, kz + kd * 0.5 + 0.44, cTopY, 0.0, true);
+    this.addSolidProp(kx - kw * 0.5 - 0.46, kx + kw * 0.5 + 0.06, kz + kd * 0.5 - 0.28, kz + kd * 0.5 + 0.44, cTopY, 0.0, true);
+
+    // East privacy fence (meets kiosk/counter edge cleanly with no pass-through gap)
+    this.addSolidProp(-18.96, -18.58, -22.35, -12.30, floorY + 1.60, 0.0, false);
+
+    // 3 West counter chrome + wood bar stools
+    for (const sz of [-1.8, -0.3, 1.2]) {
+      const sx = kx - kw * 0.5 - 0.82;
+      const szW = kz + sz;
+      this.addSolidProp(sx - 0.22, sx + 0.22, szW - 0.22, szW + 0.22, floorY + 0.72, 0.0, true);
+    }
+
+    // 2 Patio tables, opposing chairs & umbrella center poles
+    for (const [tx, tz] of [[-23.15, -14.1], [-20.45, -14.1]] as Array<[number, number]>) {
+      // Tabletop (climbable!)
+      this.addSolidProp(tx - 0.56, tx + 0.56, tz - 0.56, tz + 0.56, deckY + 0.79, 0.0, true);
+      // Central umbrella pole rising above tabletop
+      this.addSolidProp(tx - 0.06, tx + 0.06, tz - 0.06, tz + 0.06, deckY + 2.95, deckY + 0.78, false);
+      // Opposing chairs (climbable seats!)
+      for (const side of [-1, 1]) {
+        const cx = tx + side * 0.78;
+        this.addSolidProp(cx - 0.22, cx + 0.22, tz - 0.22, tz + 0.22, deckY + 0.48, 0.0, true);
+      }
+    }
+
+    // Twin patio string-light corner posts
+    for (const px of [-24.55, -19.25]) {
+      this.addSolidProp(px - 0.10, px + 0.10, -12.55, -12.35, deckY + 2.86, 0.0, false);
+    }
+
+    // Sidewalk A-frame chalkboard sign
+    this.addSolidProp(-24.48, -23.82, -12.24, -11.66, floorY + 0.86, 0.0, false);
+
+    // 3 Corner stone planter boxes with shrubs
+    for (const [px, pz] of [[-24.4, -22.25], [-19.4, -22.25], [-24.4, -12.65]] as Array<[number, number]>) {
+      this.addSolidProp(px - 0.43, px + 0.43, pz - 0.43, pz + 0.43, floorY + 0.84, 0.0, true);
+    }
+
+    // Stainless trash / recycling bin
+    this.addSolidProp(-19.48, -19.02, -12.18, -11.72, floorY + 0.82, 0.0, true);
+
+    // Vintage red outdoor soda vending fridge
+    this.addSolidProp(-22.60, -21.70, -22.64, -21.96, floorY + 1.78, 0.0, true);
+
+    // =========================================================================
+    // 9. INTERACTABLE CAFE SEATS (3 Bar Stools + 4 Patio Table Chairs!)
+    //    Reuses the exact HouseSeat / [E] Sit / [E] Stand Up system.
+    // =========================================================================
+    const stoolDefs: Array<[number, string]> = [
+      [-1.8, 'West Counter Stool 1'],
+      [-0.3, 'West Counter Stool 2'],
+      [1.2, 'West Counter Stool 3']
+    ];
+    stoolDefs.forEach(([sz, label], idx) => {
+      const sx = kx - kw * 0.5 - 0.82;
+      const szW = kz + sz;
+      this.seats.push({
+        id: `cafe_stool_${idx + 1}`,
+        label,
+        kind: 'sit',
+        pos: new THREE.Vector3(sx, floorY, szW),
+        exitPos: new THREE.Vector3(sx - 0.62, floorY, szW),
+        yaw: Math.PI / 2, // Faces East (+X) toward counter & cook
+        floorY,
+        seatHeight: 0.71, // Exact top surface of wooden bar stool seat (0.68 + 0.03)
+        interactRadius: 1.25
+      });
+    });
+
+    const tableSeatDefs: Array<[number, number, string]> = [
+      [-23.15, -14.1, 'Patio Table 1'],
+      [-20.45, -14.1, 'Patio Table 2']
+    ];
+    tableSeatDefs.forEach(([tx, tz, tblName], tIdx) => {
+      this.seats.push(
+        {
+          id: `cafe_table_${tIdx + 1}_west`,
+          label: `${tblName} Seat`,
+          kind: 'sit',
+          pos: new THREE.Vector3(tx - 0.78, deckY, tz),
+          exitPos: new THREE.Vector3(tx - 0.78, deckY, tz + 0.85),
+          yaw: Math.PI / 2, // Faces East toward table
+          floorY: deckY,
+          seatHeight: 0.475, // Exact top surface of wooden patio chair seat (0.45 + 0.025)
+          interactRadius: 1.18
+        },
+        {
+          id: `cafe_table_${tIdx + 1}_east`,
+          label: `${tblName} Seat`,
+          kind: 'sit',
+          pos: new THREE.Vector3(tx + 0.78, deckY, tz),
+          exitPos: new THREE.Vector3(tx + 0.78, deckY, tz + 0.85),
+          yaw: -Math.PI / 2, // Faces West toward table
+          floorY: deckY,
+          seatHeight: 0.475, // Exact top surface of wooden patio chair seat (0.45 + 0.025)
+          interactRadius: 1.18
+        }
+      );
+    });
+
+    // =========================================================================
+    // 10. CAFE CHEF & AMBIENT GRILL / PIZZA OVEN STEAM WISPS
+    // =========================================================================
+    this.buildChef(-21.25, kFloorY, -18.85, steelMat);
+
+    const steamPositions: Array<[number, number, number, number]> = [
+      [kx + kw * 0.5 - 0.74, kFloorY + 1.22, kz + 0.35, 0.36],
+      [kx + kw * 0.5 - 0.74, kFloorY + 1.24, kz + 0.12, 0.32],
+      [kx + kw * 0.5 - 1.30, kFloorY + 1.28, kz - 1.95, 0.28]
+    ];
+    steamPositions.forEach(([sx, sy, sz, speed], idx) => {
+      for (let p = 0; p < 2; p++) {
+        const puff = new THREE.Mesh(
+          new THREE.SphereGeometry(0.11, 7, 6),
+          new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.25, depthWrite: false })
+        );
+        puff.position.set(sx, sy, sz);
+        this.detailGroup.add(puff);
+        this.cookSteamPuffs.push({
+          mesh: puff,
+          baseX: sx,
+          baseY: sy,
+          baseZ: sz,
+          phase: (idx * 0.31 + p * 0.5) % 1,
+          speed
+        });
+      }
+    });
+
+    // Batch static cafe architecture & props (preserving animated cook, steam wisps & vending dispense parts)
+    const steamSet = this.cookSteamPuffs.map((p) => p.mesh);
+    const dynamicVend: Array<THREE.Object3D | null> = [this.vendFlapPivot, this.vendDropCan];
+    batchStaticMeshes(this.detailGroup, {
+      excludeObjects: [this.cookGroup, ...steamSet, ...dynamicVend],
+      excludeMaterials: this.vendStatusLedMat ? [this.vendStatusLedMat] : undefined,
+      namePrefix: 'BatchedCafeDetail'
+    });
+    batchStaticMeshes(this.group, {
+      excludeObjects: [this.detailGroup],
+      namePrefix: 'BatchedCafeShell'
+    });
   }
 }

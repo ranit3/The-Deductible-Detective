@@ -84,6 +84,7 @@ export class CellManager {
   public evictions = 0;
 
   // Velocity look-ahead tracking for fast driving
+  private readonly _cellCullBox = new THREE.Box3();
   private hasPrevFocus = false;
   private prevFocusX = 0;
   private prevFocusZ = 0;
@@ -164,7 +165,7 @@ export class CellManager {
    * Updates cell ring states, drains the time-sliced load queue, evicts excess warm cells,
    * and runs per-frame update hooks for ACTIVE (and VISIBLE) cells.
    */
-  public update(elapsedSeconds: number, delta: number, focusPos: THREE.Vector3): void {
+  public update(elapsedSeconds: number, delta: number, focusPos: THREE.Vector3, frustum?: THREE.Frustum): void {
     const fx = focusPos.x;
     const fz = focusPos.z;
     const dt = Math.max(0.0001, Math.min(0.1, delta));
@@ -244,6 +245,14 @@ export class CellManager {
         if (entry.state === 'active' && entry.cell.update) {
           entry.cell.update(elapsedSeconds, delta, focusPos);
         } else if (entry.state === 'visible' && entry.cell.updateVisible) {
+          if (frustum) {
+            const b = entry.cell.bounds;
+            this._cellCullBox.min.set(b.minX - 6, -25, b.minZ - 6);
+            this._cellCullBox.max.set(b.maxX + 6, 45, b.maxZ + 6);
+            if (!frustum.intersectsBox(this._cellCullBox)) {
+              continue;
+            }
+          }
           entry.cell.updateVisible(elapsedSeconds, delta, focusPos);
         }
       }

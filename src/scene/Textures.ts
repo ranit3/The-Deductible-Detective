@@ -1887,4 +1887,271 @@ export class Textures {
       ctx.fillText('COMBO  $12', w / 2, 336);
     }, 1, 1);
   }
+
+  /**
+   * Illuminated retro soda vending machine header marquee ("COLD DRINKS • $2").
+   */
+  public static createVendingHeaderTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('cafe_vending_header', 256, 96, (ctx, w, h) => {
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, '#DC2626');
+      grad.addColorStop(0.5, '#B91C1C');
+      grad.addColorStop(1, '#7F1D1D');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(5, 5, w - 10, h - 10);
+
+      ctx.fillStyle = '#FFFBEB';
+      ctx.font = '900 30px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('COLD DRINKS', w / 2, 46);
+
+      ctx.fillStyle = '#FEF08A';
+      ctx.font = 'bold 18px "Consolas", monospace';
+      ctx.fillText('ICE CHILLED • $2', w / 2, 74);
+    }, 1, 1);
+  }
+
+  /**
+   * Natural human skin micro-texture (subtle pores, warm undertone variation, optional light jaw stubble).
+   */
+  public static createSkinTexture(baseHex: string = '#E2B48D', hasStubble: boolean = false): THREE.CanvasTexture | null {
+    return this.makeCanvas(`char_skin_${baseHex}_${hasStubble ? 's' : 'c'}`, 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, w, h);
+
+      // Soft warm/cool subsurface blotches
+      for (let i = 0; i < 60; i++) {
+        const x = (i * 89 + (i % 7) * 19) % w;
+        const y = (i * 137 + (i % 5) * 23) % h;
+        const r = 18 + (i % 5) * 10;
+        const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+        const warm = i % 2 === 0;
+        g.addColorStop(0, warm ? 'rgba(218, 128, 102, 0.08)' : 'rgba(255, 228, 200, 0.07)');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Fine skin pore micro-grain
+      for (let i = 0; i < 1600; i++) {
+        const x = (i * 71 + (i % 13) * 11) % w;
+        const y = (i * 113 + (i % 17) * 7) % h;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(120, 68, 42, 0.065)' : 'rgba(255, 236, 218, 0.055)';
+        ctx.fillRect(x, y, 1.5, 1.5);
+      }
+
+      // Optional subtle jaw stubble speckles along lower band
+      if (hasStubble) {
+        for (let i = 0; i < 900; i++) {
+          const x = (i * 53 + (i % 9) * 13) % w;
+          const y = h * 0.56 + ((i * 97) % Math.floor(h * 0.44));
+          ctx.fillStyle = 'rgba(42, 30, 24, 0.16)';
+          ctx.fillRect(x, y, 1.3, 1.3);
+        }
+      }
+    }, 1, 1);
+  }
+
+  /**
+   * Tailored wool herringbone/twill jacket texture (512x512) with crisp visible weave,
+   * melange flecks, draped vertical fold shading, collar/hem AO & topstitched panel seams.
+   */
+  public static createTailoredJacketTexture(baseHex: string = '#33475F', stitchHex: string = '#1B2736'): THREE.CanvasTexture | null {
+    return this.makeCanvas(`char_jacket_v2_${baseHex}`, 512, 512, (ctx, w, h) => {
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, w, h);
+
+      // Crisp herringbone twill weave (tuned to stay legible at third-person camera distance)
+      for (let y = 0; y < h; y += 8) {
+        for (let x = 0; x < w; x += 24) {
+          ctx.strokeStyle = (Math.floor(x / 24) % 2 === 0) ? 'rgba(255,255,255,0.085)' : 'rgba(10,16,28,0.11)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + 12, y + 6);
+          ctx.lineTo(x + 24, y);
+          ctx.stroke();
+        }
+      }
+
+      // Heathered wool melange fiber flecks
+      for (let i = 0; i < 3200; i++) {
+        const x = (i * 97 + (i % 17) * 7) % w;
+        const y = (i * 193 + (i % 13) * 11) % h;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(203, 213, 225, 0.09)' : 'rgba(8, 13, 24, 0.11)';
+        ctx.fillRect(x, y, 2.5, 1.5);
+      }
+
+      // Subtle vertical tailored drape / fold highlights & shadows
+      for (let x = 0; x < w; x += 64) {
+        const g = ctx.createLinearGradient(x, 0, x + 64, 0);
+        g.addColorStop(0, 'rgba(0,0,0,0.0)');
+        g.addColorStop(0.28, 'rgba(255,255,255,0.06)');
+        g.addColorStop(0.62, 'rgba(0,0,0,0.10)');
+        g.addColorStop(1, 'rgba(0,0,0,0.0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(x, 0, 64, h);
+      }
+
+      // Ambient occlusion darkening at lower hem & upper collar edge
+      const hemAO = ctx.createLinearGradient(0, h * 0.72, 0, h);
+      hemAO.addColorStop(0, 'rgba(0,0,0,0)');
+      hemAO.addColorStop(1, 'rgba(8,14,26,0.34)');
+      ctx.fillStyle = hemAO;
+      ctx.fillRect(0, h * 0.72, w, h * 0.28);
+
+      const topAO = ctx.createLinearGradient(0, 0, 0, h * 0.18);
+      topAO.addColorStop(0, 'rgba(8,14,26,0.22)');
+      topAO.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = topAO;
+      ctx.fillRect(0, 0, w, h * 0.18);
+
+      // Tailored vertical panel seams & crisp double topstitching
+      for (const sx of [w * 0.25, w * 0.5, w * 0.75]) {
+        ctx.strokeStyle = stitchHex;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, h); ctx.stroke();
+        ctx.setLineDash([6, 5]);
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.30)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(sx - 5, 0); ctx.lineTo(sx - 5, h); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(sx + 5, 0); ctx.lineTo(sx + 5, h); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }, 2, 1);
+  }
+
+  /**
+   * Detailed selvedge denim texture (512x512) with visible diagonal twill,
+   * thigh fade, knee whiskers & crisp amber seam topstitch.
+   */
+  public static createDetailedDenimTexture(baseHex: string = '#2A3F5C'): THREE.CanvasTexture | null {
+    return this.makeCanvas(`char_denim_v2_${baseHex}`, 512, 512, (ctx, w, h) => {
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, w, h);
+
+      // Diagonal cotton twill ribs
+      ctx.strokeStyle = 'rgba(255,255,255,0.085)';
+      ctx.lineWidth = 1.6;
+      for (let i = -h; i < w + h; i += 6) {
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + h, h); ctx.stroke();
+      }
+
+      // Indigo warp slub threads
+      for (let i = 0; i < 1600; i++) {
+        const x = (i * 73 + (i % 19) * 5) % w;
+        const y = (i * 151) % h;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(186, 214, 245, 0.14)' : 'rgba(8, 16, 28, 0.13)';
+        ctx.fillRect(x, y, 1.5, 16 + (i % 14));
+      }
+
+      // Natural worn thigh highlight fade down front/back leg
+      const wash = ctx.createLinearGradient(0, 0, w, 0);
+      wash.addColorStop(0, 'rgba(0,0,0,0.20)');
+      wash.addColorStop(0.5, 'rgba(191, 219, 254, 0.18)');
+      wash.addColorStop(1, 'rgba(0,0,0,0.20)');
+      ctx.fillStyle = wash;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle knee crease whiskers
+      for (let y = h * 0.18; y < h * 0.85; y += h * 0.24) {
+        const wg = ctx.createLinearGradient(0, y - 16, 0, y + 16);
+        wg.addColorStop(0, 'rgba(0,0,0,0)');
+        wg.addColorStop(0.5, 'rgba(255,255,255,0.06)');
+        wg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = wg;
+        ctx.fillRect(w * 0.14, y - 16, w * 0.72, 32);
+      }
+
+      // Contrast amber outseam topstitching
+      ctx.setLineDash([8, 5]);
+      ctx.strokeStyle = 'rgba(217, 155, 62, 0.68)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(10, h); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(w - 10, 0); ctx.lineTo(w - 10, h); ctx.stroke();
+      ctx.setLineDash([]);
+    }, 1, 2);
+  }
+
+  /**
+   * Fine athletic heather cotton knit texture for inner t-shirt / sweater layer.
+   */
+  public static createKnitTeeTexture(baseHex: string = '#E5EAF0'): THREE.CanvasTexture | null {
+    return this.makeCanvas(`char_knit_${baseHex}`, 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, w, h);
+      for (let x = 0; x < w; x += 4) {
+        ctx.fillStyle = x % 8 === 0 ? 'rgba(0,0,0,0.045)' : 'rgba(255,255,255,0.06)';
+        ctx.fillRect(x, 0, 2, h);
+      }
+      for (let i = 0; i < 900; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(100,116,139,0.07)' : 'rgba(255,255,255,0.08)';
+        ctx.fillRect((i * 79) % w, (i * 131) % h, 2, 2);
+      }
+    }, 2, 2);
+  }
+
+  /**
+   * Athletic low-top sneaker mesh/suede panel texture with perforated vamp & stitched overlays.
+   */
+  public static createSneakerUpperTexture(upperHex: string = '#26303D', accentHex: string = '#E11D48'): THREE.CanvasTexture | null {
+    return this.makeCanvas(`char_sneaker_${upperHex}_${accentHex}`, 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = upperHex;
+      ctx.fillRect(0, 0, w, h);
+      // Breathable engineered mesh micro-dots
+      for (let y = 8; y < h; y += 10) {
+        for (let x = 8; x < w; x += 10) {
+          ctx.fillStyle = 'rgba(0,0,0,0.18)';
+          ctx.beginPath(); ctx.arc(x + ((y / 10) % 2) * 5, y, 1.8, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      // Subtle suede overlay seam band
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(0, h * 0.58, w, h * 0.24);
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(0, h * 0.58); ctx.lineTo(w, h * 0.58); ctx.stroke();
+      ctx.setLineDash([]);
+      // Contrast accent trim line near heel/collar
+      ctx.fillStyle = accentHex;
+      ctx.fillRect(0, h * 0.14, w, 6);
+    }, 1, 1);
+  }
+
+  /**
+   * Crisp gold detective shield badge texture for belt/chest.
+   */
+  public static createDetectiveBadgeTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('char_detective_badge', 128, 128, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      const grad = ctx.createLinearGradient(0, 8, w, h - 8);
+      grad.addColorStop(0, '#FDE68A');
+      grad.addColorStop(0.5, '#D97706');
+      grad.addColorStop(1, '#92400E');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, 10);
+      ctx.lineTo(w * 0.88, 28);
+      ctx.quadraticCurveTo(w * 0.84, 88, w * 0.5, 118);
+      ctx.quadraticCurveTo(w * 0.16, 88, w * 0.12, 28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#78350F';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.fillStyle = '#FEF9C3';
+      ctx.font = 'bold 28px "Georgia", serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('★', w * 0.5, 62);
+      ctx.fillStyle = '#451A03';
+      ctx.font = 'bold 14px "Segoe UI", sans-serif';
+      ctx.fillText('INV', w * 0.5, 86);
+    }, 1, 1);
+  }
 }

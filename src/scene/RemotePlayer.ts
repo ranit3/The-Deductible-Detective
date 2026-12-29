@@ -50,6 +50,14 @@ export class RemotePlayer {
   private idleCycle = 0;
   private meleeTimer = 0;
   private prevMeleeType: PlayerNetState['meleeType'] = 'none';
+  private moveBlend = 0;
+  private sprintBlend = 0;
+  private airBlend = 0;
+  private turnRoll = 0;
+  private prevYaw = 0;
+  private wasGrounded = true;
+  private landingSquat = 0;
+  private squatVel = 0;
 
   // Active temporary tracer flashes for remote gunfire
   private tracers: Array<{ line: THREE.Line; life: number; maxLife: number }> = [];
@@ -62,22 +70,27 @@ export class RemotePlayer {
     this.group.visible = false;
     this.group.userData.ignoreBullet = true;
 
+    const texJacket = Textures.createTailoredJacketTexture('#6B2737', '#3E1520');
+    const texJacketDark = Textures.createTailoredJacketTexture('#431823', '#270D14');
     const texFabric = Textures.createFabricTexture(3, 3);
-    const texDenim = Textures.createDenimTexture(3, 3);
+    const texTee = Textures.createKnitTeeTexture('#F1F5F9');
+    const texDenim = Textures.createDetailedDenimTexture('#1F2937');
     const texLeather = Textures.createLeatherTexture(2, 2);
-    const texHair = Textures.createHairTexture(3, 2);
+    const texSneaker = Textures.createSneakerUpperTexture('#1E293B', '#F59E0B');
+    const texSkin = Textures.createSkinTexture('#D9A47D', false);
+    const texHair = Textures.createHairTexture(4, 3);
     const texMetal = Textures.createBrushedMetalTexture(2, 2);
 
-    // Distinct Partner Palette: Rich Burgundy / Oxblood field jacket + warm gold pocket square
+    // Distinct Partner Palette: Rich Burgundy / Oxblood tailored field jacket + warm gold accents
     const matJacket = Textures.buildPBRMaterial(
-      { color: 0x6B2737, roughness: 0.74, metalness: 0.05 },
-      texFabric,
-      { normalStrength: 1.4, minRough: 0.70, maxRough: 0.92 }
+      { color: 0xFFFFFF, roughness: 0.76, metalness: 0.05 },
+      texJacket,
+      { normalStrength: 2.0, minRough: 0.68, maxRough: 0.92 }
     );
     const matJacketDark = Textures.buildPBRMaterial(
-      { color: 0x431823, roughness: 0.80, metalness: 0.06 },
-      texFabric,
-      { normalStrength: 1.4, minRough: 0.74, maxRough: 0.95 }
+      { color: 0xFFFFFF, roughness: 0.80, metalness: 0.06 },
+      texJacketDark,
+      { normalStrength: 1.9, minRough: 0.72, maxRough: 0.95 }
     );
     const matAccent = Textures.buildPBRMaterial(
       { color: 0xF59E0B, roughness: 0.50, metalness: 0.14 },
@@ -85,25 +98,34 @@ export class RemotePlayer {
       { normalStrength: 1.1, minRough: 0.46, maxRough: 0.74 }
     );
     const matTee = Textures.buildPBRMaterial(
-      { color: 0xF1F5F9, roughness: 0.84, metalness: 0.02 },
-      texFabric,
-      { normalStrength: 1.2, minRough: 0.78, maxRough: 0.96 }
+      { color: 0xFFFFFF, roughness: 0.86, metalness: 0.02 },
+      texTee,
+      { normalStrength: 1.5, minRough: 0.78, maxRough: 0.96 }
     );
     const matJeans = Textures.buildPBRMaterial(
-      { color: 0x1F2937, roughness: 0.86, metalness: 0.03 },
+      { color: 0xFFFFFF, roughness: 0.86, metalness: 0.03 },
       texDenim,
-      { normalStrength: 1.6, minRough: 0.78, maxRough: 0.98 }
+      { normalStrength: 2.0, minRough: 0.76, maxRough: 0.98 }
     );
     const matLeather = Textures.buildPBRMaterial(
-      { color: 0x111827, roughness: 0.42, metalness: 0.14 },
+      { color: 0x161B24, roughness: 0.44, metalness: 0.14 },
       texLeather,
-      { normalStrength: 1.5, minRough: 0.36, maxRough: 0.62 }
+      { normalStrength: 1.8, minRough: 0.34, maxRough: 0.62 }
     );
-    const matSkin = new THREE.MeshStandardMaterial({ color: 0xD9A47D, roughness: 0.56, metalness: 0.02 });
+    const matSkin = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.58, metalness: 0.02 },
+      texSkin,
+      { normalStrength: 0.85, minRough: 0.48, maxRough: 0.70 }
+    );
     const matHair = Textures.buildPBRMaterial(
-      { color: 0x1F1612, roughness: 0.82, metalness: 0.04 },
+      { color: 0x1F1612, roughness: 0.80, metalness: 0.04 },
       texHair,
-      { normalStrength: 1.5, minRough: 0.68, maxRough: 0.92 }
+      { normalStrength: 2.1, minRough: 0.64, maxRough: 0.92 }
+    );
+    const matSneakerUpper = Textures.buildPBRMaterial(
+      { color: 0xFFFFFF, roughness: 0.62, metalness: 0.06 },
+      texSneaker,
+      { normalStrength: 1.8, minRough: 0.52, maxRough: 0.84 }
     );
     const matMetal = Textures.buildPBRMaterial(
       { color: 0x94A3B8, roughness: 0.25, metalness: 0.85 },
@@ -221,29 +243,52 @@ export class RemotePlayer {
 
     this.torsoPivot.add(this.headGroup);
 
-    // Arms
+    // Sculpted anatomical Arms (LatheGeometry bicep/forearm + multi-finger hands)
+    const rUpperArmGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.041, -0.205),
+      new THREE.Vector2(0.044, -0.15),
+      new THREE.Vector2(0.050, -0.09),
+      new THREE.Vector2(0.052, -0.03),
+      new THREE.Vector2(0.046, 0.005)
+    ], 14);
+    const rForearmGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.029, -0.178),
+      new THREE.Vector2(0.034, -0.13),
+      new THREE.Vector2(0.040, -0.07),
+      new THREE.Vector2(0.042, -0.02),
+      new THREE.Vector2(0.039, 0.008)
+    ], 14);
+
     const buildArm = (side: -1 | 1) => {
       const arm = new THREE.Group();
       arm.position.set(side * 0.172, 0.295, -0.004);
-      const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.053, 12, 10), matJacket);
+      const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.053, 14, 12), matJacket);
       deltoid.castShadow = true;
       arm.add(deltoid);
-      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.041, 0.205, 12), matJacket);
-      upper.position.y = -0.105;
+      const upper = new THREE.Mesh(rUpperArmGeo, matJacket);
       upper.castShadow = true;
       arm.add(upper);
 
       const forearm = new THREE.Group();
       forearm.position.set(0, -0.205, 0);
-      const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.041, 10, 8), matJacket);
+      const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.042, 12, 10), matJacket);
       forearm.add(elbow);
-      const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.039, 0.031, 0.175, 12), matJacket);
-      lower.position.y = -0.088;
+      const lower = new THREE.Mesh(rForearmGeo, matJacket);
       lower.castShadow = true;
       forearm.add(lower);
-      const hand = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.072, 0.028), matSkin);
-      hand.position.y = -0.205;
-      forearm.add(hand);
+      const innerCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.026, 0.015, 12), matTee);
+      innerCuff.position.y = -0.184;
+      forearm.add(innerCuff);
+      const palm = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), matSkin);
+      palm.scale.set(0.86, 1.24, 0.56);
+      palm.position.y = -0.212;
+      for (const [fx, fLen, fRad] of [[-0.014, 0.032, 0.0055], [-0.0045, 0.038, 0.0058], [0.005, 0.035, 0.0056], [0.014, 0.027, 0.0048]] as Array<[number, number, number]>) {
+        const finger = new THREE.Mesh(new THREE.CapsuleGeometry(fRad, fLen, 3, 5), matSkin);
+        finger.position.set(fx * side, -0.024 - fLen * 0.42, 0.005);
+        finger.rotation.x = 0.24;
+        palm.add(finger);
+      }
+      forearm.add(palm);
       arm.add(forearm);
       return { arm, forearm };
     };
@@ -271,31 +316,65 @@ export class RemotePlayer {
 
     this.group.add(this.torsoPivot);
 
-    // Legs
+    // Sculpted anatomical Legs & aerodynamic low-top sneakers
+    const rThighGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.048, -0.30),
+      new THREE.Vector2(0.054, -0.20),
+      new THREE.Vector2(0.062, -0.10),
+      new THREE.Vector2(0.064, -0.03),
+      new THREE.Vector2(0.058, 0.01)
+    ], 14);
+    const rCalfGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.037, -0.275),
+      new THREE.Vector2(0.043, -0.20),
+      new THREE.Vector2(0.051, -0.11),
+      new THREE.Vector2(0.052, -0.05),
+      new THREE.Vector2(0.048, 0.006)
+    ], 14);
+    const rShoeShape = new THREE.Shape();
+    rShoeShape.moveTo(-0.075, -0.014);
+    rShoeShape.lineTo(0.088, -0.014);
+    rShoeShape.quadraticCurveTo(0.104, -0.006, 0.095, 0.010);
+    rShoeShape.quadraticCurveTo(0.058, 0.022, 0.025, 0.044);
+    rShoeShape.lineTo(0.005, 0.048);
+    rShoeShape.quadraticCurveTo(-0.025, 0.028, -0.056, 0.034);
+    rShoeShape.quadraticCurveTo(-0.076, 0.038, -0.078, 0.012);
+    rShoeShape.closePath();
+    const rShoeGeo = new THREE.ExtrudeGeometry(rShoeShape, {
+      depth: 0.068,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.005,
+      bevelSegments: 2
+    });
+    rShoeGeo.translate(0, 0, -0.034);
+    rShoeGeo.rotateY(-Math.PI / 2);
+
     const buildLeg = (side: -1 | 1) => {
       const leg = new THREE.Group();
       leg.position.set(side * 0.074, 0.64, 0);
-      const hip = new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), matJeans);
+      const hip = new THREE.Mesh(new THREE.SphereGeometry(0.058, 12, 10), matJeans);
       leg.add(hip);
-      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.060, 0.050, 0.30, 12), matJeans);
-      thigh.position.y = -0.15;
+      const thigh = new THREE.Mesh(rThighGeo, matJeans);
       thigh.castShadow = true;
       leg.add(thigh);
 
       const shin = new THREE.Group();
       shin.position.set(0, -0.30, 0);
-      const knee = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), matJeans);
+      const knee = new THREE.Mesh(new THREE.SphereGeometry(0.048, 12, 10), matJeans);
       shin.add(knee);
-      const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.038, 0.28, 12), matJeans);
-      calf.position.y = -0.14;
+      const calf = new THREE.Mesh(rCalfGeo, matJeans);
       calf.castShadow = true;
       shin.add(calf);
-      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.062, 0.175), matLeather);
-      shoe.position.set(0, -0.295, 0.038);
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.042, 0.024, 12), matJacketDark);
+      cuff.position.y = -0.268;
+      shin.add(cuff);
+      const shoe = new THREE.Mesh(rShoeGeo, matSneakerUpper);
+      shoe.position.set(0, -0.305, 0.028);
       shoe.castShadow = true;
       shin.add(shoe);
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.020, 0.180), matSole);
-      sole.position.set(0, -0.330, 0.038);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.020, 0.178), matSole);
+      sole.position.set(0, -0.328, 0.038);
       shin.add(sole);
 
       leg.add(shin);
@@ -540,47 +619,94 @@ export class RemotePlayer {
       return;
     }
 
-    // Standard locomotion (idle / walk / run / jump)
-    const speedNorm = Math.min(1, this.currentSpeed / (this.isRunning ? 6.4 : 3.4));
-    if (speedNorm > 0.08 && this.isGrounded) {
-      this.walkCycle += delta * (this.isRunning ? 13.5 : 8.5) * Math.max(0.45, speedNorm);
-      const swing = Math.sin(this.walkCycle) * (this.isRunning ? 0.82 : 0.50) * speedNorm;
-      this.leftLegPivot.rotation.set(swing, 0, 0);
-      this.rightLegPivot.rotation.set(-swing, 0, 0);
-      this.leftShinPivot.rotation.x = Math.max(0, -Math.cos(this.walkCycle)) * (this.isRunning ? 0.95 : 0.55) * speedNorm;
-      this.rightShinPivot.rotation.x = Math.max(0, Math.cos(this.walkCycle)) * (this.isRunning ? 0.95 : 0.55) * speedNorm;
-      this.leftArmPivot.rotation.set(-swing * 0.72, 0, -0.05);
-      this.leftForearmPivot.rotation.x = -0.22 - Math.max(0, swing) * 0.3;
-      if (!this.isPistolEquipped) {
-        this.rightArmPivot.rotation.set(swing * 0.72, 0, 0.05);
-        this.rightForearmPivot.rotation.x = -0.22 - Math.max(0, -swing) * 0.3;
-      }
-      this.torsoPivot.position.y = 0.72 + Math.abs(Math.sin(this.walkCycle)) * (this.isRunning ? 0.045 : 0.022) * speedNorm;
-      this.torsoPivot.rotation.set(this.isRunning ? 0.14 : 0.05, Math.sin(this.walkCycle) * 0.06, 0);
-    } else if (!this.isGrounded) {
-      this.leftLegPivot.rotation.set(-0.35, 0, 0);
-      this.rightLegPivot.rotation.set(0.28, 0, 0);
-      this.leftShinPivot.rotation.x = 0.55;
-      this.rightShinPivot.rotation.x = 0.38;
-      this.leftArmPivot.rotation.set(-0.45, 0, -0.22);
-      if (!this.isPistolEquipped) this.rightArmPivot.rotation.set(-0.32, 0, 0.22);
-      this.torsoPivot.position.y = 0.74;
-      this.torsoPivot.rotation.set(0.08, 0, 0);
-    } else {
-      const breathe = Math.sin(this.idleCycle) * 0.012;
-      this.torsoPivot.position.y = 0.72 + breathe;
-      this.torsoPivot.rotation.set(0, 0, 0);
-      this.leftLegPivot.rotation.set(0, 0, 0);
-      this.rightLegPivot.rotation.set(0, 0, 0);
-      this.leftShinPivot.rotation.x = 0;
-      this.rightShinPivot.rotation.x = 0;
-      this.leftArmPivot.rotation.set(breathe * 2, 0, -0.05);
-      this.leftForearmPivot.rotation.x = -0.10;
-      if (!this.isPistolEquipped) {
-        this.rightArmPivot.rotation.set(-breathe * 2, 0, 0.05);
-        this.rightForearmPivot.rotation.x = -0.10;
-      }
+    // Smooth procedural locomotion (blended Idle <-> Walk <-> Sprint <-> Airborne + Landing Squat!)
+    const dt = Math.min(delta, 0.08);
+    let dYawRate = this.currentYaw - this.prevYaw;
+    while (dYawRate > Math.PI) dYawRate -= Math.PI * 2;
+    while (dYawRate < -Math.PI) dYawRate += Math.PI * 2;
+    this.prevYaw = this.currentYaw;
+    const yawVel = dt > 0.001 ? Math.max(-8, Math.min(8, dYawRate / dt)) : 0;
+
+    if (this.isGrounded && !this.wasGrounded) {
+      this.squatVel += 1.4;
     }
+    this.wasGrounded = this.isGrounded;
+    this.squatVel += (-140 * this.landingSquat - 16 * this.squatVel) * dt;
+    this.landingSquat = Math.max(-0.04, Math.min(0.16, this.landingSquat + this.squatVel * dt));
+
+    const speedNorm = Math.min(1, this.currentSpeed / 6.6);
+    const targetMove = this.currentSpeed > 0.16 ? Math.min(1, this.currentSpeed / 3.4) : 0;
+    const targetSprint = this.isRunning && this.currentSpeed > 3.6 ? Math.min(1, (speedNorm - 0.35) / 0.55) : 0;
+    const targetAir = this.isGrounded ? 0 : 1;
+    this.moveBlend += (targetMove - this.moveBlend) * Math.min(1, 10 * dt);
+    this.sprintBlend += (targetSprint - this.sprintBlend) * Math.min(1, 8 * dt);
+    this.airBlend += (targetAir - this.airBlend) * Math.min(1, 11 * dt);
+    const targetBank = this.isGrounded ? Math.max(-0.14, Math.min(0.14, yawVel * 0.026 * this.moveBlend)) : 0;
+    this.turnRoll += (targetBank - this.turnRoll) * Math.min(1, 10 * dt);
+
+    if (this.moveBlend > 0.04 && this.isGrounded) {
+      const freq = THREE.MathUtils.lerp(9.2, 13.8, this.sprintBlend);
+      this.walkCycle += dt * freq * Math.max(0.45, Math.min(1.15, this.currentSpeed / 3.2));
+    }
+
+    const mb = this.moveBlend;
+    const sb = this.sprintBlend;
+    const ab = this.airBlend;
+    const wc = this.walkCycle;
+    const breathe = Math.sin(this.idleCycle) * 0.012;
+    const shift = Math.sin(this.idleCycle * 0.25);
+
+    const sW = Math.sin(wc);
+    const cW = Math.cos(wc);
+    const swing = sW * THREE.MathUtils.lerp(0.38, 0.78, sb);
+    const fig8Bob = Math.abs(sW) * THREE.MathUtils.lerp(0.024, 0.046, sb);
+    const pelvYaw = -cW * THREE.MathUtils.lerp(0.08, 0.14, sb);
+
+    let lLegX = THREE.MathUtils.lerp(-0.04 * Math.max(0, shift), swing, mb);
+    let rLegX = THREE.MathUtils.lerp(-0.04 * Math.max(0, -shift), -swing, mb);
+    const lSwing = Math.max(0, Math.sin(wc - 0.85)) * THREE.MathUtils.lerp(0.58, 0.92, sb);
+    const lDip = Math.max(0, Math.sin(wc + 1.35)) * THREE.MathUtils.lerp(0.12, 0.22, sb);
+    const rSwing = Math.max(0, Math.sin(-wc - 0.85)) * THREE.MathUtils.lerp(0.58, 0.92, sb);
+    const rDip = Math.max(0, Math.sin(-wc + 1.35)) * THREE.MathUtils.lerp(0.12, 0.22, sb);
+    let lShinX = THREE.MathUtils.lerp(0.05, 0.05 + lSwing + lDip, mb);
+    let rShinX = THREE.MathUtils.lerp(0.05, 0.05 + rSwing + rDip, mb);
+
+    const armAmp = THREE.MathUtils.lerp(0.75, 1.02, sb);
+    const baseElbow = THREE.MathUtils.lerp(-0.22, -0.78, sb);
+    let lArmX = THREE.MathUtils.lerp(breathe * 1.5, -swing * armAmp, mb);
+    let rArmX = THREE.MathUtils.lerp(-breathe * 1.5, swing * armAmp, mb);
+    let lForeX = THREE.MathUtils.lerp(-0.18, baseElbow - Math.max(0, Math.sin(wc - 0.55)) * 0.36, mb);
+    let rForeX = THREE.MathUtils.lerp(-0.18, baseElbow - Math.max(0, Math.sin(-wc - 0.55)) * 0.36, mb);
+
+    let torsoY = THREE.MathUtils.lerp(0.72 + breathe, 0.72 + fig8Bob, mb) - this.landingSquat * 0.5;
+    let torsoRotX = THREE.MathUtils.lerp(0.02, 0.05 + sb * 0.14, mb);
+    let torsoRotY = THREE.MathUtils.lerp(shift * 0.04, -pelvYaw * 1.1, mb);
+    let torsoRotZ = THREE.MathUtils.lerp(-shift * 0.02, this.turnRoll * 0.75, mb);
+    let headRotY = THREE.MathUtils.lerp(shift * -0.02, pelvYaw * 0.78, mb);
+
+    if (ab > 0.01) {
+      lLegX = THREE.MathUtils.lerp(lLegX, -0.38, ab);
+      rLegX = THREE.MathUtils.lerp(rLegX, 0.24, ab);
+      lShinX = THREE.MathUtils.lerp(lShinX, 0.62, ab);
+      rShinX = THREE.MathUtils.lerp(rShinX, 0.42, ab);
+      lArmX = THREE.MathUtils.lerp(lArmX, -0.45, ab);
+      if (!this.isPistolEquipped) rArmX = THREE.MathUtils.lerp(rArmX, 0.32, ab);
+      torsoRotX = THREE.MathUtils.lerp(torsoRotX, 0.12, ab);
+    }
+
+    this.leftLegPivot.rotation.set(lLegX, 0, 0);
+    this.rightLegPivot.rotation.set(rLegX, 0, 0);
+    this.leftShinPivot.rotation.x = lShinX;
+    this.rightShinPivot.rotation.x = rShinX;
+    this.leftArmPivot.rotation.set(lArmX, 0, -0.09 - 0.16 * ab);
+    this.leftForearmPivot.rotation.x = lForeX;
+    if (!this.isPistolEquipped) {
+      this.rightArmPivot.rotation.set(rArmX, 0, 0.09 + 0.16 * ab);
+      this.rightForearmPivot.rotation.x = rForeX;
+    }
+    this.torsoPivot.position.y = torsoY;
+    this.torsoPivot.rotation.set(torsoRotX, torsoRotY, torsoRotZ);
+    this.headGroup.rotation.set(-torsoRotX * 0.45, headRotY, -this.turnRoll * 0.4);
 
     if (this.isPistolEquipped) {
       const aimRaise = this.isAiming ? -1.48 : -1.02;
