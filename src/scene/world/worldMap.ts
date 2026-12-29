@@ -5,6 +5,9 @@ import type { MountainOffroad } from '../MountainOffroad';
 import { CellState, WorldCell, worldToCellCoord } from './WorldCell';
 import { CellManager } from './CellManager';
 import { createProxySilhouette } from './LODAndBatching';
+import type { RailNetwork } from './RailNetwork';
+import { createRailStationCell } from './cells/RailStationCell';
+import { createExpandedCityCells } from './cells/CityExpansionCell';
 
 export interface WorldMapDeps {
   scene?: THREE.Scene;
@@ -12,6 +15,7 @@ export interface WorldMapDeps {
   bakeryLampLight: VirtualPointLight | null;
   town: TownEnvironment;
   mountain: MountainOffroad;
+  railNetwork?: RailNetwork;
 }
 
 /**
@@ -43,6 +47,18 @@ export function registerWorldCells(manager: CellManager, deps: WorldMapDeps): vo
 
   // 6. Silverpine Camping Area & Pinecrest Mountain Biome (observed by F3 map; terrain chunks managed internally)
   manager.register(createCampingObserverCell(deps.mountain));
+
+  // 7. Three Lazy Scenic Railway Stations (Showroom, Hillstation & Pond — full P3–P7 lazy load/unload + proxy LOD!)
+  if (deps.railNetwork) {
+    for (const anchor of deps.railNetwork.stations) {
+      manager.register(createRailStationCell(anchor, deps.scene));
+    }
+  }
+
+  // 8. Expanded City Districts (Westside Townhouses & South Harbor Station Plaza — lazy P3–P7 cells!)
+  for (const districtCell of createExpandedCityCells(deps.scene)) {
+    manager.register(districtCell);
+  }
 }
 
 function attachProxy(

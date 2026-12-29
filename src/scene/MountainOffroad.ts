@@ -5,10 +5,10 @@ import { Textures } from './Textures';
 import { CampingArea, FootbridgeConfig, PondConfig } from './CampingArea';
 
 export const WORLD_BOUNDS = {
-  minX: -48,
-  maxX: 238,
-  minZ: -108,
-  maxZ: 136
+  minX: -102,
+  maxX: 248,
+  minZ: -126,
+  maxZ: 152
 };
 
 interface TrailPoint {
@@ -109,12 +109,12 @@ export class MountainOffroad {
   private readonly scene: THREE.Scene;
   public readonly colliders: BoundingBox2D[] = [];
 
-  // Terrain grid configuration (covers city border seamlessly out to mountain massif)
-  private readonly gridMinX = -66;
+  // Terrain grid configuration (covers expanded city, full rail loop & mountain massif with zero void edge)
+  private readonly gridMinX = -116;
   private readonly gridMaxX = 254;
-  private readonly gridMinZ = -124;
-  private readonly gridMaxZ = 152;
-  private readonly cellSize = 1.6;
+  private readonly gridMinZ = -140;
+  private readonly gridMaxZ = 164;
+  private readonly cellSize = 1.85;
   private readonly cols: number;
   private readonly rows: number;
   private readonly heightGrid: Float32Array;
@@ -441,15 +441,13 @@ export class MountainOffroad {
     asphaltWeight: number;
     wetWeight: number;
   } {
-    // 1. City Core Protection Mask: depress terrain cleanly beneath townGround inside city rectangle
-    //    except along the East Oakridge connector corridor (x >= 37, z in [19, 29])
-    const cityDistX = Math.max(52.5 - Math.abs(x), 0);
-    const cityDistZ = Math.max(-51.5 - z, z - 47.5);
-    const insideCityBox = x > -53.5 && x < 54.0 && z > -52.5 && z < 48.5;
-    const cityEdgeFade = smoothstep(51.5, 59.0, x) +
-      smoothstep(46.0, 56.0, z) +
-      smoothstep(-50.0, -60.0, z) +
-      smoothstep(-51.0, -61.0, x);
+    // 1. Expanded City Core Protection Mask: keep terrain flat beneath TownGroundMeadow
+    //    across the city core, Westside expansion, South Harbor showroom & western/southern rail loop
+    const insideCityBox = x > -90.0 && x < 54.0 && z > -86.0 && z < 48.5;
+    const cityEdgeFade = smoothstep(51.5, 62.0, x) +
+      smoothstep(46.0, 58.0, z) +
+      smoothstep(-84.0, -98.0, z) +
+      smoothstep(-88.0, -104.0, x);
     const mountainEnvelope = Math.min(1.0, cityEdgeFade);
 
     // 2. Macro Massif Profile: Foothills -> Main Ridge Spine -> Towering Backcountry Peaks
@@ -474,13 +472,14 @@ export class MountainOffroad {
         micro * (0.35 + eastRamp * 0.85)
       );
 
-    // Keep immediate city fringe meadow & Auto Gallery dealership terrace flat & natural
+    // Keep immediate expanded city meadow, Auto Gallery dealership & southern/western rail corridor flat
     if (insideCityBox) {
-      const sink = smoothstep(0.0, 3.5, Math.min(cityDistX, Math.max(0, -cityDistZ)));
-      rawH = rawH * (1 - sink) - 0.28 * sink;
+      const distFromEdge = Math.min(54.0 - x, x - (-90.0), 48.5 - z, z - (-86.0));
+      const sink = smoothstep(0.0, 4.5, Math.max(0, distFromEdge));
+      rawH = rawH * (1 - sink) - 0.16 * sink;
     }
-    if (x > -17.5 && x < 7.5 && z > -66.0 && z < -48.0) {
-      rawH = -0.04;
+    if (x > -24.0 && x < 34.0 && z > -76.0 && z < -48.0) {
+      rawH = -0.14;
     }
 
     // 3. Carve Mountain Creek Canyon Gorge

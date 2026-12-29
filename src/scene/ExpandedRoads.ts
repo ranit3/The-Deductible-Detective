@@ -227,18 +227,11 @@ export class ExpandedRoads {
           this.scene.add(dash);
         }
 
-        // White shoulder lines
-        const edgeOffset = segW * 0.5 - 0.35;
-        for (const side of [-1, 1]) {
-          const stripe = new THREE.Mesh(
-            new THREE.BoxGeometry(0.14, 0.008, segLen * 1.04),
-            whiteMat
-          );
-          stripe.position.set(mx + nx * side * edgeOffset, 0.039, mz + nz * side * edgeOffset);
-          stripe.rotation.y = angle;
-          this.scene.add(stripe);
-        }
+        // White shoulder lines rendered cleanly as continuous offset ribbons below (zero choppy segments on curves!)
       }
+      // Smooth continuous outer white shoulder edge lines (2 draw calls total per curved road!)
+      this.buildOffsetRibbon(pts, widths, -0.35, -1, 0.14, 0.041, whiteMat);
+      this.buildOffsetRibbon(pts, widths, -0.35, 1, 0.14, 0.041, whiteMat);
     }
 
     // Build Roundabouts with landscaped green central islands & stone planter curbs
@@ -333,6 +326,48 @@ export class ExpandedRoads {
         maxY: 3.8
       });
     }
+  }
+
+  private buildOffsetRibbon(
+    pts: THREE.Vector2[],
+    roadWidths: number[],
+    edgeInset: number,
+    side: -1 | 1,
+    lineWidth: number,
+    yTop: number,
+    material: THREE.Material
+  ) {
+    const hw = lineWidth * 0.5;
+    const positions: number[] = [];
+    const indices: number[] = [];
+
+    for (let i = 0; i < pts.length; i++) {
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(pts.length - 1, i + 1)];
+      const tx = next.x - prev.x;
+      const tz = next.y - prev.y;
+      const tLen = Math.hypot(tx, tz) || 1;
+      const nx = -tz / tLen;
+      const nz = tx / tLen;
+      const off = side * (roadWidths[i] * 0.5 + edgeInset);
+      const cx = pts[i].x + nx * off;
+      const cz = pts[i].y + nz * off;
+
+      positions.push(
+        cx - nx * hw, yTop, cz - nz * hw,
+        cx + nx * hw, yTop, cz + nz * hw
+      );
+      if (i < pts.length - 1) {
+        const b = i * 2;
+        indices.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    this.scene.add(new THREE.Mesh(geo, material));
   }
 
   private buildRibbon(

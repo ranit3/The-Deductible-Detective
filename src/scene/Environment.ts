@@ -10,6 +10,7 @@ import { CellManager } from './world/CellManager';
 import { registerWorldCells } from './world/worldMap';
 import { SpatialHash } from './world/SpatialHash';
 import { NpcScheduler } from './world/NpcScheduler';
+import { RailNetwork } from './world/RailNetwork';
 
 /**
  * LAYER 2: STEP 3 & STEP 7 - TEXTURED BAKER'S INCIDENT DIORAMA
@@ -26,6 +27,7 @@ export class Environment {
   private bakeryLampLight: VirtualPointLight | null = null;
   public town: TownEnvironment;
   public mountain: MountainOffroad;
+  public readonly railNetwork: RailNetwork;
   public readonly cellManager: CellManager;
   public readonly colliderHash = new SpatialHash<BoundingBox2D>(8);
   public readonly npcScheduler = new NpcScheduler({ maxLiveAgents: 40 });
@@ -40,6 +42,8 @@ export class Environment {
     this.colliders.push(...this.town.colliders);
     this.mountain = new MountainOffroad(this.scene);
     this.colliders.push(...this.mountain.colliders);
+    // Scenic optimized railway loop connecting Auto Gallery Showroom, Pinecrest Hillstation & Silverpine Pond
+    this.railNetwork = new RailNetwork(this.scene, (x, z, curY) => this.mountain.getGroundHeight(x, z, curY));
     // Phase P2: Index all static/mutable world colliders in an 8 m SpatialHash for O(1) queries
     this.colliderHash.insertAll(this.colliders);
     this.cellManager = new CellManager(this.scene, {
@@ -53,7 +57,8 @@ export class Environment {
       bakeryInterior: this.interiorGroup,
       bakeryLampLight: this.bakeryLampLight,
       town: this.town,
-      mountain: this.mountain
+      mountain: this.mountain,
+      railNetwork: this.railNetwork
     });
   }
 
@@ -178,6 +183,13 @@ export class Environment {
     const townH = this.town?.getGroundHeight(x, z);
     if (townH !== null && townH !== undefined) {
       return townH;
+    }
+
+    // 6b. Railway Station Platforms, Ramps & Trackbed Support
+    const railH = this.railNetwork?.getSupportHeight(x, z);
+    if (railH !== null && railH !== undefined) {
+      const terrainH = this.mountain.getGroundHeight(x, z, currentY);
+      return Math.max(railH, terrainH);
     }
 
     // 7. Mountain & Offroad Ridge Region outside the flat city meadow

@@ -239,33 +239,33 @@ export class TownEnvironment {
   private buildLandscape() {
     const grassMat = Textures.buildPBRMaterial(
       { color: 0xFFFFFF, roughness: 0.93, metalness: 0.01 },
-      Textures.createGrassTexture(26, 25),
-      { heightSource: Textures.createGrassBumpTexture(26, 25), normalStrength: 1.9, minRough: 0.80, maxRough: 0.98 }
+      Textures.createGrassTexture(36, 34),
+      { heightSource: Textures.createGrassBumpTexture(36, 34), normalStrength: 1.9, minRough: 0.80, maxRough: 0.98 }
     );
 
-    // Trim the city meadow slab cleanly behind Silverpine River's curved south bank
-    // so the NE corner never juts out over the carved river valley.
+    // Expanded city meadow slab spanning the Westside district, Auto Gallery Central station & full western rail corridor
+    // while trimming cleanly behind Silverpine River's curved south bank.
     const shape = new THREE.Shape();
-    shape.moveTo(-55.5, -54.5);
-    shape.lineTo(53.5, -54.5);
+    shape.moveTo(-92.0, -88.0);
+    shape.lineTo(53.5, -88.0);
     shape.lineTo(53.5, 29.0);
     // Smooth curve following inner bank of Silverpine River (leaves Oakridge exit x<=52, z<=28.5 supported)
     shape.quadraticCurveTo(51.5, 37.5, 42.5, 44.0);
     shape.quadraticCurveTo(35.0, 48.2, 24.0, 49.0);
-    shape.lineTo(-55.5, 49.0);
+    shape.lineTo(-92.0, 49.0);
     shape.closePath();
 
     const groundGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.4, bevelEnabled: false });
     groundGeo.rotateX(Math.PI / 2);
     groundGeo.translate(0, -0.02, 0);
 
-    // Match original BoxGeometry(109, 0.4, 105) UV density so grass texture never stretches
+    // Consistent world-space UV density across the expanded meadow (zero stretching or seam)
     const posAttr = groundGeo.getAttribute('position') as THREE.BufferAttribute;
     const uvAttr = groundGeo.getAttribute('uv') as THREE.BufferAttribute;
     for (let i = 0; i < posAttr.count; i++) {
       const vx = posAttr.getX(i);
       const vz = posAttr.getZ(i);
-      uvAttr.setXY(i, (vx + 55.5) / 109.0, (vz + 54.5) / 105.0);
+      uvAttr.setXY(i, (vx + 92.0) / 145.5, (vz + 88.0) / 137.0);
     }
     uvAttr.needsUpdate = true;
     groundGeo.computeVertexNormals();
