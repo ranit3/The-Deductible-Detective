@@ -55,8 +55,8 @@ export function registerWorldCells(manager: CellManager, deps: WorldMapDeps): vo
     }
   }
 
-  // 8. Expanded City Districts (Westside Townhouses & South Harbor Station Plaza — lazy P3–P7 cells!)
-  for (const districtCell of createExpandedCityCells(deps.scene)) {
+  // 8. Expanded City Roadway Zones: Level Crossings & Dynamic-Size Empty Plots (NO placeholder boxes!)
+  for (const districtCell of createExpandedCityCells(deps.scene, deps.railNetwork)) {
     manager.register(districtCell);
   }
 }

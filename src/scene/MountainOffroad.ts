@@ -3,11 +3,12 @@ import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
 import { CampingArea, FootbridgeConfig, PondConfig } from './CampingArea';
+import { isPointNearRailOrStation, type RailNetwork } from './world/RailNetwork';
 
 export const WORLD_BOUNDS = {
-  minX: -102,
+  minX: -152,
   maxX: 248,
-  minZ: -126,
+  minZ: -130,
   maxZ: 152
 };
 
@@ -109,12 +110,12 @@ export class MountainOffroad {
   private readonly scene: THREE.Scene;
   public readonly colliders: BoundingBox2D[] = [];
 
-  // Terrain grid configuration (covers expanded city, full rail loop & mountain massif with zero void edge)
-  private readonly gridMinX = -116;
+  // Terrain grid configuration (covers expanded city, wide Westside rail loop & mountain massif with zero void edge)
+  private readonly gridMinX = -164;
   private readonly gridMaxX = 254;
-  private readonly gridMinZ = -140;
+  private readonly gridMinZ = -144;
   private readonly gridMaxZ = 164;
-  private readonly cellSize = 1.85;
+  private readonly cellSize = 1.9;
   private readonly cols: number;
   private readonly rows: number;
   private readonly heightGrid: Float32Array;
@@ -442,12 +443,12 @@ export class MountainOffroad {
     wetWeight: number;
   } {
     // 1. Expanded City Core Protection Mask: keep terrain flat beneath TownGroundMeadow
-    //    across the city core, Westside expansion, South Harbor showroom & western/southern rail loop
-    const insideCityBox = x > -90.0 && x < 54.0 && z > -86.0 && z < 48.5;
+    //    across the city core, Westside road loop, Westside Central station, South Harbor station road & outer rail loop
+    const insideCityBox = x > -140.0 && x < 54.0 && z > -92.0 && z < 48.5;
     const cityEdgeFade = smoothstep(51.5, 62.0, x) +
       smoothstep(46.0, 58.0, z) +
-      smoothstep(-84.0, -98.0, z) +
-      smoothstep(-88.0, -104.0, x);
+      smoothstep(-90.0, -106.0, z) +
+      smoothstep(-138.0, -154.0, x);
     const mountainEnvelope = Math.min(1.0, cityEdgeFade);
 
     // 2. Macro Massif Profile: Foothills -> Main Ridge Spine -> Towering Backcountry Peaks
@@ -474,11 +475,11 @@ export class MountainOffroad {
 
     // Keep immediate expanded city meadow, Auto Gallery dealership & southern/western rail corridor flat
     if (insideCityBox) {
-      const distFromEdge = Math.min(54.0 - x, x - (-90.0), 48.5 - z, z - (-86.0));
+      const distFromEdge = Math.min(54.0 - x, x - (-140.0), 48.5 - z, z - (-92.0));
       const sink = smoothstep(0.0, 4.5, Math.max(0, distFromEdge));
       rawH = rawH * (1 - sink) - 0.16 * sink;
     }
-    if (x > -24.0 && x < 34.0 && z > -76.0 && z < -48.0) {
+    if (x > -46.0 && x < 44.0 && z > -90.0 && z < -48.0) {
       rawH = -0.14;
     }
 
@@ -1722,6 +1723,7 @@ export class MountainOffroad {
       if (main.dist < main.halfWidth + 1.35 || loop.dist < loop.halfWidth + 1.35) continue;
       if (rx > this.bridge.minX - 2 && rx < this.bridge.maxX + 2 && Math.abs(rz - 25.0) < 6.0) continue;
       if (this.isNearWaterOrCamp(rx, rz, 0.2)) continue;
+      if (isPointNearRailOrStation(rx, rz, 4.6)) continue;
 
       const y = this.getGroundHeight(rx, rz, 0);
       const creek = this.closestCreekSample(rx, rz);
@@ -1802,6 +1804,7 @@ export class MountainOffroad {
       const creek = this.closestCreekSample(tx, tz);
       if (creek.dist < 3.6) continue;
       if (this.isNearWaterOrCamp(tx, tz, 1.5)) continue;
+      if (isPointNearRailOrStation(tx, tz, 6.2)) continue;
 
       const y = this.getGroundHeight(tx, tz, 0);
       // Trees thrive between foothills (0.1m) and subalpine timberline (~30m), avoiding sheer cliffs
@@ -1833,13 +1836,15 @@ export class MountainOffroad {
     }
 
     // Add a scenic backdrop ring of pine conifers framing the Silverpine Camping Area & Pond
+    // (kept clear of Silverpine Pond Halt station & the railway track corridor)
     const campRingTrees: Array<[number, number, number]> = [
-      [-5.5, 72.0, 0.95], [-6.8, 82.0, 1.15], [-2.5, 89.0, 1.05], [6.5, 91.5, 1.25],
-      [16.0, 91.2, 1.08], [26.5, 89.5, 1.18], [32.0, 82.5, 1.02], [32.8, 72.0, 1.12],
-      [30.5, 64.5, 0.92], [-12.5, 68.0, 1.08], [-19.5, 71.5, 1.22], [-27.0, 74.0, 1.05],
+      [-5.5, 72.0, 0.95], [-10.5, 79.5, 1.15], [-6.5, 100.5, 1.10], [6.5, 101.0, 1.25],
+      [18.5, 100.5, 1.12], [29.5, 98.5, 1.18], [32.0, 82.0, 1.02], [32.8, 72.0, 1.12],
+      [30.5, 64.5, 0.92], [-14.5, 68.0, 1.08], [-21.5, 71.5, 1.22], [-29.0, 74.0, 1.05],
       [42.5, 64.0, 1.10], [49.5, 62.5, 1.00]
     ];
     campRingTrees.forEach(([tx, tz, scale], idx) => {
+      if (isPointNearRailOrStation(tx, tz, 5.8)) return;
       const y = this.getGroundHeight(tx, tz, 0.5);
       treeBatches[idx % 3].push({
         pos: new THREE.Vector3(tx, y - 0.12, tz),
@@ -1913,6 +1918,7 @@ export class MountainOffroad {
       const loop = this.closestTrailSample(gx, gz, this.offroadLoopSegments);
       if (main.dist < main.halfWidth + 0.5 || loop.dist < loop.halfWidth + 0.5) continue;
       if (this.isNearWaterOrCamp(gx, gz, 0.0)) continue;
+      if (isPointNearRailOrStation(gx, gz, 3.8)) continue;
 
       const y = this.getGroundHeight(gx, gz, 0);
       if (y < 0.0 || y > 26.0) continue;
@@ -2202,6 +2208,126 @@ export class MountainOffroad {
     geo.setIndex(idx);
     geo.computeVertexNormals();
     return geo;
+  }
+
+  /**
+   * Grades shallow open-air rail cuttings directly beneath the ballast AND carves hollow arched openings
+   * at every railway tunnel portal so zero grass or rock ever blocks tracks or tunnel mouths!
+   */
+  public applyRailGradingAndTunnels(rail: RailNetwork): void {
+    const samples = rail.getTrackSamples();
+    if (samples.length === 0) return;
+
+    // 1. Update heightGrid along open-air rail corridor cuttings (leaves hills ABOVE tunnels untouched!)
+    const cutHalfW = 2.65;
+    const blendOuterW = 5.6;
+    const blendSq = blendOuterW * blendOuterW;
+    const modifiedChunks = new Set<number>();
+
+    for (let cIdx = 0; cIdx < this.terrainChunks.length; cIdx++) {
+      const chunk = this.terrainChunks[cIdx];
+      const geo = chunk.mesh.geometry;
+      const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
+      const count = posAttr.count;
+      let dirty = false;
+
+      // Quick AABB pre-filter per chunk using chunk center
+      for (let vi = 0; vi < count; vi++) {
+        const vx = posAttr.getX(vi);
+        const vy = posAttr.getY(vi);
+        const vz = posAttr.getZ(vi);
+
+        // Find nearest OPEN-AIR rail sample (skip deep tunnel interiors so hill overburden stays intact!)
+        let bestDistSq = blendSq;
+        let bestY = 0;
+        let found = false;
+
+        for (let i = 0; i < samples.length - 1; i++) {
+          const s = samples[i];
+          if (s.inTunnel) continue;
+          const dx = vx - s.pos.x;
+          const dz = vz - s.pos.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestY = s.pos.y - 0.16;
+            found = true;
+          }
+        }
+
+        if (found && vy > bestY) {
+          const dist = Math.sqrt(bestDistSq);
+          // Only grade modest open-air cuttings (< 2.6 m); taller ridges are handled by tunnel portals!
+          if (vy - bestY < 2.9) {
+            const w = 1.0 - smoothstep(cutHalfW, blendOuterW, dist);
+            const newY = vy * (1.0 - w) + bestY * w;
+            posAttr.setY(vi, newY);
+            const ix = Math.round((vx - this.gridMinX) / this.cellSize);
+            const iz = Math.round((vz - this.gridMinZ) / this.cellSize);
+            if (ix >= 0 && ix < this.cols && iz >= 0 && iz < this.rows) {
+              this.heightGrid[iz * this.cols + ix] = newY;
+            }
+            dirty = true;
+          }
+        }
+      }
+
+      // 2. Carve hollow openings right at every tunnel Entry & Exit portal mouth
+      if (rail.tunnels.length > 0) {
+        const indexAttr = geo.getIndex();
+        if (indexAttr) {
+          const oldIdx = indexAttr.array;
+          const newIdx: number[] = [];
+          let cutAnyTri = false;
+
+          const portals = rail.tunnels.flatMap((t) => [
+            { pos: t.entryPos, intoDir: t.entryTan },
+            { pos: t.exitPos, intoDir: t.exitTan.clone().negate() }
+          ]);
+
+          for (let ti = 0; ti < oldIdx.length; ti += 3) {
+            const a = oldIdx[ti];
+            const b = oldIdx[ti + 1];
+            const c = oldIdx[ti + 2];
+            const cx = (posAttr.getX(a) + posAttr.getX(b) + posAttr.getX(c)) / 3;
+            const cy = (posAttr.getY(a) + posAttr.getY(b) + posAttr.getY(c)) / 3;
+            const cz = (posAttr.getZ(a) + posAttr.getZ(b) + posAttr.getZ(c)) / 3;
+
+            let insideMouth = false;
+            for (const p of portals) {
+              const dx = cx - p.pos.x;
+              const dz = cz - p.pos.z;
+              const along = dx * p.intoDir.x + dz * p.intoDir.z;
+              const lat = Math.abs(-dx * p.intoDir.z + dz * p.intoDir.x);
+              // Drop triangles blocking the arched mouth opening right behind/at the stone headwall
+              if (lat < 2.65 && along > -2.4 && along < 4.5 && cy < p.pos.y + 4.55) {
+                insideMouth = true;
+                break;
+              }
+            }
+            if (insideMouth) {
+              cutAnyTri = true;
+            } else {
+              newIdx.push(a, b, c);
+            }
+          }
+
+          if (cutAnyTri) {
+            geo.setIndex(newIdx);
+            dirty = true;
+          }
+        }
+      }
+
+      if (dirty) {
+        posAttr.needsUpdate = true;
+        geo.computeVertexNormals();
+        geo.computeBoundingBox();
+        geo.computeBoundingSphere();
+        modifiedChunks.add(cIdx);
+      }
+    }
+    void modifiedChunks;
   }
 
   public update(elapsedSeconds: number, delta: number, focusPos?: THREE.Vector3): void {

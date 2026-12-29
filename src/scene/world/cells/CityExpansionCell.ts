@@ -1,42 +1,112 @@
 import * as THREE from 'three';
 import type { BoundingBox2D } from '../../PlayerCharacter';
 import { Textures } from '../../Textures';
-import {
-  createInstancedPropBatch,
-  createProxySilhouette,
-  mergeStaticMeshesByMaterial,
-  PropInstanceTransform
-} from '../LODAndBatching';
+import type { RailNetwork } from '../RailNetwork';
+import { createInstancedPropBatch, PropInstanceTransform } from '../LODAndBatching';
 import { CellContext, CellState, WorldCell, worldToCellCoord } from '../WorldCell';
 
-interface BuildingPlot {
+export interface ZonedEmptyPlot {
+  id: string;
+  label: string;
+  cx: number;
+  cz: number;
+  width: number;
+  depth: number;
+  accentHex: string;
+}
+
+export interface LevelCrossingDef {
+  id: string;
+  label: string;
   x: number;
   z: number;
-  w: number;
-  d: number;
-  h: number;
-  wallColor: number;
-  roofColor: number;
-  awningColor?: number;
-  rotY?: number;
+  roadWidth: number;
+  /** Direction the ROAD travels (radians around Y; 0 = +Z, PI/2 = +X) */
+  roadHeading: number;
+  /** Road surface elevation beneath the crossing (0.0 for flat city streets) */
+  baseY?: number;
 }
 
 /**
- * EXPANDED CITY DISTRICTS (Lazy P1–P7 WorldCells)
- * Uses AssetCache, InstancedMesh, mergeStaticMeshesByMaterial, SpatialHash colliders,
- * and ring-2 proxy silhouettes so expanding city size keeps draw calls & RAM nearly flat.
+ * EXPANDED CITY ROADWAY INFRASTRUCTURE:
+ *  - ZERO placeholder box houses!
+ *  - Dynamic-size curbed empty zoned development plots ready to build detailed architecture later.
+ *  - 2 authentic Railroad Level Crossings (concrete rail apron, yellow hazard bars, crossbuck X-signs,
+ *    glowing warning lamps, and raised striped boom gates ready for future train automation).
  */
-function buildDistrictCell(opts: {
+export function createExpandedCityCells(
+  _scene?: THREE.Scene,
+  railNetwork?: RailNetwork
+): WorldCell[] {
+  const westPlots: ZonedEmptyPlot[] = [
+    { id: 'LOT_W1', label: 'LOT W1 • 12×18m', cx: -85.0, cz: -19.5, width: 12.0, depth: 18.0, accentHex: '#38BDF8' },
+    { id: 'LOT_W2', label: 'LOT W2 • 12×14m', cx: -85.0, cz: 7.5, width: 12.0, depth: 14.0, accentHex: '#4ADE80' },
+    { id: 'LOT_W3', label: 'LOT W3 • 16×12m', cx: -106.5, cz: -20.0, width: 10.5, depth: 16.0, accentHex: '#F59E0B' },
+    { id: 'LOT_W4', label: 'LOT W4 • 14×12m', cx: -106.5, cz: 8.0, width: 10.5, depth: 14.0, accentHex: '#A78BFA' }
+  ];
+
+  const southPlots: ZonedEmptyPlot[] = [
+    { id: 'LOT_S1', label: 'LOT S1 • 16×10m', cx: -26.0, cz: -57.5, width: 16.0, depth: 10.0, accentHex: '#38BDF8' },
+    { id: 'LOT_S2', label: 'LOT S2 • 14×11m', cx: -44.0, cz: -58.5, width: 14.0, depth: 11.0, accentHex: '#F59E0B' },
+    { id: 'LOT_S3', label: 'LOT S3 • 18×9m', cx: 26.5, cz: -51.5, width: 12.0, depth: 8.0, accentHex: '#4ADE80' }
+  ];
+
+  const westCrossings: LevelCrossingDef[] = [];
+  const southCrossings: LevelCrossingDef[] = [
+    { id: 'crossing_south', label: 'SOUTH BAY CROSSING', x: 36.0, z: -70.0, roadWidth: 9.6, roadHeading: 0 }
+  ];
+  const eastCrossings: LevelCrossingDef[] = [
+    { id: 'crossing_east', label: 'OAKRIDGE RAIL CROSSING', x: 57.0, z: 24.2, roadWidth: 7.4, roadHeading: Math.PI / 2, baseY: 0.86 }
+  ];
+
+  return [
+    buildZoningAndCrossingCell({
+      id: 'city_west_ext',
+      label: 'Westside Lots',
+      bounds: { minX: -124, maxX: -56, minZ: -38, maxZ: 30 },
+      plots: westPlots,
+      crossings: westCrossings,
+      trees: [
+        { x: -70.0, y: 0, z: -30, scale: 1.0 },
+        { x: -70.0, y: 0, z: 18, scale: 1.05 },
+        { x: -102.5, y: 0, z: -34, scale: 1.1 },
+        { x: -102.5, y: 0, z: 26, scale: 1.05 }
+      ],
+      railNetwork
+    }),
+    buildZoningAndCrossingCell({
+      id: 'city_south_ext',
+      label: 'South Harbor Lots & Crossing',
+      bounds: { minX: -54, maxX: 46, minZ: -86, maxZ: -46 },
+      plots: southPlots,
+      crossings: southCrossings,
+      trees: [
+        { x: -35.0, y: 0, z: -53.5, scale: 0.95 },
+        { x: 43.0, y: 0, z: -61.0, scale: 1.0 },
+        { x: 43.0, y: 0, z: -79.0, scale: 1.05 }
+      ],
+      railNetwork
+    }),
+    buildZoningAndCrossingCell({
+      id: 'city_east_xing',
+      label: 'Oakridge Rail Crossing',
+      bounds: { minX: 47, maxX: 68, minZ: 14, maxZ: 34 },
+      plots: [],
+      crossings: eastCrossings,
+      trees: [],
+      railNetwork
+    })
+  ];
+}
+
+function buildZoningAndCrossingCell(opts: {
   id: string;
   label: string;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
-  buildings: BuildingPlot[];
+  plots: ZonedEmptyPlot[];
+  crossings: LevelCrossingDef[];
   trees: PropInstanceTransform[];
-  lamps: PropInstanceTransform[];
-  walkways: Array<{ x: number; z: number; w: number; d: number }>;
-  proxyColor: number;
-  proxyRoof: number;
-  scene?: THREE.Scene;
+  railNetwork?: RailNetwork;
 }): WorldCell {
   const cx = (opts.bounds.minX + opts.bounds.maxX) * 0.5;
   const cz = (opts.bounds.minZ + opts.bounds.maxZ) * 0.5;
@@ -45,60 +115,64 @@ function buildDistrictCell(opts: {
   const cols: BoundingBox2D[] = [];
   const sharedKeys: string[] = [];
 
-  const proxy = opts.scene
-    ? createProxySilhouette(opts.bounds, 5.2, opts.proxyColor, opts.proxyRoof, `Proxy_${opts.id}`)
-    : null;
-  if (proxy && opts.scene) {
-    opts.scene.add(proxy);
-  }
-
   return {
     id: opts.id,
     label: opts.label,
     cx: worldToCellCoord(cx),
     cz: worldToCellCoord(cz),
     bounds: opts.bounds,
-    activeRadius: 88,
-    visibleRadius: 155,
+    activeRadius: 96,
+    visibleRadius: 165,
     proxyRadius: 245,
     async load(ctx: CellContext) {
       activeCtx = ctx;
       const g = new THREE.Group();
-      g.name = `District_${opts.id}`;
+      g.name = `Zoning_${opts.id}`;
 
       const track = (k: string) => {
         if (!sharedKeys.includes(k)) sharedKeys.push(k);
         return k;
       };
 
-      const walkMat = ctx.assets.acquireMaterial(track('city_ext_walk'), () =>
+      const curbMat = ctx.assets.acquireMaterial(track('lot_curb_mat'), () =>
         Textures.buildPBRMaterial(
-          { color: 0xdfe4ea, roughness: 0.86 },
-          Textures.createSidewalkTexture(2, 2),
-          { normalStrength: 1.5, minRough: 0.68, maxRough: 0.94 }
+          { color: 0xcbd5e1, roughness: 0.84 },
+          Textures.createSidewalkTexture(3, 1),
+          { normalStrength: 1.4, minRough: 0.68, maxRough: 0.94 }
         )
       );
-      const trimMat = ctx.assets.acquireMaterial(track('city_ext_trim'), () =>
-        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 })
+      const turfMat = ctx.assets.acquireMaterial(track('lot_turf_mat'), () =>
+        Textures.buildPBRMaterial(
+          { color: 0xdbeec0, roughness: 0.94 },
+          Textures.createGrassTexture(4, 4),
+          { heightSource: Textures.createGrassBumpTexture(4, 4), normalStrength: 1.6, minRough: 0.80, maxRough: 0.98 }
+        )
       );
-      const winGlowMat = ctx.assets.acquireMaterial(track('city_ext_win_glow'), () =>
+      const stakeMat = ctx.assets.acquireMaterial(track('lot_stake_mat'), () =>
+        new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.55 })
+      );
+      const apronMat = ctx.assets.acquireMaterial(track('rail_xing_apron'), () =>
+        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.86, metalness: 0.08 })
+      );
+      const whiteMat = ctx.assets.acquireMaterial(track('rail_xing_white'), () =>
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 })
+      );
+      const redMat = ctx.assets.acquireMaterial(track('rail_xing_red'), () =>
+        new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35 })
+      );
+      const redLampMat = ctx.assets.acquireMaterial(track('rail_xing_lamp'), () =>
         new THREE.MeshStandardMaterial({
-          color: 0xfef3c7,
-          emissive: 0xf59e0b,
-          emissiveIntensity: 0.72,
-          roughness: 0.22
+          color: 0xff6b6b,
+          emissive: 0xef4444,
+          emissiveIntensity: 1.85,
+          roughness: 0.2
         })
       );
-      const poleMat = ctx.assets.acquireMaterial(track('city_ext_pole'), () =>
-        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.78 })
+      const yellowMat = ctx.assets.acquireMaterial(track('rail_xing_yellow'), () =>
+        new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 })
       );
-      const bulbMat = ctx.assets.acquireMaterial(track('city_ext_bulb'), () =>
-        new THREE.MeshStandardMaterial({
-          color: 0xfff8dc,
-          emissive: 0xfbbf24,
-          emissiveIntensity: 1.65,
-          roughness: 0.16
-        })
+      const steelMat = ctx.assets.acquireMaterial(track('rail_xing_steel'), () =>
+        new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.42, metalness: 0.78 })
       );
       const trunkMat = ctx.assets.acquireMaterial(track('city_ext_trunk'), () =>
         Textures.buildPBRMaterial(
@@ -115,111 +189,153 @@ function buildDistrictCell(opts: {
         )
       );
 
-      // 1. Paved district walkways & plazas (merged into 1 draw call via static group)
-      const staticGroup = new THREE.Group();
-      for (const wk of opts.walkways) {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(wk.w, 0.12, wk.d), walkMat);
-        m.position.set(wk.x, 0.04, wk.z);
-        m.receiveShadow = true;
-        staticGroup.add(m);
-      }
+      // 1. Dynamic-Size Curbed EMPTY Development Plots (zero placeholder buildings!)
+      for (const plot of opts.plots) {
+        const pg = new THREE.Group();
+        pg.position.set(plot.cx, 0.0, plot.cz);
 
-      // 2. Procedural townhouses & boutique shops
-      const wallMats = new Map<number, THREE.MeshStandardMaterial>();
-      const roofMats = new Map<number, THREE.MeshStandardMaterial>();
-      const getWall = (hex: number) => {
-        let m = wallMats.get(hex);
-        if (!m) {
-          m = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.80, metalness: 0.04 });
-          wallMats.set(hex, m);
-        }
-        return m;
-      };
-      const getRoof = (hex: number) => {
-        let m = roofMats.get(hex);
-        if (!m) {
-          m = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.72, metalness: 0.08 });
-          roofMats.set(hex, m);
-        }
-        return m;
-      };
+        // Fresh manicured turf inside plot
+        const turf = new THREE.Mesh(new THREE.BoxGeometry(plot.width, 0.08, plot.depth), turfMat);
+        turf.position.y = 0.04;
+        turf.receiveShadow = true;
+        pg.add(turf);
 
-      for (const b of opts.buildings) {
-        const bg = new THREE.Group();
-        bg.position.set(b.x, 0.08, b.z);
-        bg.rotation.y = b.rotY ?? 0;
+        // Clean concrete perimeter curb frame (4 strips)
+        const curbT = 0.28;
+        const curbH = 0.14;
+        const nCurb = new THREE.Mesh(new THREE.BoxGeometry(plot.width + curbT * 2, curbH, curbT), curbMat);
+        nCurb.position.set(0, 0.07, plot.depth * 0.5);
+        const sCurb = nCurb.clone();
+        sCurb.position.z = -plot.depth * 0.5;
+        const eCurb = new THREE.Mesh(new THREE.BoxGeometry(curbT, curbH, plot.depth), curbMat);
+        eCurb.position.set(plot.width * 0.5, 0.07, 0);
+        const wCurb = eCurb.clone();
+        wCurb.position.x = -plot.width * 0.5;
+        pg.add(nCurb, sCurb, eCurb, wCurb);
 
-        // Main shell
-        const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), getWall(b.wallColor));
-        body.position.y = b.h * 0.5;
-        body.castShadow = true;
-        body.receiveShadow = true;
-        bg.add(body);
-
-        // Foundation plinth + cornice trim
-        const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.16, 0.36, b.d + 0.16), trimMat);
-        plinth.position.y = 0.18;
-        bg.add(plinth);
-        const cornice = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.28, 0.24, b.d + 0.28), trimMat);
-        cornice.position.y = b.h;
-        bg.add(cornice);
-
-        // Pitched hip/gable cap roof
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.36, 0.42, b.d + 0.36), getRoof(b.roofColor));
-        roof.position.y = b.h + 0.28;
-        bg.add(roof);
-        const roofTier = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.72, 0.65, b.d * 0.72), getRoof(b.roofColor));
-        roofTier.position.y = b.h + 0.78;
-        bg.add(roofTier);
-
-        // Front & back glowing windows (2 rows for taller townhouses)
-        const rows = b.h >= 5.2 ? [1.8, 3.85] : [1.8];
-        for (const wy of rows) {
-          for (const side of [-1, 1]) {
-            const winCount = Math.max(2, Math.floor(b.w / 2.6));
-            const span = b.w * 0.72;
-            for (let i = 0; i < winCount; i++) {
-              const wx = winCount === 1 ? 0 : -span * 0.5 + (i / (winCount - 1)) * span;
-              const win = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 0.08), winGlowMat);
-              win.position.set(wx, wy, side * (b.d * 0.5 + 0.03));
-              bg.add(win);
-            }
+        // Amber survey corner stakes (marks plot ready for custom construction)
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const stake = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.68, 0.14), stakeMat);
+            stake.position.set(sx * (plot.width * 0.5 - 0.12), 0.34, sz * (plot.depth * 0.5 - 0.12));
+            pg.add(stake);
           }
         }
 
-        // Optional storefront awning
-        if (b.awningColor !== undefined) {
-          const awning = new THREE.Mesh(
-            new THREE.BoxGeometry(b.w * 0.78, 0.16, 1.05),
-            getRoof(b.awningColor)
-          );
-          awning.position.set(0, 2.55, b.d * 0.5 + 0.48);
-          awning.rotation.x = 0.28;
-          bg.add(awning);
-        }
+        // Small crisp "FOR DEVELOPMENT" lot placard near front edge
+        const signPost = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 1.35, 6), steelMat);
+        signPost.position.set(0, 0.68, plot.depth * 0.5 - 0.5);
+        pg.add(signPost);
 
-        staticGroup.add(bg);
+        const signTex = Textures.createTrailSignTexture(plot.label, 'EMPTY PLOT • READY TO BUILD', plot.accentHex);
+        const signBoard = new THREE.Mesh(
+          new THREE.BoxGeometry(1.85, 0.68, 0.08),
+          new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.55 })
+        );
+        signBoard.position.set(0, 1.38, plot.depth * 0.5 - 0.5);
+        pg.add(signBoard);
 
-        // Register compact building collider in SpatialHash
-        const rot = Math.abs(Math.sin(b.rotY ?? 0));
-        const hw = (b.w * 0.5) * (1 - rot) + (b.d * 0.5) * rot;
-        const hd = (b.d * 0.5) * (1 - rot) + (b.w * 0.5) * rot;
-        const col: BoundingBox2D = {
-          minX: b.x - hw - 0.15,
-          maxX: b.x + hw + 0.15,
-          minZ: b.z - hd - 0.15,
-          maxZ: b.z + hd + 0.15,
-          maxY: b.h + 1.0
-        };
-        cols.push(col);
-        ctx.addCollider(col);
+        g.add(pg);
       }
 
-      // Merge all static building & walkway meshes by material -> dramatically slashes draw calls!
-      mergeStaticMeshesByMaterial(staticGroup);
-      g.add(staticGroup);
+      // 2. Realistic Railroad Level Crossings (flush deck + X-bucks + warning lamps + raised boom gates)
+      for (const xing of opts.crossings) {
+        const baseY = xing.baseY ?? 0.0;
+        const trackH = opts.railNetwork?.getSupportHeight(xing.x, xing.z) ?? (baseY + 0.42);
+        const relPeakY = Math.max(0.09, trackH - baseY - 0.04);
+        const xg = new THREE.Group();
+        xg.name = `LevelCrossing_${xing.id}`;
+        xg.position.set(xing.x, baseY, xing.z);
+        xg.rotation.y = xing.roadHeading;
 
-      // 3. Instanced Street Trees (2 draw calls total for ALL trees!)
+        // Flush concrete/rubber crossing apron bridging the steel rails smoothly
+        const apron = new THREE.Mesh(new THREE.BoxGeometry(xing.roadWidth + 0.4, 0.18, 4.6), apronMat);
+        apron.position.y = relPeakY;
+        apron.receiveShadow = true;
+        xg.add(apron);
+
+        // Gentle sloped road approach ramps on both sides of the crossing
+        for (const side of [-1, 1]) {
+          const rampLen = 4.8;
+          const ramp = new THREE.Mesh(new THREE.BoxGeometry(xing.roadWidth, 0.16, rampLen), apronMat);
+          const peakY = relPeakY;
+          ramp.position.set(0, peakY * 0.5, side * (2.3 + rampLen * 0.5));
+          ramp.rotation.x = side * Math.atan2(peakY, rampLen);
+          ramp.receiveShadow = true;
+          xg.add(ramp);
+
+          // Yellow stop bar painted before the crossing
+          const stopBar = new THREE.Mesh(new THREE.BoxGeometry(xing.roadWidth * 0.46, 0.02, 0.48), yellowMat);
+          stopBar.position.set(side * xing.roadWidth * 0.24, 0.055, side * 6.8);
+          xg.add(stopBar);
+
+          // Hazard yellow/black painted rumble strips near track edge
+          for (const hs of [-1.6, 0, 1.6]) {
+            const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.02, 0.26), yellowMat);
+            stripe.position.set(hs * 2.2, peakY + 0.095, side * 2.05);
+            xg.add(stripe);
+          }
+
+          // Crossbuck Gate Signal Assembly on outer road shoulder
+          const gx = side * (xing.roadWidth * 0.5 + 0.95);
+          const gz = side * 3.5;
+
+          const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 3.85, 8), steelMat);
+          mast.position.set(gx, 1.92, gz);
+          mast.castShadow = true;
+          xg.add(mast);
+
+          // Classic white X-buck railroad crossing sign
+          const xBuckA = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.20, 0.06), whiteMat);
+          xBuckA.position.set(gx, 3.15, gz + side * 0.14);
+          xBuckA.rotation.z = Math.PI / 4;
+          const xBuckB = xBuckA.clone();
+          xBuckB.rotation.z = -Math.PI / 4;
+          xg.add(xBuckA, xBuckB);
+
+          // Twin red alternating signal lamps (bloom-ready emissive!)
+          const crossArm = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.10, 0.10), steelMat);
+          crossArm.position.set(gx, 2.38, gz + side * 0.12);
+          xg.add(crossArm);
+          for (const lx of [-0.36, 0.36]) {
+            const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.18, 10), steelMat);
+            housing.rotation.x = Math.PI / 2;
+            housing.position.set(gx + lx, 2.38, gz + side * 0.16);
+            const lens = new THREE.Mesh(new THREE.CircleGeometry(0.13, 12), redLampMat);
+            lens.position.set(gx + lx, 2.38, gz + side * 0.26);
+            if (side < 0) lens.rotation.y = Math.PI;
+            xg.add(housing, lens);
+          }
+
+          // Hinged red/white striped boom gate (raised cleanly to 78° so cars drive right through!)
+          const gatePivot = new THREE.Group();
+          gatePivot.name = `CrossingGate_${xing.id}_${side > 0 ? 'A' : 'B'}`;
+          gatePivot.position.set(gx, 1.15, gz);
+          gatePivot.rotation.z = side * -1.35; // Raised open!
+          const segCount = 6;
+          const segLen = (xing.roadWidth * 0.56) / segCount;
+          for (let s = 0; s < segCount; s++) {
+            const seg = new THREE.Mesh(
+              new THREE.BoxGeometry(segLen, 0.12, 0.08),
+              s % 2 === 0 ? redMat : whiteMat
+            );
+            seg.position.set(-side * (0.25 + (s + 0.5) * segLen), 0, 0);
+            gatePivot.add(seg);
+          }
+          xg.add(gatePivot);
+
+          // Tiny collider ONLY for the roadside signal mast (roadway stays 100% open!)
+          const wx = xing.x + gx * Math.cos(xing.roadHeading) + gz * Math.sin(xing.roadHeading);
+          const wz = xing.z - gx * Math.sin(xing.roadHeading) + gz * Math.cos(xing.roadHeading);
+          const mCol: BoundingBox2D = { minX: wx - 0.3, maxX: wx + 0.3, minZ: wz - 0.3, maxZ: wz + 0.3, maxY: 4.0 };
+          cols.push(mCol);
+          ctx.addCollider(mCol);
+        }
+
+        g.add(xg);
+      }
+
+      // 3. Instanced boulevard edge trees (clear of every road, plot, and railway!)
       if (opts.trees.length > 0) {
         const trunkGeo = new THREE.CylinderGeometry(0.16, 0.24, 2.2, 7);
         trunkGeo.translate(0, 1.1, 0);
@@ -231,25 +347,12 @@ function buildDistrictCell(opts: {
         g.add(createInstancedPropBatch(canopyGeo, leafMat, opts.trees, { name: `${opts.id}_canopies` }));
       }
 
-      // 4. Instanced Boulevard Lamps (2 draw calls total for ALL lamps!)
-      if (opts.lamps.length > 0) {
-        const poleGeo = new THREE.CylinderGeometry(0.06, 0.09, 3.9, 6);
-        poleGeo.translate(0, 1.95, 0);
-        g.add(createInstancedPropBatch(poleGeo, poleMat, opts.lamps, { name: `${opts.id}_poles` }));
-
-        const bulbGeo = new THREE.SphereGeometry(0.18, 8, 6);
-        bulbGeo.translate(0, 4.02, 0);
-        g.add(createInstancedPropBatch(bulbGeo, bulbMat, opts.lamps, { name: `${opts.id}_bulbs` }));
-      }
-
       g.visible = false;
       ctx.scene.add(g);
       root = g;
     },
     setState(state: CellState) {
-      const showFull = state === 'active' || state === 'visible';
-      if (root) root.visible = showFull;
-      if (proxy) proxy.visible = state === 'proxy';
+      if (root) root.visible = state === 'active' || state === 'visible';
     },
     unload() {
       if (activeCtx) {
@@ -263,7 +366,6 @@ function buildDistrictCell(opts: {
         for (const k of sharedKeys) activeCtx.assets.releaseMaterial(k);
         sharedKeys.length = 0;
       }
-      if (proxy) proxy.visible = false;
       activeCtx = null;
     },
     getPersistentState() {
@@ -271,81 +373,4 @@ function buildDistrictCell(opts: {
     },
     applyPersistentState() {}
   };
-}
-
-/**
- * Creates the two lazy-streamed expanded city districts flanking the new rail stations:
- *  - Westside Townhouses & Promenade (between West Sunset Pkwy & western railway line)
- *  - South Harbor Station District (between Auto Gallery Dealership & coastal rail line)
- */
-export function createExpandedCityCells(scene?: THREE.Scene): WorldCell[] {
-  const westDistrict = buildDistrictCell({
-    id: 'city_west_ext',
-    label: 'Westside District',
-    bounds: { minX: -88, maxX: -66, minZ: -44, maxZ: 42 },
-    walkways: [
-      { x: -72, z: -2, w: 6.5, d: 78 },
-      { x: -78, z: -16, w: 12, d: 8 },
-      { x: -78, z: 20, w: 12, d: 8 }
-    ],
-    buildings: [
-      { x: -79, z: -32, w: 8.5, d: 7.5, h: 6.2, wallColor: 0xe8dfd1, roofColor: 0x475569, awningColor: 0x0284c7, rotY: Math.PI / 2 },
-      { x: -79, z: -20, w: 7.8, d: 7.0, h: 5.4, wallColor: 0xcfdcd3, roofColor: 0x334155, rotY: Math.PI / 2 },
-      { x: -79, z: -6, w: 9.0, d: 7.4, h: 6.8, wallColor: 0xe6cfd0, roofColor: 0x7c2d12, awningColor: 0xb91c1c, rotY: Math.PI / 2 },
-      { x: -79, z: 8, w: 8.2, d: 7.2, h: 5.8, wallColor: 0xd9e1ec, roofColor: 0x1e3a5f, rotY: Math.PI / 2 },
-      { x: -79, z: 22, w: 8.4, d: 7.2, h: 5.2, wallColor: 0xefe5c8, roofColor: 0x3f6212, awningColor: 0xd97706, rotY: Math.PI / 2 },
-      { x: -79, z: 34, w: 7.6, d: 6.8, h: 4.8, wallColor: 0xdcd6e8, roofColor: 0x334155, rotY: Math.PI / 2 }
-    ],
-    trees: [
-      { x: -70.5, y: 0, z: -34, scale: 1.05 },
-      { x: -70.5, y: 0, z: -12, scale: 1.15 },
-      { x: -70.5, y: 0, z: 12, scale: 1.0 },
-      { x: -70.5, y: 0, z: 32, scale: 1.1 },
-      { x: -86.5, y: 0, z: -22, scale: 1.2 },
-      { x: -86.5, y: 0, z: 6, scale: 1.15 },
-      { x: -86.5, y: 0, z: 28, scale: 1.05 }
-    ],
-    lamps: [
-      { x: -70.0, y: 0, z: -26 },
-      { x: -70.0, y: 0, z: -2 },
-      { x: -70.0, y: 0, z: 20 }
-    ],
-    proxyColor: 0xd9d2c5,
-    proxyRoof: 0x475569,
-    scene
-  });
-
-  const southDistrict = buildDistrictCell({
-    id: 'city_south_ext',
-    label: 'South Harbor Plaza',
-    bounds: { minX: -40, maxX: 46, minZ: -66, maxZ: -52 },
-    walkways: [
-      // Pedestrian promenade linking Auto Gallery Showroom directly to Auto Gallery Central Station
-      { x: 10, z: -61.5, w: 22, d: 5.5 },
-      { x: -24, z: -58.5, w: 24, d: 5.0 }
-    ],
-    buildings: [
-      { x: -28, z: -57, w: 8.6, d: 6.8, h: 5.6, wallColor: 0xd9e1ec, roofColor: 0x0f172a, awningColor: 0x0284c7 },
-      { x: -38, z: -57, w: 7.4, d: 6.6, h: 4.8, wallColor: 0xebe0cc, roofColor: 0x7c2d12, awningColor: 0xd97706 },
-      { x: 30, z: -58, w: 8.4, d: 6.8, h: 5.8, wallColor: 0xcfdcd3, roofColor: 0x1e4d3b, awningColor: 0x059669 },
-      { x: 40, z: -58, w: 7.6, d: 6.4, h: 5.0, wallColor: 0xe6d5c3, roofColor: 0x334155 }
-    ],
-    trees: [
-      { x: -19, y: 0, z: -55.5, scale: 1.0 },
-      { x: 8, y: 0, z: -57.0, scale: 1.05 },
-      { x: 18, y: 0, z: -57.0, scale: 1.05 },
-      { x: 24, y: 0, z: -56.0, scale: 1.1 },
-      { x: 46, y: 0, z: -56.5, scale: 1.15 }
-    ],
-    lamps: [
-      { x: 6, y: 0, z: -62.5 },
-      { x: 16, y: 0, z: -62.5 },
-      { x: -22, y: 0, z: -60.5 }
-    ],
-    proxyColor: 0xd1dbe8,
-    proxyRoof: 0x1e293b,
-    scene
-  });
-
-  return [westDistrict, southDistrict];
 }

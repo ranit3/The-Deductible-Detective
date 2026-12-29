@@ -42,8 +42,10 @@ export class Environment {
     this.colliders.push(...this.town.colliders);
     this.mountain = new MountainOffroad(this.scene);
     this.colliders.push(...this.mountain.colliders);
-    // Scenic optimized railway loop connecting Auto Gallery Showroom, Pinecrest Hillstation & Silverpine Pond
+    // Scenic low-elevation railway loop connecting Auto Gallery Showroom, Pinecrest Foothills & Silverpine Pond
     this.railNetwork = new RailNetwork(this.scene, (x, z, curY) => this.mountain.getGroundHeight(x, z, curY));
+    // Grade open-air rail cuttings & carve hollow tunnel portal mouths directly in terrain chunks
+    this.mountain.applyRailGradingAndTunnels(this.railNetwork);
     // Phase P2: Index all static/mutable world colliders in an 8 m SpatialHash for O(1) queries
     this.colliderHash.insertAll(this.colliders);
     this.cellManager = new CellManager(this.scene, {
@@ -185,9 +187,12 @@ export class Environment {
       return townH;
     }
 
-    // 6b. Railway Station Platforms, Ramps & Trackbed Support
+    // 6b. Railway Station Platforms, Ramps & Trackbed Support (keeps player inside tunnels instead of teleporting to hill roof!)
     const railH = this.railNetwork?.getSupportHeight(x, z);
     if (railH !== null && railH !== undefined) {
+      if (this.railNetwork.isInsideTunnel(x, z) && (currentY === undefined || currentY < railH + 4.2)) {
+        return railH;
+      }
       const terrainH = this.mountain.getGroundHeight(x, z, currentY);
       return Math.max(railH, terrainH);
     }

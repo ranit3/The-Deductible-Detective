@@ -21,6 +21,19 @@ export interface RailStationAnchor {
   heading: number;
 }
 
+export interface RailTunnelSpan {
+  id: string;
+  name: string;
+  startIdx: number;
+  endIdx: number;
+  startDist: number;
+  endDist: number;
+  entryPos: THREE.Vector3;
+  entryTan: THREE.Vector3;
+  exitPos: THREE.Vector3;
+  exitTan: THREE.Vector3;
+}
+
 export interface TrackSample {
   position: THREE.Vector3;
   tangent: THREE.Vector3;
@@ -29,33 +42,136 @@ export interface TrackSample {
 }
 
 /**
- * OPTIMIZED SCENIC RAILWAY LOOP
- * Connects 3 stations with smooth grades, crushed-stone ballast, twin steel rails,
- * instanced wooden sleepers, automatic stone viaduct piers over valleys, and signal masts.
+ * REALISTIC LOW-ELEVATION SCENIC RAILWAY LOOP
  *
- * Draw-call budget across the entire ~720 m loop:
- *  - Ballast ribbon:       1 draw call
- *  - Twin steel rails:     2 draw calls (left + right swept ribbons)
- *  - Wooden sleepers:      1 InstancedMesh draw call (~500 ties)
- *  - Viaduct piers + caps: 2 InstancedMesh draw calls (only where track rises above terrain)
- *  - Signal / lamp masts:  1 InstancedMesh draw call
- *  Total: ~7 draw calls for the ENTIRE railway network!
+ * Civil-engineering design:
+ *  - Entire loop stays grounded between y = 0.26 m and y = 2.25 m (gentle grade <= ~4.3%).
+ *  - NO climbing 25 m cliffs, NO floating stations, NO giant skyscraper viaducts in the city!
+ *  - Bores straight THROUGH hills via vaulted stone/concrete tunnels with arched portals & lights.
+ *  - Uses compact low-level steel/stone bridges strictly for river dips & slight contour drops.
+ *
+ * Draw-call budget across the entire ~515 m loop:
+ *  - Ballast ribbon:          1 draw call
+ *  - Twin steel rails:        2 draw calls
+ *  - Wooden sleepers:         1 InstancedMesh draw call
+ *  - Low-level bridge parts:  <= 4 InstancedMesh draw calls (only over river/contour dips)
+ *  - Tunnel liners + lights:  ~2 draw calls per tunnel + stone arched portals
+ *  - Signal / lamp masts:     1 InstancedMesh draw call
  *
  * Future trains can simply call `railNetwork.sampleAt(distance)` every frame.
  */
+export const RAIL_CONTROL_POINTS: Array<[number, number, number]> = [
+  // Station 1: Auto Gallery Central (flat ground beside showroom & South Bay Crossing)
+  [-4.0, 0.26, -70.0],
+  [18.0, 0.26, -70.0],
+  [40.0, 0.26, -70.0],
+  // Curve into Southeast Ridge Tunnel #1 (bores straight through the 4.5-6.5 m hill!)
+  [56.0, 0.45, -67.0],
+  [70.0, 0.85, -56.0],
+  [76.0, 1.25, -40.0],
+  [70.0, 1.48, -22.0],
+  // Clean open valley track past East Riverside (no cramped station blocking the curve!)
+  [62.0, 1.45, -4.0],
+  [58.0, 1.38, 12.0],
+  // Flush Oakridge East Crossing (clear of Trailhead arch x=46.5 & Canyon Bridge x=61.8+)
+  [57.0, 1.28, 24.2],
+  // Low-level river bridge across Silverpine River / Canyon Creek confluence
+  [59.0, 1.55, 42.0],
+  [59.0, 1.72, 56.0],
+  // Curve into Silverpine Knoll Tunnel #2 (bores straight through the 4.5-6.0 m hill!)
+  [51.0, 1.88, 72.0],
+  [41.0, 2.00, 84.0],
+  [28.0, 2.08, 91.0],
+  // Station 3: Silverpine Pond Halt (level lakeside terrace behind Pinecrest Pond)
+  [16.0, 2.10, 92.0],
+  [6.0, 2.10, 92.0],
+  [-14.0, 2.10, 92.0],
+  // Grand sweeping Western Express arc pulled wide around the entire city!
+  [-48.0, 2.08, 90.0],
+  [-86.0, 1.85, 82.0],
+  [-114.0, 1.20, 62.0],
+  [-124.0, 0.50, 34.0],
+  // Station 2: Westside Central (west of LOT_W3/LOT_W4, directly facing Westside Station Ave!)
+  [-124.0, 0.28, 10.0],
+  [-124.0, 0.28, -6.5],
+  [-124.0, 0.28, -24.0],
+  // Wide sweeping South-West return curve clear of LOT_S1/S2 & Auto Gallery Station Rd
+  [-120.0, 0.26, -50.0],
+  [-102.0, 0.26, -72.0],
+  [-72.0, 0.26, -80.0],
+  [-40.0, 0.26, -78.0],
+  [-18.0, 0.26, -72.0]
+];
+
+const RAIL_STATION_KEEP_OUT: Array<[number, number, number]> = [
+  [18.0, -65.4, 15.5],   // Auto Gallery Central
+  [-119.3, -6.5, 15.5],  // Westside Central (platform faces East toward Westside Station Ave!)
+  [6.0, 87.3, 16.0]      // Silverpine Pond Halt
+];
+
+let _cachedExclusionPts: THREE.Vector3[] | null = null;
+function getRailExclusionPoints(): THREE.Vector3[] {
+  if (!_cachedExclusionPts) {
+    const c = new THREE.CatmullRomCurve3(
+      RAIL_CONTROL_POINTS.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+      true,
+      'catmullrom',
+      0.42
+    );
+    _cachedExclusionPts = c.getPoints(260);
+  }
+  return _cachedExclusionPts;
+}
+
+/**
+ * Returns true if (x, z) lies inside the railway track corridor or any station platform keep-out zone.
+ * Used by MountainOffroad so zero trees, boulders, or grass tufts ever spawn on tracks or platforms.
+ */
+export function isPointNearRailOrStation(x: number, z: number, trackPad: number = 5.4): boolean {
+  for (let i = 0; i < RAIL_STATION_KEEP_OUT.length; i++) {
+    const [sx, sz, r] = RAIL_STATION_KEEP_OUT[i];
+    const dx = x - sx;
+    const dz = z - sz;
+    if (dx * dx + dz * dz <= r * r) return true;
+  }
+  const pts = getRailExclusionPoints();
+  const padSq = trackPad * trackPad;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const dx = x - p.x;
+    const dz = z - p.z;
+    if (dx * dx + dz * dz <= padSq) return true;
+  }
+  return false;
+}
+
+interface InternalSample {
+  pos: THREE.Vector3;
+  tan: THREE.Vector3;
+  right: THREE.Vector3;
+  dist: number;
+  groundY: number;
+  inTunnel: boolean;
+}
+
 export class RailNetwork {
   public readonly group: THREE.Group = new THREE.Group();
   public readonly curve: THREE.CatmullRomCurve3;
   public totalLength: number;
   public readonly stations: RailStationAnchor[] = [];
+  public readonly tunnels: RailTunnelSpan[] = [];
   public readonly trackGauge = 1.435; // Standard gauge (m)
   public readonly bedHalfWidth = 1.65;
 
-  private readonly samples: Array<{ pos: THREE.Vector3; tan: THREE.Vector3; right: THREE.Vector3; dist: number }> = [];
-  private readonly sampleCount = 320;
+  private readonly samples: InternalSample[] = [];
+  private readonly sampleCount = 380;
   private readonly groundHeightFn: (x: number, z: number, currentY?: number) => number;
+  public bridgeDeckSegments = 0;
+  public maxBridgeClearance = 0;
+  public maxHillOverburden = 0;
+  public maxGrade = 0;
 
-  // Waypoint specs for the 3 themed stations (indices match control point references)
+  // Waypoint specs for the 3 grounded themed stations
   private readonly stationDefs: Array<{
     id: string;
     name: string;
@@ -76,18 +192,18 @@ export class RailNetwork {
       roofColor: 0x0284c7,
       targetX: 18.0,
       targetZ: -70.0,
-      platformSide: 1 // North side (z ~ -65.35, right beside the Car Dealership!)
+      platformSide: 1 // North side (z ~ -65.35, grounded right beside the Car Dealership!)
     },
     {
-      id: 'rail_station_hill',
-      name: 'PINECREST SUMMIT',
-      subtitle: 'HILLSTATION • ELEV 820m',
+      id: 'rail_station_west',
+      name: 'WESTSIDE CENTRAL',
+      subtitle: 'WEST DISTRICT • EXPRESS LINE',
       accentHex: '#F59E0B',
-      bodyColor: 0x5c3d28,
-      roofColor: 0x1e4d3b,
-      targetX: 182.0,
-      targetZ: -2.0,
-      platformSide: -1 // East side (opens onto Eagle's Crest Overlook plateau)
+      bodyColor: 0x1e293b,
+      roofColor: 0x0f766e,
+      targetX: -124.0,
+      targetZ: -6.5,
+      platformSide: 1 // East side (x ~ -119.35, opens directly onto Westside Station Ave & empty lots!)
     },
     {
       id: 'rail_station_pond',
@@ -102,6 +218,10 @@ export class RailNetwork {
     }
   ];
 
+  // Thresholds for tunneling vs low-level contour bridges
+  private readonly TUNNEL_MIN_OVERBURDEN = 1.35;
+  private readonly BRIDGE_MIN_CLEARANCE = 0.95;
+
   constructor(
     scene: THREE.Scene,
     groundHeightFn: (x: number, z: number, currentY?: number) => number
@@ -109,71 +229,35 @@ export class RailNetwork {
     this.groundHeightFn = groundHeightFn;
     this.group.name = 'SilverpineRailNetwork';
 
-    // Closed scenic loop connecting Auto Gallery Showroom -> Pinecrest Hillstation -> Silverpine Pond -> West Return
-    const controlPoints = [
-      // Station 1: Auto Gallery Central (level Eastbound straight beside showroom)
-      new THREE.Vector3(-4.0, 0.24, -70.0),
-      new THREE.Vector3(18.0, 0.24, -70.0),
-      new THREE.Vector3(40.0, 0.24, -70.0),
-      // East Coastal curve & smooth viaduct climb onto Pinecrest Ridge
-      new THREE.Vector3(74.0, 1.40, -60.0),
-      new THREE.Vector3(114.0, 6.20, -40.0),
-      new THREE.Vector3(154.0, 15.20, -24.0),
-      new THREE.Vector3(178.0, 24.40, -18.0),
-      // Station 2: Pinecrest Summit Hillstation (level ridge shelf beside Eagle's Crest Overlook)
-      new THREE.Vector3(182.0, 25.00, -10.0),
-      new THREE.Vector3(182.0, 25.00, -2.0),
-      new THREE.Vector3(182.0, 25.00, 8.0),
-      // Grand Alpine Ridge descent overlooking river valley
-      new THREE.Vector3(170.0, 21.80, 28.0),
-      new THREE.Vector3(144.0, 14.50, 56.0),
-      new THREE.Vector3(106.0, 8.20, 78.0),
-      new THREE.Vector3(62.0, 3.40, 89.0),
-      new THREE.Vector3(30.0, 1.05, 92.0),
-      // Station 3: Silverpine Pond Halt (level lakeside straight behind the pond)
-      new THREE.Vector3(18.0, 0.90, 92.0),
-      new THREE.Vector3(6.0, 0.90, 92.0),
-      new THREE.Vector3(-12.0, 0.90, 92.0),
-      // Western Scenic Express return loop outside town meadow
-      new THREE.Vector3(-42.0, 0.55, 84.0),
-      new THREE.Vector3(-60.0, 0.42, 54.0),
-      new THREE.Vector3(-62.0, 0.36, 12.0),
-      new THREE.Vector3(-62.0, 0.36, -34.0),
-      new THREE.Vector3(-46.0, 0.30, -64.0),
-      new THREE.Vector3(-24.0, 0.24, -70.0)
-    ];
-
+    const controlPoints = RAIL_CONTROL_POINTS.map(([x, y, z]) => new THREE.Vector3(x, y, z));
     this.curve = new THREE.CatmullRomCurve3(controlPoints, true, 'catmullrom', 0.42);
     this.totalLength = this.curve.getLength();
 
     this.precomputeSamples();
+    this.detectTunnelSpans();
     this.resolveStationAnchors();
     this.buildBallastAndRails();
-    this.buildInstancedSleepersAndViaduct();
+    this.buildInstancedSleepersAndBridges();
+    this.buildTunnelsAndPortals();
 
     scene.add(this.group);
   }
 
   private precomputeSamples(): void {
-    // 1. Sample base curve positions and guarantee ZERO buried track by clamping smoothly above terrain
     const rawPos: THREE.Vector3[] = [];
+    const groundAt: number[] = [];
+
     for (let i = 0; i <= this.sampleCount; i++) {
       const u = i / this.sampleCount;
       const p = this.curve.getPointAt(u);
-      const t = this.curve.getTangentAt(u).normalize();
-      const rx = -t.z;
-      const rz = t.x;
-      // Sample center + left/right ballast edges so sloped hillsides NEVER bury the inner rail!
-      const gC = this.groundHeightFn(p.x, p.z, p.y);
-      const gL = this.groundHeightFn(p.x - rx * 1.4, p.z - rz * 1.4, p.y);
-      const gR = this.groundHeightFn(p.x + rx * 1.4, p.z + rz * 1.4, p.y);
-      const groundY = Math.max(gC, gL, gR);
-      const minTrackY = Math.max(0.26, groundY + 0.52);
-      if (p.y < minTrackY) p.y = minTrackY;
+      // Keep the engineered low-elevation grade directly (never force track up over hills!)
+      p.y = Math.max(0.24, p.y);
+      const g = this.groundHeightFn(p.x, p.z, p.y);
       rawPos.push(p);
+      groundAt.push(g);
     }
 
-    // Gentle 2-pass closed moving-average smoothing on Y so grades flow like a real railroad (never dipping below minTrackY!)
+    // Light vertical smoothing only (keeps track smooth and respects exact low station grades!)
     const smoothedY = rawPos.map((p) => p.y);
     for (let pass = 0; pass < 3; pass++) {
       const prevY = smoothedY.slice();
@@ -181,8 +265,7 @@ export class RailNetwork {
         const a = prevY[(i - 1 + this.sampleCount) % this.sampleCount];
         const b = prevY[i];
         const c = prevY[(i + 1) % this.sampleCount];
-        const avg = (a + b * 2 + c) * 0.25;
-        smoothedY[i] = Math.max(rawPos[i].y, avg);
+        smoothedY[i] = (a + b * 2 + c) * 0.25;
       }
       smoothedY[this.sampleCount] = smoothedY[0];
     }
@@ -190,42 +273,160 @@ export class RailNetwork {
     const up = new THREE.Vector3(0, 1, 0);
     let accDist = 0;
     let prev: THREE.Vector3 | null = null;
+    this.maxGrade = 0;
+    this.maxHillOverburden = 0;
 
     for (let i = 0; i <= this.sampleCount; i++) {
       const pos = rawPos[i].clone();
       pos.y = smoothedY[i];
       const nextPos = rawPos[(i + 1) % this.sampleCount];
       const prevPos = rawPos[(i - 1 + this.sampleCount) % this.sampleCount];
+      const nextY = smoothedY[(i + 1) % this.sampleCount];
+      const prevY = smoothedY[(i - 1 + this.sampleCount) % this.sampleCount];
       const tan = new THREE.Vector3(
         nextPos.x - prevPos.x,
-        smoothedY[(i + 1) % this.sampleCount] - smoothedY[(i - 1 + this.sampleCount) % this.sampleCount],
+        nextY - prevY,
         nextPos.z - prevPos.z
       ).normalize();
       const right = new THREE.Vector3().crossVectors(tan, up).normalize();
       if (right.lengthSq() < 1e-4) right.set(1, 0, 0);
-      if (prev) accDist += pos.distanceTo(prev);
-      this.samples.push({ pos, tan, right, dist: accDist });
+      if (prev) {
+        const dSeg = pos.distanceTo(prev);
+        accDist += dSeg;
+        const hd = Math.hypot(pos.x - prev.x, pos.z - prev.z);
+        if (hd > 0.05) {
+          const grade = Math.abs(pos.y - prev.y) / hd;
+          if (grade > this.maxGrade) this.maxGrade = grade;
+        }
+      }
+      const gY = groundAt[i];
+      const overburden = gY - pos.y;
+      if (overburden > this.maxHillOverburden) this.maxHillOverburden = overburden;
+
+      this.samples.push({
+        pos,
+        tan,
+        right,
+        dist: accDist,
+        groundY: gY,
+        inTunnel: overburden > this.TUNNEL_MIN_OVERBURDEN
+      });
       prev = pos;
     }
+
     if (this.samples.length > 0) {
-      this.samples[this.samples.length - 1].dist = this.totalLength;
+      this.totalLength = this.samples[this.samples.length - 1].dist;
     }
-    // Keep spline synchronized with terrain-adjusted heights so future trains ride directly on top of the rails!
+
+    // Keep spline synchronized with smoothed sample heights so future trains ride smoothly on rails
     const exactPts = this.samples.slice(0, this.sampleCount).filter((_, idx) => idx % 4 === 0).map((s) => s.pos.clone());
     if (exactPts.length >= 4) {
       this.curve.points = exactPts;
       this.curve.updateArcLengths();
       this.totalLength = this.curve.getLength();
-      // Re-index sample arc distances cleanly
       let dAcc = 0;
       for (let i = 0; i <= this.sampleCount; i++) {
         if (i > 0) dAcc += this.samples[i].pos.distanceTo(this.samples[i - 1].pos);
         this.samples[i].dist = dAcc;
       }
-      if (this.samples.length > 0) {
-        this.totalLength = this.samples[this.samples.length - 1].dist;
+      this.totalLength = this.samples[this.samples.length - 1].dist;
+    }
+  }
+
+  /**
+   * Groups contiguous hill-piercing samples into clean mountain tunnel spans with portals.
+   */
+  private detectTunnelSpans(): void {
+    const flags = this.samples.slice(0, this.sampleCount).map((s) => s.inTunnel);
+
+    // Bridge tiny open-air dips (< 5 samples) inside the same hillside
+    const avgStep = this.totalLength / this.sampleCount;
+    const maxGapSamples = Math.max(2, Math.round(7.5 / avgStep));
+    for (let i = 0; i < this.sampleCount; i++) {
+      if (!flags[i]) continue;
+      for (let g = 1; g <= maxGapSamples; g++) {
+        const nextIdx = (i + g) % this.sampleCount;
+        if (flags[nextIdx]) {
+          for (let f = 1; f < g; f++) flags[(i + f) % this.sampleCount] = true;
+          break;
+        }
       }
     }
+
+    // Extract contiguous spans (ignoring tiny non-hill blips < 10 m)
+    const minLenSamples = Math.max(4, Math.round(10.0 / avgStep));
+    const names = [
+      'SOUTHEAST RIDGE TUNNEL',
+      'SILVERPINE KNOLL TUNNEL',
+      'FOOTHILL PASS TUNNEL'
+    ];
+    let i = 0;
+    let tCount = 0;
+    while (i < this.sampleCount) {
+      if (!flags[i]) {
+        i++;
+        continue;
+      }
+      const startIdx = i;
+      while (i < this.sampleCount && flags[i]) i++;
+      const endIdx = i - 1;
+      if (endIdx - startIdx + 1 >= minLenSamples) {
+        // Ensure every sample inside the span is marked inTunnel
+        for (let k = startIdx; k <= endIdx; k++) {
+          this.samples[k].inTunnel = true;
+        }
+        const sStart = this.samples[startIdx];
+        const sEnd = this.samples[endIdx];
+        this.tunnels.push({
+          id: `rail_tunnel_${tCount + 1}`,
+          name: names[tCount % names.length],
+          startIdx,
+          endIdx,
+          startDist: sStart.dist,
+          endDist: sEnd.dist,
+          entryPos: sStart.pos.clone(),
+          entryTan: sStart.tan.clone(),
+          exitPos: sEnd.pos.clone(),
+          exitTan: sEnd.tan.clone()
+        });
+        tCount++;
+      } else {
+        for (let k = startIdx; k <= endIdx; k++) {
+          this.samples[k].inTunnel = false;
+        }
+      }
+    }
+    // Keep wrapped final sample synced with sample 0
+    if (this.samples.length > this.sampleCount) {
+      this.samples[this.sampleCount].inTunnel = this.samples[0].inTunnel;
+    }
+  }
+
+  /**
+   * Read-only sample list used by MountainOffroad to grade open-air railway cuts & cut tunnel mouths.
+   */
+  public getTrackSamples(): ReadonlyArray<{
+    pos: THREE.Vector3;
+    tan: THREE.Vector3;
+    right: THREE.Vector3;
+    dist: number;
+    inTunnel: boolean;
+  }> {
+    return this.samples;
+  }
+
+  /**
+   * Returns true if world coordinate (x, z) lies inside any railway tunnel bore.
+   */
+  public isInsideTunnel(x: number, z: number): boolean {
+    const padSq = 2.6 * 2.6;
+    for (const s of this.samples) {
+      if (!s.inTunnel) continue;
+      const dx = x - s.pos.x;
+      const dz = z - s.pos.z;
+      if (dx * dx + dz * dz <= padSq) return true;
+    }
+    return false;
   }
 
   private resolveStationAnchors(): void {
@@ -282,7 +483,7 @@ export class RailNetwork {
    * Returns trackbed or station platform surface height when a player or vehicle steps onto the rail corridor.
    */
   public getSupportHeight(x: number, z: number): number | null {
-    // 1. Check station platforms & access ramps first (generous comfortable walk surface)
+    // 1. Check station platforms & access ramps first (comfortable walk surface)
     for (const st of this.stations) {
       const dx = x - st.trackPos.x;
       const dz = z - st.trackPos.z;
@@ -290,18 +491,22 @@ export class RailNetwork {
       const rx = -st.tangent.z;
       const rz = st.tangent.x;
       const side = (dx * rx + dz * rz) * st.platformSide;
-      // Platform deck sits 2.0 m -> 7.6 m to platformSide, 22 m long
-      if (side >= 1.55 && side <= 7.8 && Math.abs(along) <= 11.2) {
+      if (side >= 1.55 && side <= 7.9 && Math.abs(along) <= 11.2) {
         return st.trackPos.y + 0.72;
       }
-      // Sloped access ramps on both ends of the platform (11.2 m .. 16.5 m)
-      if (side >= 1.8 && side <= 6.8 && Math.abs(along) > 11.2 && Math.abs(along) <= 16.5) {
-        const t = 1 - (Math.abs(along) - 11.2) / 5.3;
+      // Solid sloped access ramps on both ends of the platform (11.2 m .. 16.4 m)
+      if (side >= 1.65 && side <= 7.45 && Math.abs(along) > 11.2 && Math.abs(along) <= 16.4) {
+        const t = 1 - (Math.abs(along) - 11.2) / 5.2;
+        return st.trackPos.y + 0.72 * Math.max(0, t);
+      }
+      // Front center approach staircase on the city/road-facing side (side 7.9 .. 10.5)
+      if (side > 7.9 && side <= 10.5 && Math.abs(along) <= 2.65) {
+        const t = 1 - (side - 7.9) / 2.6;
         return st.trackPos.y + 0.72 * Math.max(0, t);
       }
     }
 
-    // 2. Quick trackbed check (coarse stride then refine)
+    // 2. Quick trackbed check
     let bestSq = 2.1 * 2.1;
     let bestY: number | null = null;
     for (let i = 0; i < this.samples.length - 1; i++) {
@@ -329,27 +534,27 @@ export class RailNetwork {
       metalness: 0.88
     });
 
-    // 1. Trapezoidal gravel ballast ribbon anchored deep (-1.25 m) so slopes never leave floating gaps (1 draw call)
+    // 1. Trapezoidal gravel ballast ribbon (sits cleanly grounded along flat terrain & gentle contours)
     const ballastGeo = this.buildProfileRibbon([
-      [-this.bedHalfWidth - 1.35, -1.25],
-      [-this.bedHalfWidth, 0.06],
-      [this.bedHalfWidth, 0.06],
-      [this.bedHalfWidth + 1.35, -1.25]
+      [-this.bedHalfWidth - 1.15, -0.78],
+      [-this.bedHalfWidth, 0.03],
+      [this.bedHalfWidth, 0.03],
+      [this.bedHalfWidth + 1.15, -0.78]
     ], 0.35);
     const ballastMesh = new THREE.Mesh(ballastGeo, ballastMat);
     ballastMesh.name = 'RailBallastEmbankment';
     ballastMesh.receiveShadow = true;
     this.group.add(ballastMesh);
 
-    // 2. Twin standard-gauge steel rails (2 draw calls total for the whole loop!)
+    // 2. Twin standard-gauge steel rails riding cleanly atop wooden sleepers (+0.135 .. +0.28)
     const hg = this.trackGauge * 0.5;
     for (const side of [-1, 1]) {
       const cx = side * hg;
       const railGeo = this.buildProfileRibbon([
-        [cx - 0.055, 0.10],
-        [cx - 0.048, 0.24],
-        [cx + 0.048, 0.24],
-        [cx + 0.055, 0.10]
+        [cx - 0.058, 0.135],
+        [cx - 0.048, 0.28],
+        [cx + 0.048, 0.28],
+        [cx + 0.058, 0.135]
       ], 0.5);
       const railMesh = new THREE.Mesh(railGeo, railSteelMat);
       railMesh.name = side < 0 ? 'RailSteelLeft' : 'RailSteelRight';
@@ -358,15 +563,20 @@ export class RailNetwork {
     }
   }
 
-  private buildProfileRibbon(profile: Array<[number, number]>, uvScaleLen: number): THREE.BufferGeometry {
+  private buildProfileRibbon(
+    profile: Array<[number, number]>,
+    uvScaleLen: number,
+    startIdx: number = 0,
+    endIdx: number = this.samples.length - 1
+  ): THREE.BufferGeometry {
     const pCount = profile.length;
-    const sCount = this.samples.length;
     const positions: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
 
-    for (let i = 0; i < sCount; i++) {
-      const s = this.samples[i];
+    const count = endIdx - startIdx + 1;
+    for (let k = 0; k < count; k++) {
+      const s = this.samples[startIdx + k];
       for (let j = 0; j < pCount; j++) {
         const [rx, ry] = profile[j];
         positions.push(
@@ -376,9 +586,9 @@ export class RailNetwork {
         );
         uvs.push(j / (pCount - 1), s.dist * uvScaleLen);
       }
-      if (i < sCount - 1) {
-        const aBase = i * pCount;
-        const bBase = (i + 1) * pCount;
+      if (k < count - 1) {
+        const aBase = k * pCount;
+        const bBase = (k + 1) * pCount;
         for (let j = 0; j < pCount - 1; j++) {
           const a0 = aBase + j;
           const a1 = aBase + j + 1;
@@ -397,7 +607,7 @@ export class RailNetwork {
     return geo;
   }
 
-  private buildInstancedSleepersAndViaduct(): void {
+  private buildInstancedSleepersAndBridges(): void {
     const sleeperMat = Textures.buildPBRMaterial(
       { color: 0x5c4230, roughness: 0.90 },
       Textures.createWeatheredTimberTexture(2, 1),
@@ -405,49 +615,135 @@ export class RailNetwork {
     );
     const pierMat = Textures.buildPBRMaterial(
       { color: 0x9ca3af, roughness: 0.88 },
-      Textures.createGraniteRockTexture(2, 3),
+      Textures.createGraniteRockTexture(2, 2),
       { normalStrength: 2.1, minRough: 0.70, maxRough: 0.95 }
     );
+    const bridgeDeckMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      roughness: 0.55,
+      metalness: 0.45
+    });
+    const bridgeRailMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.40,
+      metalness: 0.72
+    });
     const poleMat = new THREE.MeshStandardMaterial({
       color: 0x334155,
       roughness: 0.45,
       metalness: 0.78
     });
 
-    // 1. Wooden Sleepers / Ties (~1.05 m spacing -> 1 InstancedMesh draw call!)
-    const sleeperTransforms: PropInstanceTransform[] = [];
+    // 1. Pitch-aligned Wooden Sleepers / Ties (~1.15 m spacing -> 1 InstancedMesh draw call!)
+    const sleeperGeo = new THREE.BoxGeometry(2.30, 0.10, 0.25);
     const sleeperSpacing = 1.15;
     const numSleepers = Math.floor(this.totalLength / sleeperSpacing);
+    const sleeperInst = new THREE.InstancedMesh(sleeperGeo, sleeperMat, numSleepers);
+    sleeperInst.name = 'RailSleepersInstanced';
+    sleeperInst.receiveShadow = true;
+    const sDummy = new THREE.Object3D();
+    const sUp = new THREE.Vector3(0, 1, 0);
+    const sBasis = new THREE.Matrix4();
     for (let i = 0; i < numSleepers; i++) {
       const s = this.sampleAt(i * sleeperSpacing);
-      sleeperTransforms.push({
-        x: s.position.x,
-        y: s.position.y + 0.085,
-        z: s.position.z,
-        rotY: s.heading
-      });
+      const localRight = new THREE.Vector3().crossVectors(sUp, s.tangent).normalize();
+      const localUp = new THREE.Vector3().crossVectors(s.tangent, localRight).normalize();
+      sBasis.makeBasis(localRight, localUp, s.tangent);
+      sDummy.position.set(s.position.x, s.position.y + 0.095, s.position.z);
+      sDummy.quaternion.setFromRotationMatrix(sBasis);
+      sDummy.scale.set(1, 1, 1);
+      sDummy.updateMatrix();
+      sleeperInst.setMatrixAt(i, sDummy.matrix);
     }
-    const sleeperGeo = new THREE.BoxGeometry(2.25, 0.10, 0.24);
-    const sleepers = createInstancedPropBatch(sleeperGeo, sleeperMat, sleeperTransforms, {
-      name: 'RailSleepersInstanced',
-      receiveShadow: true
-    });
-    this.group.add(sleepers);
+    sleeperInst.instanceMatrix.needsUpdate = true;
+    sleeperInst.computeBoundingSphere();
+    this.group.add(sleeperInst);
 
-    // 2. Automatic Stone Viaduct Piers & Cross-Head Caps wherever track rises > 0.7 m above terrain
+    // 2. Compact Low-Level Bridges strictly for river dips & slight contour drops (NEVER in tunnels or flat city!)
+    const bridgeDeckMats: THREE.Matrix4[] = [];
+    const bridgeParapetMats: THREE.Matrix4[] = [];
     const pierTransforms: PropInstanceTransform[] = [];
     const capTransforms: PropInstanceTransform[] = [];
     const poleTransforms: PropInstanceTransform[] = [];
-    const pierSpacing = 14.0;
+    this.maxBridgeClearance = 0;
+
+    const segStep = 3.8;
+    const numBridgeSamples = Math.floor(this.totalLength / segStep);
+    for (let i = 0; i < numBridgeSamples; i++) {
+      const d = i * segStep;
+      if (this.isInsideAnyStation(d) || this.isDistanceInTunnel(d)) continue;
+      const s = this.sampleAt(d);
+      const gC = this.groundHeightFn(s.position.x, s.position.z, s.position.y);
+      const gL = this.groundHeightFn(s.position.x - s.right.x * 2.0, s.position.z - s.right.z * 2.0, s.position.y);
+      const gR = this.groundHeightFn(s.position.x + s.right.x * 2.0, s.position.z + s.right.z * 2.0, s.position.y);
+      const minG = Math.min(gC, gL, gR);
+      const clearance = s.position.y - minG;
+
+      if (clearance > this.maxBridgeClearance) this.maxBridgeClearance = clearance;
+
+      if (clearance > this.BRIDGE_MIN_CLEARANCE) {
+        const localRight = new THREE.Vector3().crossVectors(sUp, s.tangent).normalize();
+        const localUp = new THREE.Vector3().crossVectors(s.tangent, localRight).normalize();
+        sBasis.makeBasis(localRight, localUp, s.tangent);
+
+        // Sleek low-profile steel girder deck right under the ballast
+        sDummy.position.set(s.position.x, s.position.y - 0.30, s.position.z);
+        sDummy.quaternion.setFromRotationMatrix(sBasis);
+        sDummy.scale.set(1, 1, 1);
+        sDummy.updateMatrix();
+        bridgeDeckMats.push(sDummy.matrix.clone());
+
+        // Compact side steel guard parapets / handrails
+        for (const side of [-1, 1]) {
+          sDummy.position.set(
+            s.position.x + s.right.x * side * 1.92,
+            s.position.y + 0.32,
+            s.position.z + s.right.z * side * 1.92
+          );
+          sDummy.quaternion.setFromRotationMatrix(sBasis);
+          sDummy.scale.set(1, 1, 1);
+          sDummy.updateMatrix();
+          bridgeParapetMats.push(sDummy.matrix.clone());
+        }
+      }
+    }
+    this.bridgeDeckSegments = bridgeDeckMats.length;
+
+    if (bridgeDeckMats.length > 0) {
+      const deckGeo = new THREE.BoxGeometry(4.0, 0.48, segStep * 1.12);
+      const deckInst = new THREE.InstancedMesh(deckGeo, bridgeDeckMat, bridgeDeckMats.length);
+      deckInst.name = 'RailBridgeDecksInstanced';
+      deckInst.receiveShadow = true;
+      bridgeDeckMats.forEach((m, idx) => deckInst.setMatrixAt(idx, m));
+      deckInst.instanceMatrix.needsUpdate = true;
+      deckInst.computeBoundingSphere();
+      this.group.add(deckInst);
+
+      const parapetGeo = new THREE.BoxGeometry(0.16, 0.72, segStep * 1.12);
+      const parapetInst = new THREE.InstancedMesh(parapetGeo, bridgeRailMat, bridgeParapetMats.length);
+      parapetInst.name = 'RailBridgeParapetsInstanced';
+      bridgeParapetMats.forEach((m, idx) => parapetInst.setMatrixAt(idx, m));
+      parapetInst.instanceMatrix.needsUpdate = true;
+      parapetInst.computeBoundingSphere();
+      this.group.add(parapetInst);
+    }
+
+    // 3. Compact Stone Bridge Piers only under true low-level river/contour bridge spans
+    const pierSpacing = 10.5;
     const numPiers = Math.floor(this.totalLength / pierSpacing);
 
     for (let i = 0; i < numPiers; i++) {
       const d = i * pierSpacing;
+      if (this.isInsideAnyStation(d) || this.isDistanceInTunnel(d)) continue;
       const s = this.sampleAt(d);
-      const groundY = this.groundHeightFn(s.position.x, s.position.z, s.position.y);
-      const clearance = s.position.y - 0.30 - groundY;
+      const gC = this.groundHeightFn(s.position.x, s.position.z, s.position.y);
+      const gL = this.groundHeightFn(s.position.x - s.right.x * 1.8, s.position.z - s.right.z * 1.8, s.position.y);
+      const gR = this.groundHeightFn(s.position.x + s.right.x * 1.8, s.position.z + s.right.z * 1.8, s.position.y);
+      const groundY = Math.min(gC, gL, gR);
+      const clearance = s.position.y - 0.50 - groundY;
+
       if (clearance > 0.65) {
-        const h = Math.max(1.0, clearance + 1.8); // Embedded 1.8 m deep so zero gaps on slopes
+        const h = Math.max(1.1, clearance + 1.8); // Anchored cleanly into riverbed/contour
         pierTransforms.push({
           x: s.position.x,
           y: groundY + h * 0.5 - 1.8,
@@ -457,50 +753,236 @@ export class RailNetwork {
         });
         capTransforms.push({
           x: s.position.x,
-          y: s.position.y - 0.45,
+          y: s.position.y - 0.62,
           z: s.position.z,
           rotY: s.heading
         });
       }
 
-      // Scenic trackside signal / power masts every 28 m (clear of station platforms)
-      if (i % 2 === 0 && !this.isInsideAnyStation(d)) {
-        const mx = s.position.x - s.right.x * 2.55;
-        const mz = s.position.z - s.right.z * 2.55;
+      // Scenic trackside signal masts every ~21 m (clear of stations, tunnels & level crossings)
+      const nearSouthXing = Math.hypot(s.position.x - 36.0, s.position.z - (-70.0)) < 9.5;
+      const nearEastXing = Math.hypot(s.position.x - 57.0, s.position.z - 24.2) < 9.5;
+      if (i % 2 === 0 && !nearSouthXing && !nearEastXing) {
         poleTransforms.push({
-          x: mx,
+          x: s.position.x - s.right.x * 2.55,
           y: s.position.y + 2.3,
-          z: mz,
+          z: s.position.z - s.right.z * 2.55,
           rotY: s.heading
         });
       }
     }
 
     if (pierTransforms.length > 0) {
-      const pierGeo = new THREE.BoxGeometry(2.6, 1.0, 1.25);
+      const pierGeo = new THREE.BoxGeometry(1.9, 1.0, 0.95);
       this.group.add(
         createInstancedPropBatch(pierGeo, pierMat, pierTransforms, {
-          name: 'RailViaductPiersInstanced',
+          name: 'RailBridgePiersInstanced',
           receiveShadow: true
         })
       );
-      const capGeo = new THREE.BoxGeometry(4.1, 0.38, 1.65);
+      const capGeo = new THREE.BoxGeometry(3.95, 0.34, 1.35);
       this.group.add(
         createInstancedPropBatch(capGeo, pierMat, capTransforms, {
-          name: 'RailViaductCapsInstanced',
+          name: 'RailBridgeCapsInstanced',
           receiveShadow: true
         })
       );
     }
 
     if (poleTransforms.length > 0) {
-      const poleGeo = new THREE.CylinderGeometry(0.06, 0.09, 4.8, 6);
+      const poleGeo = new THREE.CylinderGeometry(0.06, 0.09, 4.6, 6);
       this.group.add(
         createInstancedPropBatch(poleGeo, poleMat, poleTransforms, {
           name: 'RailSignalMastsInstanced'
         })
       );
     }
+  }
+
+  /**
+   * Builds vaulted stone/concrete tunnel liners, recessed warm lights, and dressed-stone arched portals
+   * wherever the railway cuts straight through a hill!
+   */
+  private buildTunnelsAndPortals(): void {
+    if (this.tunnels.length === 0) return;
+
+    const tunnelStoneMat = Textures.buildPBRMaterial(
+      { color: 0x64748b, roughness: 0.90, metalness: 0.05 },
+      Textures.createGraniteRockTexture(2, 2),
+      { normalStrength: 2.3, minRough: 0.76, maxRough: 0.96 }
+    );
+    const linerMat = new THREE.MeshStandardMaterial({
+      color: 0x1e242e,
+      roughness: 0.94,
+      metalness: 0.06,
+      side: THREE.DoubleSide
+    });
+    const ribMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.85,
+      metalness: 0.14
+    });
+    const tunnelLampMat = new THREE.MeshStandardMaterial({
+      color: 0xffedd5,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.9,
+      roughness: 0.2
+    });
+    const darkBackingMat = new THREE.MeshBasicMaterial({ color: 0x05070b, side: THREE.DoubleSide });
+    void darkBackingMat;
+
+    // Horseshoe vault cross-section profile around centerline (clear of ballast & future trains)
+    const archHalfW = 2.55;
+    const springY = 2.45;
+    const archSegs = 12;
+    const profile: Array<[number, number]> = [[-archHalfW, -0.45]];
+    for (let k = 0; k <= archSegs; k++) {
+      const ang = Math.PI - (k / archSegs) * Math.PI; // PI (left) -> 0 (right)
+      profile.push([
+        Math.cos(ang) * archHalfW,
+        springY + Math.sin(ang) * (archHalfW * 0.88)
+      ]);
+    }
+    profile.push([archHalfW, -0.45]);
+
+    const lampTransforms: PropInstanceTransform[] = [];
+    const ribTransforms: PropInstanceTransform[] = [];
+    const sUp = new THREE.Vector3(0, 1, 0);
+
+    for (const tunnel of this.tunnels) {
+      // Extend liner 2 samples slightly into portal headwalls so zero light ever leaks around edges
+      const sIdx = Math.max(0, tunnel.startIdx - 1);
+      const eIdx = Math.min(this.samples.length - 1, tunnel.endIdx + 1);
+      const linerGeo = this.buildProfileRibbon(profile, 0.22, sIdx, eIdx);
+      const linerMesh = new THREE.Mesh(linerGeo, linerMat);
+      linerMesh.name = `RailTunnelLiner_${tunnel.id}`;
+      linerMesh.receiveShadow = true;
+      this.group.add(linerMesh);
+
+      // Interior concrete vault ribs & warm bulkhead lamps along tunnel length
+      const tLen = tunnel.endDist - tunnel.startDist;
+      for (let dOff = 4.0; dOff < tLen - 2.0; dOff += 7.5) {
+        const s = this.sampleAt(tunnel.startDist + dOff);
+        ribTransforms.push({
+          x: s.position.x,
+          y: s.position.y,
+          z: s.position.z,
+          rotY: s.heading
+        });
+        const side = Math.floor(dOff / 7.5) % 2 === 0 ? 1 : -1;
+        lampTransforms.push({
+          x: s.position.x + s.right.x * side * 2.15,
+          y: s.position.y + 3.05,
+          z: s.position.z + s.right.z * side * 2.15,
+          rotY: s.heading
+        });
+      }
+
+      // Build dressed-stone arched portals at both Entry and Exit faces
+      const portals: Array<{ pos: THREE.Vector3; tan: THREE.Vector3; faceOut: THREE.Vector3; label: string }> = [
+        {
+          pos: tunnel.entryPos,
+          tan: tunnel.entryTan,
+          faceOut: tunnel.entryTan.clone().negate(),
+          label: 'PORTAL IN'
+        },
+        {
+          pos: tunnel.exitPos,
+          tan: tunnel.exitTan,
+          faceOut: tunnel.exitTan.clone(),
+          label: 'PORTAL OUT'
+        }
+      ];
+
+      for (const p of portals) {
+        const pg = new THREE.Group();
+        pg.name = `RailTunnelPortal_${tunnel.id}_${p.label === 'PORTAL IN' ? 'In' : 'Out'}`;
+        pg.position.copy(p.pos);
+        const hYaw = Math.atan2(p.faceOut.x, p.faceOut.z);
+        pg.rotation.y = hYaw;
+
+        // Left & right massive stone wing piers (leaving 5.0 m clear opening for tracks & trains)
+        for (const side of [-1, 1]) {
+          const pier = new THREE.Mesh(new THREE.BoxGeometry(1.7, 5.7, 1.5), tunnelStoneMat);
+          pier.position.set(side * 3.35, 2.25, -0.35);
+          pier.castShadow = true;
+          pier.receiveShadow = true;
+          pg.add(pier);
+
+          // Flared retaining wing wall anchoring into adjacent hillside cut slope
+          const wing = new THREE.Mesh(new THREE.BoxGeometry(0.9, 4.1, 4.2), tunnelStoneMat);
+          wing.position.set(side * 4.95, 1.45, 1.25);
+          wing.rotation.y = side * -0.52;
+          wing.castShadow = true;
+          wing.receiveShadow = true;
+          pg.add(wing);
+        }
+
+        // Upper stone headwall spandrel beam spanning over the arched opening
+        const headwall = new THREE.Mesh(new THREE.BoxGeometry(8.6, 1.9, 1.55), tunnelStoneMat);
+        headwall.position.set(0, 5.15, -0.35);
+        headwall.castShadow = true;
+        headwall.receiveShadow = true;
+        pg.add(headwall);
+
+        // Projecting coping cornice cap across the top of the portal
+        const cornice = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.38, 1.95), ribMat);
+        cornice.position.set(0, 6.22, -0.32);
+        cornice.castShadow = true;
+        pg.add(cornice);
+
+        // Curved stone voussoir arch ring framing the dark tunnel mouth
+        const archRingGeo = new THREE.TorusGeometry(2.65, 0.36, 8, 18, Math.PI);
+        const archRing = new THREE.Mesh(archRingGeo, ribMat);
+        archRing.position.set(0, 2.42, 0.38);
+        archRing.scale.set(1.0, 0.88, 1.15);
+        pg.add(archRing);
+
+        // Crisp mounted tunnel name plaque above the keystone
+        const signTex = Textures.createTrailSignTexture(
+          tunnel.name,
+          `LOW-GRADE TUNNEL • ${Math.round(tLen)}m`,
+          '#F59E0B'
+        );
+        const plaque = new THREE.Mesh(
+          new THREE.BoxGeometry(4.2, 0.82, 0.14),
+          new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.5 })
+        );
+        plaque.position.set(0, 5.22, 0.48);
+        pg.add(plaque);
+
+        this.group.add(pg);
+      }
+    }
+
+    if (ribTransforms.length > 0) {
+      const ribGeo = new THREE.TorusGeometry(2.44, 0.12, 6, 16, Math.PI);
+      ribGeo.scale(1.0, 0.88, 1.0);
+      ribGeo.translate(0, 2.45, 0);
+      const ribInst = new THREE.InstancedMesh(ribGeo, ribMat, ribTransforms.length);
+      ribInst.name = 'RailTunnelRibsInstanced';
+      const dummy = new THREE.Object3D();
+      ribTransforms.forEach((t, idx) => {
+        dummy.position.set(t.x, t.y, t.z);
+        dummy.rotation.set(0, t.rotY ?? 0, 0);
+        dummy.updateMatrix();
+        ribInst.setMatrixAt(idx, dummy.matrix);
+      });
+      ribInst.instanceMatrix.needsUpdate = true;
+      ribInst.computeBoundingSphere();
+      this.group.add(ribInst);
+    }
+
+    if (lampTransforms.length > 0) {
+      const lampGeo = new THREE.BoxGeometry(0.16, 0.18, 0.48);
+      this.group.add(
+        createInstancedPropBatch(lampGeo, tunnelLampMat, lampTransforms, {
+          name: 'RailTunnelLampsInstanced'
+        })
+      );
+    }
+
+    void sUp;
   }
 
   private isInsideAnyStation(distance: number): boolean {
@@ -512,10 +994,18 @@ export class RailNetwork {
     return false;
   }
 
-  public getDrawCallInfo(): { childMeshes: number; stations: number; totalLength: number } {
+  private isDistanceInTunnel(distance: number): boolean {
+    for (const t of this.tunnels) {
+      if (distance >= t.startDist - 1.5 && distance <= t.endDist + 1.5) return true;
+    }
+    return false;
+  }
+
+  public getDrawCallInfo(): { childMeshes: number; stations: number; tunnels: number; totalLength: number } {
     return {
       childMeshes: this.group.children.length,
       stations: this.stations.length,
+      tunnels: this.tunnels.length,
       totalLength: this.totalLength
     };
   }

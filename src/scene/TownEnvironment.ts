@@ -239,20 +239,20 @@ export class TownEnvironment {
   private buildLandscape() {
     const grassMat = Textures.buildPBRMaterial(
       { color: 0xFFFFFF, roughness: 0.93, metalness: 0.01 },
-      Textures.createGrassTexture(36, 34),
-      { heightSource: Textures.createGrassBumpTexture(36, 34), normalStrength: 1.9, minRough: 0.80, maxRough: 0.98 }
+      Textures.createGrassTexture(40, 36),
+      { heightSource: Textures.createGrassBumpTexture(40, 36), normalStrength: 1.9, minRough: 0.80, maxRough: 0.98 }
     );
 
-    // Expanded city meadow slab spanning the Westside district, Auto Gallery Central station & full western rail corridor
+    // Expanded city meadow slab spanning the Westside road loop, Westside Central station, Auto Gallery Central & full western rail corridor
     // while trimming cleanly behind Silverpine River's curved south bank.
     const shape = new THREE.Shape();
-    shape.moveTo(-92.0, -88.0);
-    shape.lineTo(53.5, -88.0);
+    shape.moveTo(-142.0, -94.0);
+    shape.lineTo(53.5, -94.0);
     shape.lineTo(53.5, 29.0);
     // Smooth curve following inner bank of Silverpine River (leaves Oakridge exit x<=52, z<=28.5 supported)
     shape.quadraticCurveTo(51.5, 37.5, 42.5, 44.0);
     shape.quadraticCurveTo(35.0, 48.2, 24.0, 49.0);
-    shape.lineTo(-92.0, 49.0);
+    shape.lineTo(-142.0, 49.0);
     shape.closePath();
 
     const groundGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.4, bevelEnabled: false });
@@ -265,7 +265,7 @@ export class TownEnvironment {
     for (let i = 0; i < posAttr.count; i++) {
       const vx = posAttr.getX(i);
       const vz = posAttr.getZ(i);
-      uvAttr.setXY(i, (vx + 92.0) / 145.5, (vz + 88.0) / 137.0);
+      uvAttr.setXY(i, (vx + 142.0) / 195.5, (vz + 94.0) / 143.0);
     }
     uvAttr.needsUpdate = true;
     groundGeo.computeVertexNormals();

@@ -93,6 +93,62 @@ export class ExpandedRoads {
         [45.0, -9.0],
         [36.5, -6.5]
       ]
+    },
+    {
+      // Westside Station Avenue: exits West Civic Roundabout -> Westside District -> Westside Central Station plaza
+      name: 'Westside Station Ave',
+      width: 10.2,
+      samples: 36,
+      points: [
+        [-49.5, -6.5],
+        [-62.0, -6.5],
+        [-80.0, -6.5],
+        [-96.0, -6.5],
+        [-115.5, -6.5]
+      ]
+    },
+    {
+      // Westside Development Loop: wide drivable loop framing dynamic-size empty zoned plots west of the railway
+      name: 'Westside North Loop',
+      width: 8.8,
+      samples: 44,
+      points: [
+        [-74.0, -6.5],
+        [-74.0, -24.0],
+        [-80.0, -34.0],
+        [-92.0, -34.0],
+        [-96.0, -24.0],
+        [-96.0, -6.5]
+      ]
+    },
+    {
+      name: 'Westside South Loop',
+      width: 8.8,
+      samples: 44,
+      points: [
+        [-74.0, -6.5],
+        [-74.0, 14.0],
+        [-80.0, 26.0],
+        [-92.0, 26.0],
+        [-96.0, 14.0],
+        [-96.0, -6.5]
+      ]
+    },
+    {
+      // South Station Boulevard: South Harbor Roundabout -> Auto Gallery Central Station -> Level Crossing #2 at (36, -70)
+      name: 'Auto Gallery Station Rd',
+      width: 9.6,
+      samples: 48,
+      points: [
+        [15.7, -50.5],
+        [18.0, -58.5],
+        [28.0, -60.5],
+        [35.5, -64.0],
+        [36.0, -70.0],
+        [35.5, -79.5],
+        [26.0, -83.0],
+        [14.0, -82.0]
+      ]
     }
   ];
 

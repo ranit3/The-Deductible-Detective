@@ -1535,4 +1535,221 @@ export class Textures {
       }
     }, rx, ry);
   }
+
+  /**
+   * Raised blister tactile yellow safety paving tiles for railway platform edges.
+   */
+  public static createTactilePavingTexture(rx: number = 1, ry: number = 22): THREE.CanvasTexture | null {
+    return this.makeCanvas('rail_tactile_paving', 128, 128, (ctx, w, h) => {
+      ctx.fillStyle = '#EAB308';
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle concrete tile border seam
+      ctx.strokeStyle = 'rgba(113, 63, 18, 0.35)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(2, 2, w - 4, h - 4);
+
+      // 4x4 grid of raised safety blister domes
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) {
+          const cx = 16 + c * 32;
+          const cy = 16 + r * 32;
+          ctx.fillStyle = 'rgba(113, 63, 18, 0.34)';
+          ctx.beginPath();
+          ctx.arc(cx + 1.5, cy + 2, 8.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          const g = ctx.createRadialGradient(cx - 2, cy - 2, 1.5, cx, cy, 8.5);
+          g.addColorStop(0, '#FEF08A');
+          g.addColorStop(0.65, '#FACC15');
+          g.addColorStop(1, '#CA8A04');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 8.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }, rx, ry);
+  }
+
+  /**
+   * Crisp heritage railway clock dial with bold batons, minute ticks, and red sweep hand.
+   */
+  public static createStationClockTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('rail_station_clock_dial', 256, 256, (ctx, w, h) => {
+      const cx = w / 2;
+      const cy = h / 2;
+      const r = w * 0.46;
+
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(0, 0, w, h);
+
+      // Warm ivory dial face with subtle vignette
+      const face = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r);
+      face.addColorStop(0, '#FFFDF5');
+      face.addColorStop(0.84, '#F5F0E1');
+      face.addColorStop(1, '#D6CEB8');
+      ctx.fillStyle = face;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Double bezel ring
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 4, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Minute & hour tick marks
+      for (let i = 0; i < 60; i++) {
+        const ang = (i / 60) * Math.PI * 2 - Math.PI / 2;
+        const isHour = i % 5 === 0;
+        const inner = isHour ? r * 0.72 : r * 0.84;
+        const outer = r * 0.91;
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = isHour ? 7 : 2.5;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * inner, cy + Math.sin(ang) * inner);
+        ctx.lineTo(cx + Math.cos(ang) * outer, cy + Math.sin(ang) * outer);
+        ctx.stroke();
+      }
+
+      // Hour hand (10:10 iconic watchmaker angle)
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx - r * 0.42, cy - r * 0.25);
+      ctx.stroke();
+
+      // Minute hand
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + r * 0.56, cy - r * 0.34);
+      ctx.stroke();
+
+      // Iconic red railway lollipop sweep hand
+      ctx.strokeStyle = '#DC2626';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.14, cy + r * 0.18);
+      ctx.lineTo(cx + r * 0.38, cy + r * 0.48);
+      ctx.stroke();
+      ctx.fillStyle = '#DC2626';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+      ctx.fill();
+    }, 1, 1);
+  }
+
+  /**
+   * High-contrast railway enamel signboard with metallic corner rivets & pinstripe border.
+   */
+  public static createStationSignTexture(
+    title: string,
+    subtitle: string,
+    accent: string = '#38BDF8',
+    bgHex: string = '#0F172A'
+  ): THREE.CanvasTexture | null {
+    return this.makeCanvas(`rail_enamel_sign_${title}_${subtitle}`, 768, 224, (ctx, w, h) => {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#1E293B');
+      grad.addColorStop(0.5, bgHex);
+      grad.addColorStop(1, '#090D16');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle glossy horizontal enamel sheen band
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+      ctx.fillRect(0, 0, w, h * 0.42);
+
+      // Outer & inner pinstripe borders
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(12, 12, w - 24, h - 24);
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.25)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(24, 24, w - 48, h - 48);
+
+      // Corner brass mounting rivets
+      ctx.fillStyle = '#94A3B8';
+      for (const [rx, ry] of [[34, 34], [w - 34, 34], [34, h - 34], [w - 34, h - 34]]) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Crisp centered station title
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = 'bold 46px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(title, w / 2, 108);
+
+      // Accent pill subtitle divider
+      ctx.fillStyle = accent;
+      ctx.fillRect(w * 0.22, 126, w * 0.56, 3);
+      ctx.font = 'bold 24px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(subtitle, w / 2, 166);
+    }, 1, 1);
+  }
+
+  /**
+   * Illuminated departures/arrivals LED timetable board for railway platforms.
+   */
+  public static createTimetableBoardTexture(
+    stationName: string,
+    accent: string = '#F59E0B'
+  ): THREE.CanvasTexture | null {
+    return this.makeCanvas(`rail_timetable_${stationName}`, 512, 384, (ctx, w, h) => {
+      ctx.fillStyle = '#0B1120';
+      ctx.fillRect(0, 0, w, h);
+
+      // Header band
+      ctx.fillStyle = accent;
+      ctx.fillRect(0, 0, w, 58);
+      ctx.fillStyle = '#0F172A';
+      ctx.font = 'bold 24px "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('DEPARTURES • LOOP LINE', 20, 38);
+
+      // Column headers
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = 'bold 16px "Consolas", monospace';
+      ctx.fillText('TIME', 20, 92);
+      ctx.fillText('DESTINATION', 110, 92);
+      ctx.fillText('STATUS', 385, 92);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(16, 104); ctx.lineTo(w - 16, 104); ctx.stroke();
+
+      const rows = [
+        ['11:35', 'AUTO GALLERY CENTRAL', 'ON TIME', '#4ADE80'],
+        ['11:44', 'WESTSIDE CENTRAL', 'ON TIME', '#4ADE80'],
+        ['11:52', 'SILVERPINE POND HALT', 'BOARDING', '#FACC15'],
+        ['12:04', 'AUTO GALLERY CENTRAL', 'SCHED', '#94A3B8'],
+        ['12:12', 'WESTSIDE CENTRAL', 'SCHED', '#94A3B8']
+      ];
+      rows.forEach(([time, dest, status, col], i) => {
+        const y = 148 + i * 44;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(30, 41, 59, 0.55)' : 'rgba(15, 23, 42, 0.35)';
+        ctx.fillRect(16, y - 28, w - 32, 36);
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = 'bold 20px "Consolas", monospace';
+        ctx.fillText(time, 22, y - 3);
+        ctx.fillStyle = '#E2E8F0';
+        ctx.font = 'bold 17px "Segoe UI", sans-serif';
+        ctx.fillText(dest, 110, y - 4);
+        ctx.fillStyle = col;
+        ctx.font = 'bold 15px "Consolas", monospace';
+        ctx.fillText(status, 382, y - 4);
+      });
+
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.65)';
+      ctx.font = '14px "Segoe UI", sans-serif';
+      ctx.fillText(`STATION: ${stationName}`, 20, h - 16);
+    }, 1, 1);
+  }
 }
