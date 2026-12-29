@@ -7,6 +7,7 @@ import { DrivableCar, CarBodyType } from './DrivableCar';
 import { ModernCarGarage } from './ModernCarGarage';
 import { HawthorneHouse } from './HawthorneHouse';
 import { CarDealership } from './CarDealership';
+import { StreetCafe } from './StreetCafe';
 import { ExpandedRoads } from './ExpandedRoads';
 import { BreakableFenceManager } from './BreakableFence';
 
@@ -60,6 +61,7 @@ export class TownEnvironment {
   public garage!: ModernCarGarage;
   public house!: HawthorneHouse;
   public dealership!: CarDealership;
+  public cafe!: StreetCafe;
   public expandedRoads!: ExpandedRoads;
   public readonly fences: BreakableFenceManager;
   public readonly cityDetailGroup: THREE.Group = new THREE.Group();
@@ -103,6 +105,8 @@ export class TownEnvironment {
     this.colliders.push(...this.house.colliders);
     this.dealership = new CarDealership(this.scene, this.modelLoader);
     this.colliders.push(...this.dealership.colliders);
+    this.cafe = new StreetCafe(this.scene);
+    this.colliders.push(...this.cafe.colliders);
     this.buildCase1SiteDetails();
     this.buildStreetFurniture();
     this.cars.push(...this.dealership.displayCars);
@@ -332,10 +336,10 @@ export class TownEnvironment {
       return null;
     }
 
-    // 3. Straight 4-lane & 2-lane road corridors
-    const onOakridge = x >= -24.0 && x <= 31.0 && z >= 21.0 && z <= 33.0;
+    // 3. Straight 4-lane & 2-lane road corridors (including 3x3 corner fill pockets behind outer bends)
+    const onOakridge = x >= -27.0 && x <= 31.0 && z >= 21.0 && z <= 33.0;
     const onMainSt = x >= -33.0 && x <= 37.0 && z >= -9.5 && z <= -3.5;
-    const onHarbor = x >= -24.0 && x <= 28.0 && z >= -37.0 && z <= -25.0;
+    const onHarbor = x >= -27.0 && x <= 31.0 && z >= -37.0 && z <= -25.0;
     const onWestEnd = x >= -33.0 && x <= -27.0 && z >= -28.0 && z <= 24.0;
     const onEtoile = x >= 10.2 && x <= 21.2 && z >= -37.0 && z <= 33.0;
     const onDockside = x >= 31.0 && x <= 37.0 && z >= -28.0 && z <= 24.0;
@@ -343,11 +347,11 @@ export class TownEnvironment {
       return 0.03;
     }
 
-    // 4. Straight outer perimeter sidewalks
-    const onOuterN = x >= -24.0 && x <= 31.0 && z >= 33.0 && z <= 34.6;
-    const onOuterS = x >= -24.0 && x <= 28.0 && z >= -38.6 && z <= -37.0;
-    const onOuterW = x >= -34.6 && x <= -33.0 && z >= -28.0 && z <= 24.0;
-    const onOuterE = x >= 37.0 && x <= 38.6 && z >= -28.0 && z <= 21.0;
+    // 4. Straight outer perimeter sidewalks (open gaps wherever avenues connect to outer ring roads!)
+    const onOuterN = x >= -24.0 && x <= 19.0 && z >= 33.0 && z <= 34.6;
+    const onOuterS = ((x >= -24.0 && x <= 10.2) || (x >= 21.2 && x <= 28.0)) && z >= -38.6 && z <= -37.0;
+    const onOuterW = x >= -34.6 && x <= -33.0 && ((z >= -28.0 && z <= -9.5) || (z >= -3.5 && z <= 24.0));
+    const onOuterE = x >= 37.0 && x <= 38.6 && ((z >= -28.0 && z <= -9.5) || (z >= -3.5 && z <= 21.0));
     if (onOuterN || onOuterS || onOuterW || onOuterE) {
       return 0.10;
     }
@@ -475,30 +479,45 @@ export class TownEnvironment {
     this.scene.add(docksideMesh);
 
     // --- 3. SWEPT CURVED OUTER CORNERS & NE TAPER + CORNER ASPHALT FILLETS ---
-    // Helper to build a sweeping 90-degree outer road bend
-    const buildOuterCornerAsphalt = (
-      cx: number, cz: number, rOuter: number,
-      startAngle: number, endAngle: number,
-      innerCornerX: number, innerCornerZ: number
-    ) => {
-      const s = new THREE.Shape();
-      // Convert world (cx, cz) -> shape (cx, -cz); note Y flip negates angles
-      const sy = -cz;
-      s.moveTo(innerCornerX, -innerCornerZ);
-      s.absarc(cx, sy, rOuter, startAngle, endAngle, false);
-      s.closePath();
-      const mesh = new THREE.Mesh(extrudeFlat(s, 0.06, 18), roadExtrudeMat);
+    // Fill the FULL corner quadrant up to the internal block corner so ZERO green triangles peek under crosswalks!
+    const buildCornerMesh = (shape: THREE.Shape) => {
+      const mesh = new THREE.Mesh(extrudeFlat(shape, 0.06, 20), roadExtrudeMat);
       mesh.position.y = 0.001;
       mesh.receiveShadow = true;
       this.scene.add(mesh);
     };
 
-    // NW Outer Bend: center (-24, 24), arc from (-33, 24) to (-24, 33) -> in shape (x, -z): (-24, -24), angle PI to 1.5*PI
-    buildOuterCornerAsphalt(-24.0, 24.0, this.outerCurveRadius, Math.PI, Math.PI * 1.5, -24.0, 21.0);
-    // SW Outer Bend: center (-24, -28), arc from (-24, -37) to (-33, -28) -> in shape: (-24, 28), angle 0.5*PI to PI
-    buildOuterCornerAsphalt(-24.0, -28.0, this.outerCurveRadius, Math.PI * 0.5, Math.PI, -24.0, -25.0);
-    // SE Outer Bend: center (28, -28), arc from (37, -28) to (28, -37) -> in shape: (28, 28), angle 0 to 0.5*PI
-    buildOuterCornerAsphalt(28.0, -28.0, this.outerCurveRadius, 0, Math.PI * 0.5, 28.0, -25.0);
+    // NW Outer Bend: world (-24,21)->(-27,21)->(-27,24)->(-33,24) -> arc around (-24,24) R=9 -> (-24,33) -> close
+    {
+      const s = new THREE.Shape();
+      s.moveTo(-24.0, -21.0);
+      s.lineTo(-27.0, -21.0);
+      s.lineTo(-27.0, -24.0);
+      s.lineTo(-33.0, -24.0);
+      s.absarc(-24.0, -24.0, this.outerCurveRadius, Math.PI, Math.PI * 1.5, false);
+      s.closePath();
+      buildCornerMesh(s);
+    }
+    // SW Outer Bend: world (-24,-25)->(-24,-37) -> arc around (-24,-28) R=9 -> (-33,-28)->(-27,-28)->(-27,-25) -> close
+    {
+      const s = new THREE.Shape();
+      s.moveTo(-24.0, 25.0);
+      s.absarc(-24.0, 28.0, this.outerCurveRadius, Math.PI * 0.5, Math.PI, false);
+      s.lineTo(-27.0, 28.0);
+      s.lineTo(-27.0, 25.0);
+      s.closePath();
+      buildCornerMesh(s);
+    }
+    // SE Outer Bend: world (31,-25)->(31,-28)->(37,-28) -> arc around (28,-28) R=9 -> (28,-37)->(28,-25) -> close
+    {
+      const s = new THREE.Shape();
+      s.moveTo(31.0, 25.0);
+      s.lineTo(31.0, 28.0);
+      s.absarc(28.0, 28.0, this.outerCurveRadius, 0, Math.PI * 0.5, false);
+      s.lineTo(28.0, 25.0);
+      s.closePath();
+      buildCornerMesh(s);
+    }
 
     // NE Oakridge Curved Taper (x in [31, 37], z from [21..33] down to [21..27])
     const neTaperShape = new THREE.Shape();
@@ -632,11 +651,14 @@ export class TownEnvironment {
     intersections.forEach(({ ix, iz, wX, wZ }) => {
       const halfX = wX / 2 - 0.8;
       const halfZ = wZ / 2 - 0.8;
+      // Only paint crosswalks across open road legs (never onto outer sidewalks or inside roundabout mouths!)
       if (iz < 24.0) addCrosswalk(ix, iz + wZ / 2 + 1.0, true, halfX);
       if (iz > -28.0) addCrosswalk(ix, iz - wZ / 2 - 1.0, true, halfX);
       if (ix > -28.0) addCrosswalk(ix - wX / 2 - 1.0, iz, false, halfZ);
       if (ix < 32.0) addCrosswalk(ix + wX / 2 + 1.0, iz, false, halfZ);
     });
+    // Crisp crosswalk across Blvd de l'Étoile just north of South Harbor Roundabout entrance
+    addCrosswalk(15.7, -36.2, true, 4.7);
 
     const mergedYellow = mergeGeometries(yellowLineGeos, false);
     if (mergedYellow) {
@@ -677,10 +699,17 @@ export class TownEnvironment {
       m.receiveShadow = true;
       this.scene.add(m);
     };
-    addStraightOuterWalk(55.0, sw, 3.5, 33.8);   // North outer (along 4-lane Oakridge)
-    addStraightOuterWalk(52.0, sw, 2.0, -37.8);  // South outer (along 4-lane Harbor)
-    addStraightOuterWalk(sw, 52.0, -33.8, -2.0); // West outer (along West End Ave)
-    addStraightOuterWalk(sw, 49.0, 37.8, -3.5);  // East outer south of Oakridge exit
+    // North outer sidewalk (leaves gap at x in [19.0, 31.0] where North Ridge Pkwy merges into Oakridge Blvd)
+    addStraightOuterWalk(43.0, sw, -2.5, 33.8);
+    // South outer sidewalk (leaves clean 11 m road gap at x in [10.2, 21.2] for Blvd de l'Étoile -> South Harbor Roundabout!)
+    addStraightOuterWalk(34.2, sw, -6.9, -37.8);
+    addStraightOuterWalk(6.8, sw, 24.6, -37.8);
+    // West outer sidewalk (leaves clean 6 m road gap at z in [-9.5, -3.5] for Main Street -> Westside Station Ave!)
+    addStraightOuterWalk(sw, 18.5, -33.8, -18.75);
+    addStraightOuterWalk(sw, 27.5, -33.8, 10.25);
+    // East outer sidewalk (leaves clean 6 m road gap at z in [-9.5, -3.5] for Main Street -> East Riverside Curve!)
+    addStraightOuterWalk(sw, 18.5, 37.8, -18.75);
+    addStraightOuterWalk(sw, 24.5, 37.8, 8.75);
 
     const addCurvedOuterWalk = (cx: number, cz: number, rIn: number, rOut: number, aStart: number, aEnd: number) => {
       const s = new THREE.Shape();
@@ -783,8 +812,7 @@ export class TownEnvironment {
     const postMat = new THREE.MeshStandardMaterial({ color: 0xF59E0B, roughness: 0.5 });
 
     const zonedLots: Array<{ label: string; x1: number; x2: number; z1: number; z2: number }> = [
-      // South Block along Main Street (PLOT 02: Hawthorne Residence + Attached Garage, PLOT 03: Apex Auto Garage)
-      { label: 'PLOT 01', x1: -24.8, x2: -18.8, z1: -22.5, z2: -12.0 },
+      // South Block along Main Street (PLOT 01: Corner Bite Cafe, PLOT 02: Hawthorne Residence, PLOT 03: Apex Auto Garage)
       // East of Case 1 along Main Street (inset inside East sidewalk at x = 8.6)
       { label: 'PLOT 04', x1: 5.8, x2: 8.2, z1: 1.0, z2: 9.0 },
       // North Block facing Oakridge Blvd (aligned with 1.6m sidewalk setback)

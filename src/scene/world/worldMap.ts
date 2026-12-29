@@ -42,6 +42,11 @@ export function registerWorldCells(manager: CellManager, deps: WorldMapDeps): vo
     manager.register(createDealershipCell(deps.town, deps.scene));
   }
 
+  // 4b. Corner Bite Street-Food Cafe & Patio (PLOT 01 — Burgers, Pizza, Tacos & Drinks)
+  if (deps.town.cafe) {
+    manager.register(createCafeCell(deps.town, deps.scene));
+  }
+
   // 5. City Street Detail & Breakable Poles (matches legacy focusPos.x < 105)
   manager.register(createCityDetailCell(deps.town));
 
@@ -230,6 +235,43 @@ function createDealershipCell(town: TownEnvironment, scene?: THREE.Scene): World
     },
     updateVisible(_elapsedSeconds: number, _delta: number, focusPos: THREE.Vector3) {
       town.dealership?.updateReflectorProximity(focusPos);
+    },
+    getPersistentState() {
+      return {};
+    },
+    applyPersistentState() {}
+  };
+}
+
+function createCafeCell(town: TownEnvironment, scene?: THREE.Scene): WorldCell {
+  const b = town.cafe.bounds;
+  const bounds = { minX: b.lotMinX, maxX: b.lotMaxX, minZ: b.lotMinZ, maxZ: b.lotMaxZ };
+  const proxy = attachProxy(
+    scene,
+    { minX: b.kioskMinX, maxX: b.kioskMaxX, minZ: b.kioskMinZ, maxZ: b.kioskMaxZ },
+    3.6,
+    0x9f3a2a,
+    0x1e293b,
+    'Proxy_StreetCafe'
+  );
+  return {
+    id: 'cafe_-1_-1',
+    label: 'Corner Bite Cafe',
+    cx: worldToCellCoord((b.lotMinX + b.lotMaxX) * 0.5),
+    cz: worldToCellCoord((b.lotMinZ + b.lotMaxZ) * 0.5),
+    bounds,
+    activeRadius: 42,
+    visibleRadius: 92,
+    proxyRadius: 170,
+    preloaded: true,
+    async load() {},
+    setState(state: CellState) {
+      town.cafe?.setDetailVisible(state === 'active' || state === 'visible');
+      if (proxy) proxy.visible = state === 'proxy';
+    },
+    unload() {
+      town.cafe?.setDetailVisible(false);
+      if (proxy) proxy.visible = false;
     },
     getPersistentState() {
       return {};

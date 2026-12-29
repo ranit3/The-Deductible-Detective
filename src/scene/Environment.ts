@@ -163,6 +163,12 @@ export class Environment {
       return dealerH;
     }
 
+    // 3e. Corner Bite Street-Food Cafe & Patio (PLOT 01: x in [-25.1, -18.5], z in [-22.9, -11.4])
+    const cafeH = this.town?.cafe?.getGroundHeight(x, z);
+    if (cafeH !== null && cafeH !== undefined) {
+      return cafeH;
+    }
+
     // 4. Speed Bumps on Roadways (Smooth cylindrical arc profile for car suspension)
     if (this.town?.speedBumps) {
       for (const sb of this.town.speedBumps) {

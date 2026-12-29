@@ -1752,4 +1752,139 @@ export class Textures {
       ctx.fillText(`STATION: ${stationName}`, 20, h - 16);
     }, 1, 1);
   }
+
+  /**
+   * Vibrant retro-modern rooftop marquee sign for the Corner Bite street-food cafe.
+   */
+  public static createCafeMarqueeTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('cafe_marquee_corner_bite', 768, 224, (ctx, w, h) => {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#1C1917');
+      grad.addColorStop(0.5, '#292524');
+      grad.addColorStop(1, '#181412');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Warm coral-red & cream double neon frame
+      ctx.strokeStyle = '#EF4444';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(12, 12, w - 24, h - 24);
+      ctx.strokeStyle = '#FDE68A';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(26, 26, w - 52, h - 52);
+
+      // Decorative bulb dots along top & bottom edges
+      for (let x = 52; x <= w - 52; x += 48) {
+        ctx.fillStyle = '#FEF08A';
+        ctx.beginPath(); ctx.arc(x, 26, 4.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(x, h - 26, 4.5, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Main brand wordmark
+      ctx.fillStyle = '#FEF3C7';
+      ctx.font = '900 72px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('CORNER BITE', w / 2, 114);
+
+      // Category pill bar
+      ctx.fillStyle = '#DC2626';
+      ctx.fillRect(108, 134, w - 216, 44);
+      ctx.fillStyle = '#FFFBEB';
+      ctx.font = 'bold 26px "Segoe UI", sans-serif';
+      ctx.fillText('BURGERS  •  PIZZA  •  TACOS  •  DRINKS', w / 2, 165);
+    }, 1, 1);
+  }
+
+  /**
+   * Detailed chalk menu board showing Burgers, Pizza, Tacos & Drinks with prices.
+   */
+  public static createCafeMenuBoardTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('cafe_menu_board', 512, 384, (ctx, w, h) => {
+      ctx.fillStyle = '#181C20';
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle chalkboard dust texture
+      for (let i = 0; i < 650; i++) {
+        ctx.fillStyle = 'rgba(255,255,255,0.025)';
+        ctx.fillRect((i * 83) % w, (i * 127) % h, 10, 4);
+      }
+
+      // Warm wooden frame inner border
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(10, 10, w - 20, h - 20);
+
+      ctx.fillStyle = '#FEF3C7';
+      ctx.font = 'bold 34px "Georgia", serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('— TODAY\'S MENU —', w / 2, 58);
+
+      const sections: Array<[string, string, string, string]> = [
+        ['SMASH BURGER', 'Double beef, cheddar, pickles', '$9.50', '#F59E0B'],
+        ['CHEESE BURGER', 'Brioche bun & crispy fries', '$11.00', '#F59E0B'],
+        ['WOOD-FIRE PIZZA', 'Margherita / Pepperoni 12"', '$12.00', '#EF4444'],
+        ['STREET TACOS (3)', 'Carne asada, salsa, lime', '$8.50', '#4ADE80'],
+        ['CHICKEN TACOS', 'Chargrilled, avocado crema', '$9.00', '#4ADE80'],
+        ['ICED DRINKS', 'Cola, lemonade, cold brew', '$3.50', '#38BDF8'],
+        ['THICK SHAKES', 'Vanilla, berry, chocolate', '$4.95', '#38BDF8']
+      ];
+
+      sections.forEach(([item, desc, price, accent], i) => {
+        const y = 104 + i * 38;
+        ctx.fillStyle = accent;
+        ctx.beginPath(); ctx.arc(36, y - 7, 5, 0, Math.PI * 2); ctx.fill();
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = 'bold 19px "Segoe UI", sans-serif';
+        ctx.fillText(item, 52, y - 2);
+
+        ctx.fillStyle = '#94A3B8';
+        ctx.font = '13px "Segoe UI", sans-serif';
+        ctx.fillText(desc, 224, y - 3);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#FDE047';
+        ctx.font = 'bold 19px "Consolas", monospace';
+        ctx.fillText(price, w - 28, y - 2);
+      });
+    }, 1, 1);
+  }
+
+  /**
+   * Cute sidewalk A-frame chalkboard sign outside the Corner Bite cafe patio.
+   */
+  public static createCafeAFrameTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('cafe_aframe_chalk', 256, 384, (ctx, w, h) => {
+      ctx.fillStyle = '#1E2226';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = '#FDE68A';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(14, 14, w - 28, h - 28);
+
+      ctx.fillStyle = '#EF4444';
+      ctx.fillRect(28, 34, w - 56, 52);
+      ctx.fillStyle = '#FFFBEB';
+      ctx.font = 'bold 28px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('OPEN DAILY', w / 2, 70);
+
+      ctx.fillStyle = '#FDE047';
+      ctx.font = 'bold 34px "Georgia", serif';
+      ctx.fillText('FRESH!', w / 2, 134);
+
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = 'bold 23px "Segoe UI", sans-serif';
+      ctx.fillText('BURGERS', w / 2, 184);
+      ctx.fillText('PIZZA', w / 2, 218);
+      ctx.fillText('TACOS', w / 2, 252);
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillText('COLD DRINKS', w / 2, 286);
+
+      ctx.fillStyle = '#4ADE80';
+      ctx.font = 'bold 20px "Consolas", monospace';
+      ctx.fillText('COMBO  $12', w / 2, 336);
+    }, 1, 1);
+  }
 }
