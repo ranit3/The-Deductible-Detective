@@ -170,6 +170,9 @@ class App {
     };
     this.mpRoom.getWorldSnapshot = () => this.sceneManager.getWorldSnapshot();
     this.mpRoom.onWorldSnapshot = (snapshot) => this.sceneManager.applyWorldSnapshot(snapshot);
+    this.mpRoom.getCellSnapshot = (cellId) => this.sceneManager.environment.cellManager.getCellPersistentState(cellId);
+    this.mpRoom.onCellSnapshot = (cellId, state) => this.sceneManager.environment.cellManager.applyCellPersistentState(cellId, state);
+    this.mpRoom.onRemoteNpcSync = (entries) => this.sceneManager.walkingNPCs.applyRemoteNpcSync(entries);
     this.mpRoom.onPartnerConnected = (partnerName) => {
       this.sound.playClueDiscovered();
       this.sceneManager.setRemotePlayerConnected(true, partnerName);
@@ -227,6 +230,15 @@ class App {
 
     this.sceneManager.onNetStateTick = (state, vehicle) => {
       this.mpRoom.sendPlayerState(state, vehicle);
+      // Phase P5: Host broadcasts compact quantized NPCs ONLY near the guest's current cell
+      if (this.mpRoom.role === 'host' && this.mpRoom.remotePosX !== null && this.mpRoom.remotePosZ !== null) {
+        const tuples = this.sceneManager.walkingNPCs.getNpcNetTuples(
+          this.mpRoom.remotePosX,
+          this.mpRoom.remotePosZ,
+          128
+        );
+        this.mpRoom.sendNpcSync(tuples);
+      }
     };
     this.sceneManager.onLocalFenceBroken = (fenceId, dirX, dirZ) => {
       this.mpRoom.sendFenceBreak(fenceId, dirX, dirZ);

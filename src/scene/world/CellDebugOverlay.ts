@@ -84,7 +84,13 @@ export class CellDebugOverlay {
     return this.visible;
   }
 
-  public update(nowMs: number, manager: CellManager, renderer: THREE.WebGLRenderer): void {
+  public update(
+    nowMs: number,
+    manager: CellManager,
+    renderer: THREE.WebGLRenderer,
+    hashStats?: { count: number; buckets: number; lastQueryHits: number },
+    npcStats?: { live: number; total: number; records: number; maxAgents: number }
+  ): void {
     if (!this.visible) return;
 
     const entries = manager.getDebugEntries();
@@ -132,14 +138,23 @@ export class CellDebugOverlay {
       })
       .join('');
 
+    const colLine = hashStats
+      ? ` | Col:${hashStats.lastQueryHits}/${hashStats.count}`
+      : '';
+    const npcLine = npcStats
+      ? ` | NPC:${npcStats.live}/${npcStats.total} (Rec:${npcStats.records})`
+      : '';
+    const ac = manager.assets.getStats();
     this.hudEl.innerHTML =
       `<div style="font-weight:800;color:#fde047;margin-bottom:4px;">` +
       `WORLD CELLS [F3] &nbsp;•&nbsp; ${CELL_SIZE}m grid</div>` +
-      `<div style="color:#cbd5e1;margin-bottom:6px;">` +
+      `<div style="color:#cbd5e1;margin-bottom:3px;">` +
       `A:${stats.active} V:${stats.visible} P:${stats.proxy} U:${stats.unloaded} | ` +
-      `Draw:${info.render.calls} Tri:${Math.round(info.render.triangles / 1000)}k</div>` +
+      `Q:${stats.queuedLoads} W:${stats.warmCells} E:${stats.evictions}</div>` +
+      `<div style="color:#cbd5e1;margin-bottom:3px;">` +
+      `Draw:${info.render.calls} Tri:${Math.round(info.render.triangles / 1000)}k${colLine}</div>` +
       `<div style="color:#94a3b8;margin-bottom:6px;border-bottom:1px solid #334155;padding-bottom:4px;">` +
-      `Mem Geo:${info.memory.geometries} Tex:${info.memory.textures}</div>` +
+      `Mem G:${info.memory.geometries} T:${info.memory.textures} | AC:${ac.materials}m/${ac.textures}t${npcLine}</div>` +
       rows;
   }
 

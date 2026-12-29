@@ -4,8 +4,10 @@ import type { TownEnvironment } from '../TownEnvironment';
 import type { MountainOffroad } from '../MountainOffroad';
 import { CellState, WorldCell, worldToCellCoord } from './WorldCell';
 import { CellManager } from './CellManager';
+import { createProxySilhouette } from './LODAndBatching';
 
 export interface WorldMapDeps {
+  scene?: THREE.Scene;
   bakeryInterior: THREE.Group;
   bakeryLampLight: VirtualPointLight | null;
   town: TownEnvironment;
@@ -19,21 +21,21 @@ export interface WorldMapDeps {
  */
 export function registerWorldCells(manager: CellManager, deps: WorldMapDeps): void {
   // 1. Le Croissant Doré Bakery (Case 1 incident interior — legacy radius 21 m)
-  manager.register(createBakeryCell(deps.bakeryInterior, deps.bakeryLampLight));
+  manager.register(createBakeryCell(deps.bakeryInterior, deps.bakeryLampLight, deps.scene));
 
   // 2. Apex Auto Garage (modern glass service bay — legacy radius 28 m)
   if (deps.town.garage) {
-    manager.register(createGarageCell(deps.town));
+    manager.register(createGarageCell(deps.town, deps.scene));
   }
 
   // 3. Hawthorne Residence + Attached Garage (two-story enterable home — legacy radius 32 m)
   if (deps.town.house) {
-    manager.register(createHouseCell(deps.town));
+    manager.register(createHouseCell(deps.town, deps.scene));
   }
 
   // 4. Auto Gallery Car Dealership (showroom, turntable & planar reflector — legacy radius 42 m)
   if (deps.town.dealership) {
-    manager.register(createDealershipCell(deps.town));
+    manager.register(createDealershipCell(deps.town, deps.scene));
   }
 
   // 5. City Street Detail & Breakable Poles (matches legacy focusPos.x < 105)
@@ -43,11 +45,27 @@ export function registerWorldCells(manager: CellManager, deps: WorldMapDeps): vo
   manager.register(createCampingObserverCell(deps.mountain));
 }
 
+function attachProxy(
+  scene: THREE.Scene | undefined,
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+  height: number,
+  bodyColor: number,
+  roofColor: number,
+  name: string
+): THREE.Mesh | null {
+  if (!scene) return null;
+  const proxy = createProxySilhouette(bounds, height, bodyColor, roofColor, name);
+  scene.add(proxy);
+  return proxy;
+}
+
 function createBakeryCell(
   interiorGroup: THREE.Group,
-  lampLight: VirtualPointLight | null
+  lampLight: VirtualPointLight | null,
+  scene?: THREE.Scene
 ): WorldCell {
   const bounds = { minX: -5.2, maxX: 5.2, minZ: 0.8, maxZ: 9.2 };
+  const proxy = attachProxy(scene, bounds, 3.2, 0xe2e8f0, 0x334155, 'Proxy_Bakery');
   return {
     id: 'bakery_0_0',
     label: 'Bakery Interior',
@@ -57,6 +75,7 @@ function createBakeryCell(
     activeRadius: 21,
     visibleRadius: 48,
     proxyRadius: 140,
+    preloaded: true,
     async load() {},
     setState(state: CellState) {
       const loaded = state === 'active';
@@ -67,9 +86,11 @@ function createBakeryCell(
         lampLight.visible = loaded;
         lampLight.intensity = loaded ? 1.3 : 0;
       }
+      if (proxy) proxy.visible = state === 'proxy';
     },
     unload() {
       interiorGroup.visible = false;
+      if (proxy) proxy.visible = false;
       if (lampLight) {
         lampLight.visible = false;
         lampLight.intensity = 0;
@@ -82,8 +103,9 @@ function createBakeryCell(
   };
 }
 
-function createGarageCell(town: TownEnvironment): WorldCell {
+function createGarageCell(town: TownEnvironment, scene?: THREE.Scene): WorldCell {
   const bounds = { minX: -1.5, maxX: 7.2, minZ: -21.5, maxZ: -13.0 };
+  const proxy = attachProxy(scene, bounds, 3.8, 0x334155, 0x0f172a, 'Proxy_Garage');
   return {
     id: 'garage_0_-1',
     label: 'Apex Auto Garage',
@@ -93,12 +115,15 @@ function createGarageCell(town: TownEnvironment): WorldCell {
     activeRadius: 28,
     visibleRadius: 64,
     proxyRadius: 150,
+    preloaded: true,
     async load() {},
     setState(state: CellState) {
       town.garage?.setInteriorLoaded(state === 'active');
+      if (proxy) proxy.visible = state === 'proxy';
     },
     unload() {
       town.garage?.setInteriorLoaded(false);
+      if (proxy) proxy.visible = false;
     },
     getPersistentState() {
       return {};
@@ -107,9 +132,17 @@ function createGarageCell(town: TownEnvironment): WorldCell {
   };
 }
 
-function createHouseCell(town: TownEnvironment): WorldCell {
+function createHouseCell(town: TownEnvironment, scene?: THREE.Scene): WorldCell {
   const b = town.house.bounds;
   const bounds = { minX: b.lotMinX, maxX: b.lotMaxX, minZ: b.lotMinZ, maxZ: b.lotMaxZ };
+  const proxy = attachProxy(
+    scene,
+    { minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ },
+    5.8,
+    0x526d5a,
+    0x334155,
+    'Proxy_HawthorneHouse'
+  );
   return {
     id: 'house_-1_-1',
     label: 'Hawthorne House',
@@ -119,12 +152,15 @@ function createHouseCell(town: TownEnvironment): WorldCell {
     activeRadius: 32,
     visibleRadius: 72,
     proxyRadius: 160,
+    preloaded: true,
     async load() {},
     setState(state: CellState) {
       town.house?.setInteriorLoaded(state === 'active');
+      if (proxy) proxy.visible = state === 'proxy';
     },
     unload() {
       town.house?.setInteriorLoaded(false);
+      if (proxy) proxy.visible = false;
     },
     update(elapsedSeconds: number, delta: number) {
       town.house?.update(elapsedSeconds, delta);
@@ -142,9 +178,17 @@ function createHouseCell(town: TownEnvironment): WorldCell {
   };
 }
 
-function createDealershipCell(town: TownEnvironment): WorldCell {
+function createDealershipCell(town: TownEnvironment, scene?: THREE.Scene): WorldCell {
   const b = town.dealership.bounds;
   const bounds = { minX: b.plazaMinX, maxX: b.plazaMaxX, minZ: b.minZ, maxZ: b.plazaMaxZ };
+  const proxy = attachProxy(
+    scene,
+    { minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ },
+    4.6,
+    0x1e293b,
+    0x0284c7,
+    'Proxy_Dealership'
+  );
   return {
     id: 'dealership_-1_-1',
     label: 'Auto Gallery',
@@ -154,12 +198,15 @@ function createDealershipCell(town: TownEnvironment): WorldCell {
     activeRadius: 42,
     visibleRadius: 72,
     proxyRadius: 170,
+    preloaded: true,
     async load() {},
     setState(state: CellState) {
       town.dealership?.setInteriorLoaded(state === 'active');
+      if (proxy) proxy.visible = state === 'proxy';
     },
     unload() {
       town.dealership?.setInteriorLoaded(false);
+      if (proxy) proxy.visible = false;
     },
     update(_elapsedSeconds: number, delta: number, focusPos: THREE.Vector3) {
       town.dealership?.updateReflectorProximity(focusPos);
@@ -186,6 +233,7 @@ function createCityDetailCell(town: TownEnvironment): WorldCell {
     activeRadius: 106,
     visibleRadius: 155,
     proxyRadius: 230,
+    preloaded: true,
     async load() {},
     setState(state: CellState) {
       town.setNearCity(state === 'active');
@@ -220,6 +268,7 @@ function createCampingObserverCell(mountain: MountainOffroad): WorldCell {
     activeRadius: 95,
     visibleRadius: 145,
     proxyRadius: 220,
+    preloaded: true,
     async load() {},
     setState(state: CellState) {
       if (mountain.campingArea) {

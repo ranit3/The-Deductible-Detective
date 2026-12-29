@@ -19,11 +19,12 @@ import { VolumetricLighting } from './VolumetricLighting';
 import { HDRIPreset, HDRISky } from './HDRISky';
 import { LightPool } from './LightPool';
 import { CellDebugOverlay } from './world/CellDebugOverlay';
-import type {
-  DealershipSpawnNetPayload,
-  PlayerNetState,
-  VehicleNetState,
-  WorldSnapshotPayload
+import {
+  worldCoordToCell,
+  type DealershipSpawnNetPayload,
+  type PlayerNetState,
+  type VehicleNetState,
+  type WorldSnapshotPayload
 } from '../logic/multiplayerTypes';
 
 export type CameraViewMode = 'tpp' | 'fpp';
@@ -113,6 +114,7 @@ export class SceneManager {
   private centerRaycaster = new THREE.Raycaster();
   private readonly animateBound = this.animate.bind(this);
   private readonly groundHeightFn = (x: number, z: number, currentY?: number) => this.environment.getGroundHeight(x, z, currentY);
+  private readonly colliderQueryFn = (x: number, z: number, radius: number) => this.environment.queryColliders(x, z, radius);
   private readonly carGroundHeightFn = (x: number, z: number, currentY?: number) =>
     this.environment.getGroundHeight(x, z, currentY) + this.walkingNPCs.getDownedBodyBumpHeight(x, z);
   private readonly offroadFn = (x: number, z: number) => this.environment.isOffroadSurface(x, z);
@@ -1054,14 +1056,21 @@ export class SceneManager {
       this.camera.lookAt(lookX, 2.2, lookZ);
 
       for (let i = 0; i < cars.length; i++) {
-        cars[i].update(delta, this.environment.colliders, this.carGroundHeightFn, cars, this.offroadFn);
-        cars[i].setShadowsEnabled(true);
+        const c = cars[i];
+        c.update(
+          delta,
+          this.environment.queryColliders(c.position.x, c.position.z, 6.5),
+          this.carGroundHeightFn,
+          cars,
+          this.offroadFn
+        );
+        c.setShadowsEnabled(true);
       }
       this.driftEffects.update(delta, cars);
 
       this._camTargetGoal.set(0, 0, -6);
       this.lightPool?.update(delta, this._camTargetGoal);
-      this.walkingNPCs.update(delta, this.groundHeightFn, undefined, cars, this.environment.colliders);
+      this.walkingNPCs.update(delta, this.groundHeightFn, undefined, cars, this.environment.colliders, undefined, this.colliderQueryFn);
       this.environment.update(now * 0.001, delta, this._camTargetGoal);
 
       this.sunLight.target.position.set(0, 0, -6);
@@ -1089,7 +1098,13 @@ export class SceneManager {
         if (c.isRemoteOccupied && c !== this.activeCar) {
           c.updateRemote(delta);
         } else {
-          c.update(delta, this.environment.colliders, this.carGroundHeightFn, cars, this.offroadFn);
+          c.update(
+            delta,
+            this.environment.queryColliders(c.position.x, c.position.z, 6.5),
+            this.carGroundHeightFn,
+            cars,
+            this.offroadFn
+          );
         }
       }
       // Hide very distant non-driven city cars outside visual range (display cars remain managed by dealership)
@@ -1302,12 +1317,14 @@ export class SceneManager {
         if (this.onDrivingUpdate) this.onDrivingUpdate(this.activeCar, this.activeCar.getSpeedKmh());
       }
     } else {
-      // Reuse pre-allocated collider buffer (zero per-frame array/object allocation)
+      // Reuse pre-allocated collider buffer filled via O(1) 8 m SpatialHash (Phase P2)
       this.combinedPlayerColliders.length = 0;
-      const staticCols = this.environment.colliders;
-      for (let i = 0; i < staticCols.length; i++) {
-        this.combinedPlayerColliders.push(staticCols[i]);
-      }
+      this.environment.appendNearbyColliders(
+        this.player.position.x,
+        this.player.position.z,
+        5.0,
+        this.combinedPlayerColliders
+      );
       for (let i = 0; i < cars.length; i++) {
         const c = cars[i];
         const dx = c.position.x - this.player.position.x;
@@ -1354,7 +1371,19 @@ export class SceneManager {
     this.environment.update(now * 0.001, delta, focusPos);
     this.volumetricLighting.update(now * 0.001, focusPos, this.camera.position);
     this.lightPool?.update(delta, focusPos);
-    this.cellDebugOverlay?.update(now, this.environment.cellManager, this.renderer);
+    const ns = this.environment.npcScheduler.getStats();
+    this.cellDebugOverlay?.update(
+      now,
+      this.environment.cellManager,
+      this.renderer,
+      this.environment.colliderHash.getStats(),
+      {
+        live: this.walkingNPCs.activeAgentCount,
+        total: this.walkingNPCs.npcs.length,
+        records: ns.totalRecords,
+        maxAgents: ns.maxLiveAgents
+      }
+    );
     this.runQualityGovernor(delta);
 
     // Distance-cull vehicle shadow casting outside the active 26m directional shadow frustum
@@ -1446,7 +1475,8 @@ export class SceneManager {
         this.activeCar ? undefined : this.player.position,
         cars,
         this.environment.colliders,
-        this.camera.position
+        this.camera.position,
+        this.colliderQueryFn
       );
     }
     this.pistolSystem.update(delta, this.onPistolReloaded ?? undefined);
@@ -1914,6 +1944,7 @@ export class SceneManager {
     if (name) this.remotePlayer.setDisplayName(name);
     if (!connected) {
       this.remotePlayer.setVisible(false);
+      this.walkingNPCs.setRemoteControlled(false);
       // Release any cars the partner was driving so they become locally usable again
       const cars = this.environment.town?.cars || [];
       for (const c of cars) {
@@ -1929,6 +1960,8 @@ export class SceneManager {
       x: this.player.position.x,
       y: this.player.position.y,
       z: this.player.position.z,
+      cellX: worldCoordToCell(this.player.position.x),
+      cellZ: worldCoordToCell(this.player.position.z),
       yaw: this.player.group.rotation.y,
       speed: this.activeCar ? Math.abs(this.activeCar.speed) : this.lastLocalSpeed,
       isGrounded: this.player.isGrounded,

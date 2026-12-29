@@ -22,6 +22,7 @@ const testCell: WorldCell = {
   activeRadius: 20,
   visibleRadius: 40,
   proxyRadius: 60,
+  preloaded: true,
   async load() {},
   setState(s) {
     transitions.push(s);

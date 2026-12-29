@@ -19,6 +19,9 @@ export interface PlayerNetState {
   x: number;
   y: number;
   z: number;
+  /** Phase P5: 64 m world cell coordinates for server/host interest management */
+  cellX?: number;
+  cellZ?: number;
   yaw: number;
   speed: number;
   isGrounded: boolean;
@@ -74,14 +77,71 @@ export interface ChatMessageEntry {
   timestamp: number;
 }
 
+/** Compact quantized NPC state tuple: [id, xCm, zCm, yawMrad, flags] */
+export type NpcNetTuple = [string, number, number, number, number];
+// flags bits: 1 = downed, 2 = fightingBack
+export const NPC_FLAG_DOWNED = 1;
+export const NPC_FLAG_FIGHTING = 2;
+
+export const COOP_CELL_SIZE = 64;
+export const INTEREST_CELL_RADIUS = 2; // Partner within +/- 2 cells (~128 m Chebyshev)
+
+export function worldCoordToCell(coord: number): number {
+  return Math.floor(coord / COOP_CELL_SIZE);
+}
+
+/**
+ * Phase P5: Returns true if two 64 m cell coordinates are within interest range.
+ */
+export function isWithinInterestRange(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  radiusCells: number = INTEREST_CELL_RADIUS
+): boolean {
+  return Math.abs(ax - bx) <= radiusCells && Math.abs(az - bz) <= radiusCells;
+}
+
+/** Quantizes NPC world transform into a compact int-friendly tuple (~24 bytes JSON / ~10 bytes binary). */
+export function encodeNpcTuple(
+  id: string,
+  x: number,
+  z: number,
+  yaw: number,
+  isDowned: boolean,
+  isFighting: boolean
+): NpcNetTuple {
+  const flags = (isDowned ? NPC_FLAG_DOWNED : 0) | (isFighting ? NPC_FLAG_FIGHTING : 0);
+  return [id, Math.round(x * 100), Math.round(z * 100), Math.round(yaw * 1000), flags];
+}
+
+export function decodeNpcTuple(t: NpcNetTuple): {
+  id: string;
+  x: number;
+  z: number;
+  yaw: number;
+  isDowned: boolean;
+  isFighting: boolean;
+} {
+  return {
+    id: t[0],
+    x: t[1] * 0.01,
+    z: t[2] * 0.01,
+    yaw: t[3] * 0.001,
+    isDowned: (t[4] & NPC_FLAG_DOWNED) !== 0,
+    isFighting: (t[4] & NPC_FLAG_FIGHTING) !== 0
+  };
+}
+
 export type NetMessage =
   | { type: 'hello'; name: string; role: 'host' | 'guest' }
   | { type: 'welcome'; hostName: string; snapshot: WorldSnapshotPayload }
   | { type: 'room_full' }
   | { type: 'player_state'; state: PlayerNetState; vehicle?: VehicleNetState | null }
   | { type: 'vehicle_release'; vehicle: VehicleNetState }
-  | { type: 'house_door'; doorId: string; isOpen: boolean }
-  | { type: 'fence_break'; fenceId: string; dirX: number; dirZ: number }
+  | { type: 'house_door'; doorId: string; isOpen: boolean; cx?: number; cz?: number }
+  | { type: 'fence_break'; fenceId: string; dirX: number; dirZ: number; cx?: number; cz?: number }
   | {
       type: 'pistol_shot';
       origin: [number, number, number];
@@ -91,6 +151,9 @@ export type NetMessage =
   | { type: 'car_horn'; carId: string }
   | { type: 'car_repair'; carId: string }
   | { type: 'car_purchase'; payload: DealershipSpawnNetPayload }
+  | { type: 'npc_sync'; entries: NpcNetTuple[] }
+  | { type: 'cell_snapshot_req'; cellId: string }
+  | { type: 'cell_snapshot'; cellId: string; state: Record<string, unknown> }
   | { type: 'chat'; text: string; senderName: string }
   | { type: 'ping'; ts: number }
   | { type: 'pong'; ts: number }

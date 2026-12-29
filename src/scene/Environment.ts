@@ -8,6 +8,8 @@ import { ModelLoader } from './ModelLoader';
 import { Textures } from './Textures';
 import { CellManager } from './world/CellManager';
 import { registerWorldCells } from './world/worldMap';
+import { SpatialHash } from './world/SpatialHash';
+import { NpcScheduler } from './world/NpcScheduler';
 
 /**
  * LAYER 2: STEP 3 & STEP 7 - TEXTURED BAKER'S INCIDENT DIORAMA
@@ -25,6 +27,9 @@ export class Environment {
   public town: TownEnvironment;
   public mountain: MountainOffroad;
   public readonly cellManager: CellManager;
+  public readonly colliderHash = new SpatialHash<BoundingBox2D>(8);
+  public readonly npcScheduler = new NpcScheduler({ maxLiveAgents: 40 });
+  private readonly _queryBuf: BoundingBox2D[] = [];
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -35,13 +40,57 @@ export class Environment {
     this.colliders.push(...this.town.colliders);
     this.mountain = new MountainOffroad(this.scene);
     this.colliders.push(...this.mountain.colliders);
-    this.cellManager = new CellManager(this.scene);
+    // Phase P2: Index all static/mutable world colliders in an 8 m SpatialHash for O(1) queries
+    this.colliderHash.insertAll(this.colliders);
+    this.cellManager = new CellManager(this.scene, {
+      frameLoadBudgetMs: 3.0,
+      maxWarmCells: 6,
+      onAddCollider: (box) => this.registerCollider(box),
+      onRemoveCollider: (box) => this.unregisterCollider(box)
+    });
     registerWorldCells(this.cellManager, {
+      scene: this.scene,
       bakeryInterior: this.interiorGroup,
       bakeryLampLight: this.bakeryLampLight,
       town: this.town,
       mountain: this.mountain
     });
+  }
+
+  /**
+   * Registers a collider into both the legacy array and the O(1) SpatialHash.
+   */
+  public registerCollider(box: BoundingBox2D): void {
+    this.colliders.push(box);
+    this.colliderHash.insert(box);
+  }
+
+  /**
+   * Removes a collider owned by an unloading lazy WorldCell from both SpatialHash and legacy array.
+   */
+  public unregisterCollider(box: BoundingBox2D): boolean {
+    const removed = this.colliderHash.remove(box);
+    const idx = this.colliders.indexOf(box);
+    if (idx !== -1) {
+      const last = this.colliders.pop()!;
+      if (idx < this.colliders.length) this.colliders[idx] = last;
+    }
+    return removed || idx !== -1;
+  }
+
+  /**
+   * Zero-allocation O(1) spatial query for colliders near (x, z).
+   * Note: the returned default buffer is reused across calls.
+   */
+  public queryColliders(x: number, z: number, radius: number, out: BoundingBox2D[] = this._queryBuf): BoundingBox2D[] {
+    return this.colliderHash.queryRadius(x, z, radius, out);
+  }
+
+  /**
+   * Appends nearby unique colliders directly into `target` (zero-allocation).
+   */
+  public appendNearbyColliders(x: number, z: number, radius: number, target: BoundingBox2D[]): void {
+    this.colliderHash.appendRadius(x, z, radius, target);
   }
 
   /**
@@ -148,8 +197,10 @@ export class Environment {
     this.mountain.update(elapsedSeconds, delta, focusPos);
 
     if (focusPos) {
-      // Phase P1: Centralised streaming state machine (hysteresis + velocity look-ahead)
+      // Phase P1–P3: Centralised streaming state machine (hysteresis + look-ahead + lazy queue)
       this.cellManager.update(elapsedSeconds, delta, focusPos);
+      // Phase P4: Lightweight deterministic NPC record scheduler
+      this.npcScheduler.update(delta, focusPos.x, focusPos.z);
     } else {
       this.town?.update(delta);
     }

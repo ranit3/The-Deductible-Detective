@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { BoundingBox2D } from '../PlayerCharacter';
+import { AssetCache } from './AssetCache';
 import {
   CELL_SIZE,
   CellContext,
@@ -15,6 +17,7 @@ interface RegisteredCell {
   loaded: boolean;
   loading: boolean;
   lastDist: number;
+  lastUsedSeq: number;
 }
 
 export interface CellManagerStats {
@@ -23,6 +26,9 @@ export interface CellManagerStats {
   visible: number;
   proxy: number;
   unloaded: number;
+  queuedLoads: number;
+  warmCells: number;
+  evictions: number;
   focusX: number;
   focusZ: number;
   lookAheadX: number;
@@ -36,16 +42,33 @@ export interface CellDebugEntry {
   cz: number;
   bounds: WorldCell['bounds'];
   state: CellState;
+  loaded: boolean;
   dist: number;
 }
 
+export interface CellManagerOptions {
+  /** Per-frame time budget (ms) for starting lazy cell load() calls (default 3 ms). */
+  frameLoadBudgetMs?: number;
+  /** Number of recently unloaded lazy cells kept warm before full unload() & GPU dispose (default 6). */
+  maxWarmCells?: number;
+  /** Optional collider registration hooks (wired to Environment.colliderHash). */
+  onAddCollider?: (box: BoundingBox2D) => void;
+  onRemoveCollider?: (box: BoundingBox2D) => void;
+}
+
 /**
- * PHASE P1: CENTRAL WORLD CELL STREAMING MANAGER
- * Replaces scattered distSq checks with a single registry, hysteresis rings,
- * velocity look-ahead focus (for fast vehicles), and clean persistent-state hooks.
+ * PHASE P1–P3: CENTRAL WORLD CELL STREAMING MANAGER
+ * - Single registry with hysteresis rings & velocity look-ahead focus
+ * - Time-sliced async load queue (~3 ms/frame budget so cell streaming never hitches)
+ * - LRU warm cache (keeps recently left cells warm; persists state & disposes GPU resources on eviction)
+ * - Ref-counted AssetCache shared by all lazy cells
  */
 export class CellManager {
   private readonly entries = new Map<string, RegisteredCell>();
+  private readonly savedState = new Map<string, Record<string, unknown>>();
+  private readonly loadQueue: RegisteredCell[] = [];
+  private readonly warmSet = new Set<string>();
+  public readonly assets: AssetCache = new AssetCache();
   private readonly ctx: CellContext;
 
   // Standard 64 m ring defaults (when a cell does not declare custom legacy radii)
@@ -53,6 +76,12 @@ export class CellManager {
   public readonly defaultVisibleRadius = CELL_SIZE * 2.0; // 128 m
   public readonly defaultProxyRadius = CELL_SIZE * 3.0;   // 192 m
   public readonly defaultHysteresis = CELL_SIZE * 0.25;   // 16 m (prevents border thrashing)
+
+  // Phase P3 queue & LRU warm cache settings
+  public frameLoadBudgetMs: number;
+  public maxWarmCells: number;
+  private useSeq = 0;
+  public evictions = 0;
 
   // Velocity look-ahead tracking for fast driving
   private hasPrevFocus = false;
@@ -69,8 +98,15 @@ export class CellManager {
   public lookAheadSeconds = 1.2;
   public maxLookAheadDist = 28;
 
-  constructor(scene: THREE.Scene) {
-    this.ctx = { scene };
+  constructor(scene: THREE.Scene, options?: CellManagerOptions) {
+    this.frameLoadBudgetMs = options?.frameLoadBudgetMs ?? 3.0;
+    this.maxWarmCells = options?.maxWarmCells ?? 6;
+    this.ctx = {
+      scene,
+      assets: this.assets,
+      addCollider: options?.onAddCollider ?? (() => {}),
+      removeCollider: options?.onRemoveCollider ?? (() => {})
+    };
   }
 
   public register(cell: WorldCell): void {
@@ -80,15 +116,20 @@ export class CellManager {
       centerX: center.x,
       centerZ: center.z,
       state: 'unloaded',
-      loaded: false,
+      loaded: Boolean(cell.preloaded),
       loading: false,
-      lastDist: Infinity
+      lastDist: Infinity,
+      lastUsedSeq: 0
     };
     this.entries.set(cell.id, entry);
   }
 
   public getCellState(id: string): CellState | undefined {
     return this.entries.get(id)?.state;
+  }
+
+  public isCellLoaded(id: string): boolean {
+    return this.entries.get(id)?.loaded ?? false;
   }
 
   public getCells(): WorldCell[] {
@@ -120,8 +161,8 @@ export class CellManager {
   }
 
   /**
-   * Updates cell ring states & runs per-frame update hooks for ACTIVE (and VISIBLE) cells.
-   * Uses a smoothed look-ahead point when moving quickly so upcoming cells wake cleanly.
+   * Updates cell ring states, drains the time-sliced load queue, evicts excess warm cells,
+   * and runs per-frame update hooks for ACTIVE (and VISIBLE) cells.
    */
   public update(elapsedSeconds: number, delta: number, focusPos: THREE.Vector3): void {
     const fx = focusPos.x;
@@ -131,7 +172,6 @@ export class CellManager {
     if (this.hasPrevFocus) {
       const vx = (fx - this.prevFocusX) / dt;
       const vz = (fz - this.prevFocusZ) / dt;
-      // Ignore teleports (> 80 m/s) when estimating velocity
       if (vx * vx + vz * vz < 80 * 80) {
         const alpha = Math.min(1, dt * 6);
         this.smoothVelX += (vx - this.smoothVelX) * alpha;
@@ -154,7 +194,6 @@ export class CellManager {
       leadX *= scale;
       leadZ *= scale;
     }
-    // Only apply look-ahead when actually moving fast (> ~15 km/h) so on-foot interior distances stay exact
     const speedSq = this.smoothVelX * this.smoothVelX + this.smoothVelZ * this.smoothVelZ;
     const evalX = speedSq > 18 ? fx + leadX : fx;
     const evalZ = speedSq > 18 ? fz + leadZ : fz;
@@ -165,7 +204,6 @@ export class CellManager {
     this.lastLookAheadZ = evalZ;
 
     for (const entry of this.entries.values()) {
-      // Measure from closest of actual player pos or look-ahead point so driving past never drops current cell
       const dx0 = fx - entry.centerX;
       const dz0 = fz - entry.centerZ;
       const dx1 = evalX - entry.centerX;
@@ -175,29 +213,133 @@ export class CellManager {
 
       const nextState = this.computeNextState(entry, dist);
       if (nextState !== entry.state) {
-        if (nextState !== 'unloaded' && !entry.loaded && !entry.loading) {
-          entry.loading = true;
-          Promise.resolve(entry.cell.load(this.ctx)).then(() => {
-            entry.loaded = true;
-            entry.loading = false;
-            entry.cell.setState(entry.state);
-          });
-        }
+        const prevState = entry.state;
         entry.state = nextState;
-        if (entry.loaded) {
-          entry.cell.setState(nextState);
-        } else if (nextState !== 'unloaded') {
-          // For P1 synchronous adapters (already constructed), apply state immediately so zero frame lag
-          entry.cell.setState(nextState);
-          entry.loaded = true;
-          entry.loading = false;
+
+        if (nextState !== 'unloaded') {
+          entry.lastUsedSeq = ++this.useSeq;
+          this.warmSet.delete(entry.cell.id);
+
+          if (entry.loaded) {
+            entry.cell.setState(nextState);
+          } else {
+            this.enqueueLoad(entry);
+          }
+        } else {
+          // Dropped outside proxy ring: hide immediately & place lazy cells into LRU warm cache
+          if (entry.loaded) {
+            entry.cell.setState('unloaded');
+            if (!entry.cell.preloaded && prevState !== 'unloaded') {
+              this.warmSet.add(entry.cell.id);
+              entry.lastUsedSeq = ++this.useSeq;
+            }
+          }
+          // Cancel pending queued load if player moved back away before it ran
+          const qIdx = this.loadQueue.indexOf(entry);
+          if (qIdx !== -1) this.loadQueue.splice(qIdx, 1);
         }
       }
 
-      if (entry.state === 'active' && entry.cell.update) {
-        entry.cell.update(elapsedSeconds, delta, focusPos);
-      } else if (entry.state === 'visible' && entry.cell.updateVisible) {
-        entry.cell.updateVisible(elapsedSeconds, delta, focusPos);
+      if (entry.loaded) {
+        if (entry.state === 'active' && entry.cell.update) {
+          entry.cell.update(elapsedSeconds, delta, focusPos);
+        } else if (entry.state === 'visible' && entry.cell.updateVisible) {
+          entry.cell.updateVisible(elapsedSeconds, delta, focusPos);
+        }
+      }
+    }
+
+    // Drain nearest queued lazy loads within the per-frame time budget (~3 ms)
+    this.processLoadQueue();
+
+    // Evict least-recently-used warm cells beyond maxWarmCells (saves persistent state & disposes GPU resources)
+    this.evictWarmCache();
+  }
+
+  private enqueueLoad(entry: RegisteredCell): void {
+    if (entry.loaded || entry.loading) return;
+    if (!this.loadQueue.includes(entry)) {
+      this.loadQueue.push(entry);
+    }
+  }
+
+  private processLoadQueue(): void {
+    if (this.loadQueue.length === 0) return;
+
+    // Closest cells load first so the player always sees what is right in front of them
+    this.loadQueue.sort((a, b) => a.lastDist - b.lastDist);
+
+    const startMs = performance.now();
+    let startedAny = false;
+
+    while (this.loadQueue.length > 0) {
+      if (startedAny && performance.now() - startMs >= this.frameLoadBudgetMs) {
+        break;
+      }
+      const entry = this.loadQueue.shift()!;
+      if (entry.loaded || entry.loading || entry.state === 'unloaded') continue;
+
+      entry.loading = true;
+      startedAny = true;
+
+      const finish = () => {
+        entry.loading = false;
+        // If player already left while async load was in flight, unload/warm-cache cleanly
+        if (entry.state === 'unloaded') {
+          entry.loaded = true;
+          entry.cell.setState('unloaded');
+          if (!entry.cell.preloaded) {
+            this.warmSet.add(entry.cell.id);
+            entry.lastUsedSeq = ++this.useSeq;
+          }
+          return;
+        }
+        entry.loaded = true;
+        const saved = this.savedState.get(entry.cell.id);
+        if (saved) {
+          entry.cell.applyPersistentState(saved);
+        }
+        entry.cell.setState(entry.state);
+      };
+
+      try {
+        const result = entry.cell.load(this.ctx);
+        if (result && typeof (result as Promise<void>).then === 'function') {
+          result.then(finish, (err) => {
+            entry.loading = false;
+            console.warn(`Cell '${entry.cell.id}' failed to load:`, err);
+          });
+        } else {
+          finish();
+        }
+      } catch (err) {
+        entry.loading = false;
+        console.warn(`Cell '${entry.cell.id}' failed to load:`, err);
+      }
+    }
+  }
+
+  private evictWarmCache(): void {
+    while (this.warmSet.size > this.maxWarmCells) {
+      let oldest: RegisteredCell | null = null;
+      for (const id of this.warmSet) {
+        const candidate = this.entries.get(id);
+        if (!candidate) {
+          this.warmSet.delete(id);
+          continue;
+        }
+        if (!oldest || candidate.lastUsedSeq < oldest.lastUsedSeq) {
+          oldest = candidate;
+        }
+      }
+      if (!oldest) break;
+
+      this.warmSet.delete(oldest.cell.id);
+      if (oldest.loaded && !oldest.cell.preloaded) {
+        this.savedState.set(oldest.cell.id, oldest.cell.getPersistentState());
+        oldest.cell.unload();
+        oldest.loaded = false;
+        this.evictions++;
       }
     }
   }
@@ -219,6 +361,9 @@ export class CellManager {
       visible,
       proxy,
       unloaded,
+      queuedLoads: this.loadQueue.length,
+      warmCells: this.warmSet.size,
+      evictions: this.evictions,
       focusX: this.lastFocusX,
       focusZ: this.lastFocusZ,
       lookAheadX: this.lastLookAheadX,
@@ -236,6 +381,7 @@ export class CellManager {
         cz: e.cell.cz,
         bounds: e.cell.bounds,
         state: e.state,
+        loaded: e.loaded,
         dist: e.lastDist
       });
     }
@@ -245,15 +391,35 @@ export class CellManager {
   public getPersistentSnapshot(): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {};
     for (const e of this.entries.values()) {
-      out[e.cell.id] = e.cell.getPersistentState();
+      out[e.cell.id] = e.loaded
+        ? e.cell.getPersistentState()
+        : (this.savedState.get(e.cell.id) ?? {});
     }
     return out;
   }
 
+  /** Phase P5: Per-cell snapshot lookup for lazy co-op sync. */
+  public getCellPersistentState(cellId: string): Record<string, unknown> | null {
+    const entry = this.entries.get(cellId);
+    if (!entry) return null;
+    return entry.loaded ? entry.cell.getPersistentState() : (this.savedState.get(cellId) ?? {});
+  }
+
+  /** Phase P5: Applies a single cell's persistent snapshot received from host. */
+  public applyCellPersistentState(cellId: string, state: Record<string, unknown>): void {
+    this.savedState.set(cellId, state);
+    const entry = this.entries.get(cellId);
+    if (entry && entry.loaded) {
+      entry.cell.applyPersistentState(state);
+    }
+  }
+
   public applyPersistentSnapshot(snapshot: Record<string, Record<string, unknown>>): void {
     for (const [id, state] of Object.entries(snapshot)) {
+      if (!state) continue;
+      this.savedState.set(id, state);
       const entry = this.entries.get(id);
-      if (entry && state) {
+      if (entry && entry.loaded) {
         entry.cell.applyPersistentState(state);
       }
     }
@@ -263,8 +429,13 @@ export class CellManager {
     for (const entry of this.entries.values()) {
       if (entry.loaded) {
         entry.cell.unload();
+        entry.loaded = false;
       }
     }
+    this.loadQueue.length = 0;
+    this.warmSet.clear();
+    this.savedState.clear();
     this.entries.clear();
+    this.assets.disposeAll();
   }
 }

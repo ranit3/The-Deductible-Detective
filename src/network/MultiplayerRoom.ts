@@ -1,7 +1,9 @@
 import Peer, { DataConnection } from 'peerjs';
+import { decodeStatePacket, encodeStatePacket } from './BinaryNetCodec';
 import {
   ChatMessageEntry,
   NetMessage,
+  NpcNetTuple,
   PlayerNetState,
   RoomConnectionState,
   RoomRole,
@@ -9,9 +11,11 @@ import {
   WorldSnapshotPayload,
   generateRoomCode,
   isValidRoomCode,
+  isWithinInterestRange,
   normalizeRoomCode,
   roomCodeToPeerId,
-  sanitizeDisplayName
+  sanitizeDisplayName,
+  worldCoordToCell
 } from '../logic/multiplayerTypes';
 
 export interface RoomStatusSnapshot {
@@ -25,11 +29,51 @@ export interface RoomStatusSnapshot {
   chat: ChatMessageEntry[];
 }
 
+const TURN_STORAGE_KEY = 'tdd_turn_config';
+
+export interface TurnServerConfig {
+  urls: string | string[];
+  username: string;
+  credential: string;
+}
+
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:global.stun.twilio.com:3478' }
 ];
+
+function buildIceServers(): RTCIceServer[] {
+  const servers: RTCIceServer[] = [...DEFAULT_ICE_SERVERS];
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(TURN_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<TurnServerConfig>;
+        if (parsed.urls && parsed.username && parsed.credential) {
+          servers.push({
+            urls: parsed.urls,
+            username: parsed.username,
+            credential: parsed.credential
+          });
+        }
+      }
+    }
+  } catch {
+    // ignore invalid localStorage entry
+  }
+  return servers;
+}
+
+export function saveTurnServerConfig(cfg: TurnServerConfig | null): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (!cfg) localStorage.removeItem(TURN_STORAGE_KEY);
+    else localStorage.setItem(TURN_STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore
+  }
+}
 
 /**
  * Zero-backend WebRTC 2-player online room system powered by PeerJS cloud signaling.
@@ -52,9 +96,28 @@ export class MultiplayerRoom {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private lastStateSendMs = 0;
   private readonly stateIntervalMs = 50; // 20 Hz smooth updates
+  private lastNpcSendMs = 0;
+  private readonly npcIntervalMs = 100; // 10 Hz host-authoritative NPC sync
   private hostRetryCount = 0;
   private chatSeq = 0;
   private intentionalLeave = false;
+
+  // Phase P5: Interest management tracking (partner cell coords + local cell coords)
+  public localCellX = 0;
+  public localCellZ = 0;
+  public remoteCellX: number | null = null;
+  public remoteCellZ: number | null = null;
+  public remotePosX: number | null = null;
+  public remotePosZ: number | null = null;
+  public interestStats = {
+    sentEvents: 0,
+    filteredEvents: 0,
+    npcSyncPackets: 0,
+    lastNpcSyncCount: 0,
+    lastStateBytes: 0,
+    txStatePackets: 0,
+    rxStatePackets: 0
+  };
 
   // Event callbacks wired by App / SceneManager / UI
   public onStatusChange: ((status: RoomStatusSnapshot) => void) | null = null;
@@ -74,6 +137,9 @@ export class MultiplayerRoom {
   public onRemoteCarPurchase: ((carId: string, specId: string) => void) | null = null;
   public onWorldSnapshot: ((snapshot: WorldSnapshotPayload) => void) | null = null;
   public getWorldSnapshot: (() => WorldSnapshotPayload) | null = null;
+  public getCellSnapshot: ((cellId: string) => Record<string, unknown> | null) | null = null;
+  public onCellSnapshot: ((cellId: string, state: Record<string, unknown>) => void) | null = null;
+  public onRemoteNpcSync: ((entries: NpcNetTuple[]) => void) | null = null;
   public onChatMessage: ((entry: ChatMessageEntry) => void) | null = null;
 
   public getStatus(): RoomStatusSnapshot {
@@ -119,7 +185,7 @@ export class MultiplayerRoom {
     const peerId = roomCodeToPeerId(this.roomCode);
     const peer = new Peer(peerId, {
       debug: 0,
-      config: { iceServers: DEFAULT_ICE_SERVERS }
+      config: { iceServers: buildIceServers() }
     });
     this.peer = peer;
 
@@ -196,7 +262,7 @@ export class MultiplayerRoom {
 
     const peer = new Peer({
       debug: 0,
-      config: { iceServers: DEFAULT_ICE_SERVERS }
+      config: { iceServers: buildIceServers() }
     });
     this.peer = peer;
 
@@ -204,7 +270,7 @@ export class MultiplayerRoom {
       if (this.peer !== peer) return;
       const conn = peer.connect(roomCodeToPeerId(code), {
         reliable: true,
-        serialization: 'json'
+        serialization: 'binary'
       });
       this.attachConnection(conn);
     });
@@ -227,8 +293,22 @@ export class MultiplayerRoom {
     });
 
     conn.on('data', (raw) => {
-      if (this.conn !== conn) return;
-      if (!raw || typeof raw !== 'object') return;
+      if (this.conn !== conn || !raw) return;
+      // Phase P6: Fast binary state packet path (~24 B on foot, ~60 B driving)
+      if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
+        const decoded = decodeStatePacket(raw);
+        if (decoded) {
+          this.interestStats.rxStatePackets++;
+          this.interestStats.lastStateBytes = decoded.byteLength;
+          this.remotePosX = decoded.state.x;
+          this.remotePosZ = decoded.state.z;
+          this.remoteCellX = decoded.state.cellX ?? worldCoordToCell(decoded.state.x);
+          this.remoteCellZ = decoded.state.cellZ ?? worldCoordToCell(decoded.state.z);
+          this.onRemotePlayerState?.(decoded.state, decoded.vehicle);
+        }
+        return;
+      }
+      if (typeof raw !== 'object') return;
       this.handleMessage(raw as NetMessage);
     });
 
@@ -292,7 +372,32 @@ export class MultiplayerRoom {
         break;
       }
       case 'player_state': {
+        this.remotePosX = msg.state.x;
+        this.remotePosZ = msg.state.z;
+        this.remoteCellX = msg.state.cellX ?? worldCoordToCell(msg.state.x);
+        this.remoteCellZ = msg.state.cellZ ?? worldCoordToCell(msg.state.z);
         this.onRemotePlayerState?.(msg.state, msg.vehicle ?? null);
+        break;
+      }
+      case 'npc_sync': {
+        if (this.role === 'guest') {
+          this.onRemoteNpcSync?.(msg.entries);
+        }
+        break;
+      }
+      case 'cell_snapshot_req': {
+        if (this.role === 'host' && this.getCellSnapshot) {
+          const state = this.getCellSnapshot(msg.cellId);
+          if (state) {
+            this.send({ type: 'cell_snapshot', cellId: msg.cellId, state });
+          }
+        }
+        break;
+      }
+      case 'cell_snapshot': {
+        if (this.role === 'guest') {
+          this.onCellSnapshot?.(msg.cellId, msg.state);
+        }
         break;
       }
       case 'vehicle_release': {
@@ -429,6 +534,10 @@ export class MultiplayerRoom {
     this.state = 'idle';
     this.roomCode = '';
     this.remoteName = null;
+    this.remoteCellX = null;
+    this.remoteCellZ = null;
+    this.remotePosX = null;
+    this.remotePosZ = null;
     this.pingMs = null;
     this.errorMessage = null;
     this.chat = [];
@@ -446,19 +555,68 @@ export class MultiplayerRoom {
     const now = performance.now();
     if (!force && now - this.lastStateSendMs < this.stateIntervalMs) return;
     this.lastStateSendMs = now;
-    this.send({ type: 'player_state', state, vehicle: vehicle ?? null });
+    const cx = state.cellX ?? worldCoordToCell(state.x);
+    const cz = state.cellZ ?? worldCoordToCell(state.z);
+    this.localCellX = cx;
+    this.localCellZ = cz;
+    const packed = encodeStatePacket({ ...state, cellX: cx, cellZ: cz }, vehicle ?? null);
+    this.interestStats.txStatePackets++;
+    this.interestStats.lastStateBytes = packed.byteLength;
+    if (this.conn && this.conn.open) {
+      try {
+        this.conn.send(packed);
+      } catch {
+        // Fallback to JSON if underlying transport rejects binary frame
+        this.send({ type: 'player_state', state: { ...state, cellX: cx, cellZ: cz }, vehicle: vehicle ?? null });
+      }
+    }
+  }
+
+  /** Returns true when the partner is close enough (within +/- 2 cells) to care about a spatial event. */
+  public isPartnerInInterestRange(cellX: number = this.localCellX, cellZ: number = this.localCellZ): boolean {
+    if (this.remoteCellX === null || this.remoteCellZ === null) return true;
+    return isWithinInterestRange(cellX, cellZ, this.remoteCellX, this.remoteCellZ);
+  }
+
+  /**
+   * Host-only 10 Hz compact NPC sync — sends only NPCs near the guest's position.
+   */
+  public sendNpcSync(entries: NpcNetTuple[]): void {
+    if (this.role !== 'host' || !this.isConnected() || entries.length === 0) return;
+    const now = performance.now();
+    if (now - this.lastNpcSendMs < this.npcIntervalMs) return;
+    this.lastNpcSendMs = now;
+    this.interestStats.npcSyncPackets++;
+    this.interestStats.lastNpcSyncCount = entries.length;
+    this.send({ type: 'npc_sync', entries });
+  }
+
+  /** Guest requests persistent state for a single cell lazily instead of downloading the whole world. */
+  public requestCellSnapshot(cellId: string): void {
+    if (this.role !== 'guest' || !this.isConnected()) return;
+    this.send({ type: 'cell_snapshot_req', cellId });
   }
 
   public sendVehicleRelease(vehicle: VehicleNetState): void {
     this.send({ type: 'vehicle_release', vehicle });
   }
 
-  public sendHouseDoor(doorId: string, isOpen: boolean): void {
-    this.send({ type: 'house_door', doorId, isOpen });
+  public sendHouseDoor(doorId: string, isOpen: boolean, cx?: number, cz?: number): void {
+    if (!this.isPartnerInInterestRange(cx, cz)) {
+      this.interestStats.filteredEvents++;
+      return;
+    }
+    this.interestStats.sentEvents++;
+    this.send({ type: 'house_door', doorId, isOpen, cx, cz });
   }
 
-  public sendFenceBreak(fenceId: string, dirX: number, dirZ: number): void {
-    this.send({ type: 'fence_break', fenceId, dirX, dirZ });
+  public sendFenceBreak(fenceId: string, dirX: number, dirZ: number, cx?: number, cz?: number): void {
+    if (!this.isPartnerInInterestRange(cx, cz)) {
+      this.interestStats.filteredEvents++;
+      return;
+    }
+    this.interestStats.sentEvents++;
+    this.send({ type: 'fence_break', fenceId, dirX, dirZ, cx, cz });
   }
 
   public sendPistolShot(
@@ -466,14 +624,29 @@ export class MultiplayerRoom {
     end: [number, number, number],
     hitPoint: [number, number, number] | null
   ): void {
+    if (!this.isPartnerInInterestRange(worldCoordToCell(origin[0]), worldCoordToCell(origin[2]))) {
+      this.interestStats.filteredEvents++;
+      return;
+    }
+    this.interestStats.sentEvents++;
     this.send({ type: 'pistol_shot', origin, end, hitPoint });
   }
 
   public sendCarHorn(carId: string): void {
+    if (!this.isPartnerInInterestRange()) {
+      this.interestStats.filteredEvents++;
+      return;
+    }
+    this.interestStats.sentEvents++;
     this.send({ type: 'car_horn', carId });
   }
 
   public sendCarRepair(carId: string): void {
+    if (!this.isPartnerInInterestRange()) {
+      this.interestStats.filteredEvents++;
+      return;
+    }
+    this.interestStats.sentEvents++;
     this.send({ type: 'car_repair', carId });
   }
 

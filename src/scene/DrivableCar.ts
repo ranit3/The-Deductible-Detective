@@ -3,6 +3,7 @@ import { BoundingBox2D } from './PlayerCharacter';
 import { WORLD_BOUNDS } from './MountainOffroad';
 import { Textures } from './Textures';
 import type { VehicleNetState } from '../logic/multiplayerTypes';
+import { SnapshotBuffer } from '../network/SnapshotBuffer';
 
 export type CarBodyType = 'sedan' | 'suv' | 'endeavour' | 'hatchback' | 'mini' | 'nsx' | 'motorcycle' | 'sportbike';
 export type GlassZone = 'front' | 'rear' | 'left' | 'right';
@@ -370,6 +371,7 @@ export class DrivableCar {
   public isRemoteOccupied: boolean = false;
   public isDisplayLocked: boolean = false;
   private remoteTargetState: VehicleNetState | null = null;
+  private readonly remoteBuffer = new SnapshotBuffer({ renderDelayMs: 100, maxExtrapMs: 250 });
 
   // Exposed suspension, crash impulse & damage state for telemetry & testing
   public suspPitch: number = 0;
@@ -2511,6 +2513,7 @@ export class DrivableCar {
     this.remoteTargetState = state;
     this.isRemoteOccupied = occupied;
     if (!occupied) {
+      this.remoteBuffer.clear();
       this.position.set(state.x, state.y, state.z);
       this.heading = state.heading;
       this.speed = 0;
@@ -2524,6 +2527,15 @@ export class DrivableCar {
       this.group.position.copy(this.position);
       this.group.rotation.y = this.heading;
       this.remoteTargetState = null;
+    } else {
+      this.remoteBuffer.push({
+        tMs: performance.now(),
+        x: state.x,
+        y: state.y,
+        z: state.z,
+        heading: state.heading,
+        speed: state.speed
+      });
     }
     this.syncRemoteToggles(state);
   }
@@ -2554,13 +2566,11 @@ export class DrivableCar {
     const s = this.remoteTargetState;
     if (!s) return;
     const t = Math.min(1, dt * 14);
-    const distSq =
-      (s.x - this.position.x) * (s.x - this.position.x) +
-      (s.y - this.position.y) * (s.y - this.position.y) +
-      (s.z - this.position.z) * (s.z - this.position.z);
-    if (distSq > 20 * 20) {
-      this.position.set(s.x, s.y, s.z);
-      this.heading = s.heading;
+    const sampled = this.remoteBuffer.sample(performance.now());
+    if (sampled) {
+      this.position.set(sampled.x, sampled.y, sampled.z);
+      this.heading = sampled.heading;
+      this.speed = sampled.speed;
     } else {
       this.position.x += (s.x - this.position.x) * t;
       this.position.y += (s.y - this.position.y) * t;
@@ -2569,8 +2579,8 @@ export class DrivableCar {
       while (dh > Math.PI) dh -= Math.PI * 2;
       while (dh < -Math.PI) dh += Math.PI * 2;
       this.heading += dh * t;
+      this.speed += (s.speed - this.speed) * t;
     }
-    this.speed += (s.speed - this.speed) * t;
     this.steerAngle += (s.steerAngle - this.steerAngle) * t;
     this.suspPitch += (s.suspPitch - this.suspPitch) * t;
     this.suspRoll += (s.suspRoll - this.suspRoll) * t;

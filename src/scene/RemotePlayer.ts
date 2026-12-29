@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PlayerNetState } from '../logic/multiplayerTypes';
+import { SnapshotBuffer } from '../network/SnapshotBuffer';
 import { Textures } from './Textures';
 
 /**
@@ -30,6 +31,7 @@ export class RemotePlayer {
 
   // Target network state (interpolated smoothly each frame)
   private hasInitialState = false;
+  private readonly remoteBuffer = new SnapshotBuffer({ renderDelayMs: 100, maxExtrapMs: 250 });
   public readonly position = new THREE.Vector3(1.4, 0.10, -2.5);
   private readonly targetPos = new THREE.Vector3(1.4, 0.10, -2.5);
   private currentYaw = 0;
@@ -377,6 +379,7 @@ export class RemotePlayer {
     this.group.visible = visible;
     if (!visible) {
       this.hasInitialState = false;
+      this.remoteBuffer.clear();
       this.activeCarId = null;
       this.activeCarBodyType = null;
     }
@@ -385,6 +388,14 @@ export class RemotePlayer {
   public applyNetworkState(state: PlayerNetState): void {
     this.targetPos.set(state.x, state.y, state.z);
     this.targetYaw = state.yaw;
+    this.remoteBuffer.push({
+      tMs: performance.now(),
+      x: state.x,
+      y: state.y,
+      z: state.z,
+      heading: state.yaw,
+      speed: state.speed
+    });
     this.currentSpeed = state.speed;
     this.isGrounded = state.isGrounded;
     this.isRunning = state.isRunning;
@@ -451,18 +462,23 @@ export class RemotePlayer {
       return;
     }
 
-    // Smoothly interpolate position & shortest-angle yaw
-    const lerpT = Math.min(1, delta * 14);
-    if (this.position.distanceToSquared(this.targetPos) > 18 * 18) {
-      this.position.copy(this.targetPos);
+    // Phase P6: 100 ms render-delay interpolation + <= 250 ms dead-reckoning for jitter-free movement
+    const sampled = this.remoteBuffer.sample(performance.now());
+    if (sampled) {
+      this.position.set(sampled.x, sampled.y, sampled.z);
+      this.currentYaw = sampled.heading;
     } else {
-      this.position.lerp(this.targetPos, lerpT);
+      const lerpT = Math.min(1, delta * 14);
+      if (this.position.distanceToSquared(this.targetPos) > 18 * 18) {
+        this.position.copy(this.targetPos);
+      } else {
+        this.position.lerp(this.targetPos, lerpT);
+      }
+      let dYaw = this.targetYaw - this.currentYaw;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      this.currentYaw += dYaw * Math.min(1, delta * 15);
     }
-
-    let dYaw = this.targetYaw - this.currentYaw;
-    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-    this.currentYaw += dYaw * Math.min(1, delta * 15);
 
     this.group.position.copy(this.position);
     this.group.rotation.y = this.currentYaw;

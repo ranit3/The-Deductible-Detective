@@ -1,4 +1,6 @@
 import type * as THREE from 'three';
+import type { BoundingBox2D } from '../PlayerCharacter';
+import type { AssetCache } from './AssetCache';
 
 /**
  * PHASE P1: WORLD CELL STREAMING CONTRACT
@@ -19,6 +21,9 @@ export interface CellBounds {
 
 export interface CellContext {
   scene: THREE.Scene;
+  assets: AssetCache;
+  addCollider: (box: BoundingBox2D) => void;
+  removeCollider: (box: BoundingBox2D) => void;
 }
 
 export interface WorldCell {
@@ -41,6 +46,13 @@ export interface WorldCell {
   readonly activeRadius?: number;
   readonly visibleRadius?: number;
   readonly proxyRadius?: number;
+
+  /**
+   * True for legacy P1 wrappers whose geometry was built eagerly at startup.
+   * Lazy cells omit this (or set false) so CellManager schedules them through the
+   * time-sliced load queue and fully unloads/disposes them after LRU warm eviction.
+   */
+  readonly preloaded?: boolean;
 
   /** Heavy work — async & idempotent. Builds meshes/colliders/spawners lazily in later phases. */
   load(ctx: CellContext): Promise<void>;

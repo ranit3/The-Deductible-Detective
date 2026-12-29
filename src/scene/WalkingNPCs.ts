@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
 import {
+  NpcNetTuple,
+  decodeNpcTuple,
+  encodeNpcTuple
+} from '../logic/multiplayerTypes';
+import {
   createBeveledPackGeo,
   createContouredShoeGeo,
   createSculptedHairGeo,
@@ -1665,6 +1670,11 @@ export class WalkingNPC {
 export class WalkingNPCManager {
   public readonly npcs: WalkingNPC[] = [];
   private readonly _obstacles: ObstacleInfo[] = [];
+  public liveAgentRadius: number = 58;
+  public sleepAgentRadius: number = 70;
+  public activeAgentCount: number = 0;
+  private remoteTargets = new Map<string, { x: number; z: number; yaw: number; isDowned: boolean; isFighting: boolean }>();
+  public isRemoteControlled: boolean = false;
 
   constructor(scene: THREE.Scene) {
     const configs: WalkingNPCConfig[] = [
@@ -1870,10 +1880,58 @@ export class WalkingNPCManager {
       impactVelZ?: number;
     }>,
     staticColliders?: BoundingBox2D[],
-    cameraPos?: THREE.Vector3
+    cameraPos?: THREE.Vector3,
+    colliderQuery?: (x: number, z: number, radius: number) => BoundingBox2D[]
   ) {
+    let liveCount = 0;
+    const focusX = playerPos?.x ?? cameraPos?.x;
+    const focusZ = playerPos?.z ?? cameraPos?.z;
+    const useDistanceSleep = focusX !== undefined && focusZ !== undefined;
+    const sleepSq = this.sleepAgentRadius * this.sleepAgentRadius;
+    const wakeSq = this.liveAgentRadius * this.liveAgentRadius;
+
     for (let i = 0; i < this.npcs.length; i++) {
       const self = this.npcs[i];
+
+      // Phase P5: Guest interpolates host-authoritative NPC transforms smoothly instead of running separate AI
+      if (this.isRemoteControlled) {
+        const tgt = this.remoteTargets.get(self.config.id);
+        if (tgt) {
+          const lerpT = Math.min(1, dt * 10);
+          self.position.x += (tgt.x - self.position.x) * lerpT;
+          self.position.z += (tgt.z - self.position.z) * lerpT;
+          if (groundHeightFn) {
+            self.position.y = groundHeightFn(self.position.x, self.position.z, self.position.y);
+          }
+          self.group.position.copy(self.position);
+          let dy = tgt.yaw - self.group.rotation.y;
+          while (dy > Math.PI) dy -= Math.PI * 2;
+          while (dy < -Math.PI) dy += Math.PI * 2;
+          self.group.rotation.y += dy * lerpT;
+          self.isDowned = tgt.isDowned;
+          self.isFightingBack = tgt.isFighting;
+          self.group.visible = true;
+          liveCount++;
+        }
+        continue;
+      }
+
+      // Phase P4: Collapse far non-combatant NPCs into cheap visibility-culled state (zero feeler rays/rig anims)
+      if (useDistanceSleep && !self.isFightingBack && !self.isDowned) {
+        const dx = self.position.x - focusX;
+        const dz = self.position.z - focusZ;
+        const dSq = dx * dx + dz * dz;
+        const limitSq = self.group.visible ? sleepSq : wakeSq;
+        if (dSq > limitSq) {
+          self.group.visible = false;
+          continue;
+        }
+        self.group.visible = true;
+      } else if (!self.group.visible) {
+        self.group.visible = true;
+      }
+      liveCount++;
+
       this._obstacles.length = 0;
       if (playerPos) {
         this._obstacles.push({ x: playerPos.x, z: playerPos.z, radius: 0.36, kind: 'player' });
@@ -1909,7 +1967,54 @@ export class WalkingNPCManager {
         this._obstacles.push({ x: other.position.x, z: other.position.z, radius: other.radius, kind: 'npc' });
       }
 
-      self.update(dt, groundHeightFn, this._obstacles, staticColliders, cameraPos, playerPos, this.onNpcMeleeHit ?? undefined);
+      const npcCols = colliderQuery
+        ? colliderQuery(self.position.x, self.position.z, 4.5)
+        : staticColliders;
+      self.update(dt, groundHeightFn, this._obstacles, npcCols, cameraPos, playerPos, this.onNpcMeleeHit ?? undefined);
+    }
+    this.activeAgentCount = liveCount;
+  }
+
+  /**
+   * Phase P5 (Host): Returns compact quantized tuples ONLY for NPCs within `radius` metres of the guest.
+   */
+  public getNpcNetTuples(nearX: number, nearZ: number, radius: number = 128): NpcNetTuple[] {
+    const out: NpcNetTuple[] = [];
+    const rSq = radius * radius;
+    for (let i = 0; i < this.npcs.length; i++) {
+      const npc = this.npcs[i];
+      const dx = npc.position.x - nearX;
+      const dz = npc.position.z - nearZ;
+      if (dx * dx + dz * dz > rSq) continue;
+      out.push(
+        encodeNpcTuple(
+          npc.config.id,
+          npc.position.x,
+          npc.position.z,
+          npc.group.rotation.y,
+          npc.isDowned,
+          npc.isFightingBack
+        )
+      );
+    }
+    return out;
+  }
+
+  /**
+   * Phase P5 (Guest): Queues decoded host-authoritative NPC targets for smooth interpolation.
+   */
+  public applyRemoteNpcSync(entries: NpcNetTuple[]): void {
+    this.isRemoteControlled = true;
+    for (let i = 0; i < entries.length; i++) {
+      const d = decodeNpcTuple(entries[i]);
+      this.remoteTargets.set(d.id, d);
+    }
+  }
+
+  public setRemoteControlled(enabled: boolean): void {
+    this.isRemoteControlled = enabled;
+    if (!enabled) {
+      this.remoteTargets.clear();
     }
   }
 }

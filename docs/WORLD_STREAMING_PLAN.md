@@ -130,13 +130,13 @@ key) drawing cell borders and each cell's state colour so streaming is visible w
 | Phase | Work | Win |
 |---|---|---|
 | P0 (done) | Pooled lights, scene prewarm, auto-quality, camera drag fix | Removed chunk-crossing hitches |
-| P1 | `CellManager` + `WorldCell` interface + debug overlay; wrap existing buildings (no behaviour change) | One place for all streaming math |
-| P2 | Per-cell collider lists + `SpatialHash`; cars/player/NPC queries use it | Collision cost flat as world grows |
-| P3 | Lazy `load()`/`unload()` with time-sliced queue + `AssetCache` + dispose | Startup and RAM drop; unlimited buildings |
-| P4 | NPC record/agent split + per-cell spawners + shared schedule seed | Hundreds of NPCs at ~constant cost |
-| P5 | Co-op interest management + per-cell snapshots + host-sim NPC sync | Co-op cost independent of world size |
-| P6 | Binary quantized netcode, render delay + dead-reckoning, TURN | Smooth, low-latency on bad networks |
-| P7 | Instancing/merging pass + proxy LODs for ring 2 | Draw calls stay flat |
+| P1 (done) | `CellManager` + `WorldCell` interface + debug overlay; wrap existing buildings (no behaviour change) | One place for all streaming math |
+| P2 (done) | Per-cell collider lists + `SpatialHash`; cars/player/NPC queries use it | Collision cost flat as world grows |
+| P3 (done) | Lazy `load()`/`unload()` with time-sliced queue + `AssetCache` + dispose | Startup and RAM drop; unlimited buildings |
+| P4 (done) | NPC record/agent split + per-cell spawners + shared schedule seed | Hundreds of NPCs at ~constant cost |
+| P5 (done) | Co-op interest management + per-cell snapshots + host-sim NPC sync | Co-op cost independent of world size |
+| P6 (done) | Binary quantized netcode, render delay + dead-reckoning, TURN | Smooth, low-latency on bad networks |
+| P7 (done) | Instancing/merging pass + proxy LODs for ring 2 | Draw calls stay flat |
 
 ## 9. Budgets to enforce (add as asserts / debug HUD)
 
