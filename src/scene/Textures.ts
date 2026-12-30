@@ -1916,6 +1916,548 @@ export class Textures {
   }
 
   /**
+   * Warm wooden park & stall-plot signage for the Harbor Green pocket park strip.
+   */
+  public static createParkSignTexture(title: string, subtitle: string): THREE.CanvasTexture | null {
+    return this.makeCanvas(`park_sign_${title}`, 384, 128, (ctx, w, h) => {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#14532D');
+      grad.addColorStop(1, '#166534');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = '#FEF3C7';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(8, 8, w - 16, h - 16);
+
+      ctx.fillStyle = '#FEF9C3';
+      ctx.font = '900 34px "Georgia", serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(title, w / 2, 58);
+
+      ctx.fillStyle = '#BBF7D0';
+      ctx.font = 'bold 20px "Segoe UI", sans-serif';
+      ctx.fillText(subtitle, w / 2, 94);
+    }, 1, 1);
+  }
+
+  /**
+   * High-detail procedural crushed granite/basalt railway ballast gravel
+   * with subtle center-track oil/iron-rust darkening band along U = 0.5.
+   */
+  public static createRailBallastTexture(rx: number = 1, ry: number = 1): THREE.CanvasTexture | null {
+    return this.makeCanvas('rail_ballast_pbr', 512, 512, (ctx, w, h) => {
+      ctx.fillStyle = '#5c5852';
+      ctx.fillRect(0, 0, w, h);
+
+      // Deterministic pseudo-random helper for crisp repeatable ballast stones
+      let seed = 13379;
+      const rnd = () => {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      };
+
+      const palette = ['#7b766d', '#68635b', '#8d877e', '#4d4a45', '#9c968b', '#57534d', '#6e655c'];
+      // Dense angular crushed aggregate chips (wrapped cleanly across edges)
+      for (let i = 0; i < 3600; i++) {
+        const x = rnd() * w;
+        const y = rnd() * h;
+        const rad = 2.6 + rnd() * 5.8;
+        const sides = 5 + (i % 3);
+        const rot = rnd() * Math.PI * 2;
+        const col = palette[Math.floor(rnd() * palette.length)];
+        const shade = Math.floor((rnd() - 0.5) * 28);
+
+        const drawStone = (ox: number, oy: number) => {
+          ctx.beginPath();
+          for (let s = 0; s < sides; s++) {
+            const a = rot + (s / sides) * Math.PI * 2 + (rnd() - 0.5) * 0.35;
+            const r = rad * (0.68 + rnd() * 0.42);
+            const px = ox + Math.cos(a) * r;
+            const py = oy + Math.sin(a) * r;
+            if (s === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          // Tiny interstitial shadow offset
+          ctx.fillStyle = 'rgba(20, 18, 15, 0.52)';
+          ctx.save();
+          ctx.translate(1.2, 1.4);
+          ctx.fill();
+          ctx.restore();
+
+          ctx.fillStyle = col;
+          ctx.fill();
+          // Crisp bright upper facet highlight
+          if (shade > 0) {
+            ctx.fillStyle = `rgba(240, 235, 224, ${Math.min(0.24, shade / 100)})`;
+            ctx.fill();
+          } else {
+            ctx.fillStyle = `rgba(18, 16, 14, ${Math.min(0.28, -shade / 90)})`;
+            ctx.fill();
+          }
+        };
+
+        drawStone(x, y);
+        if (x < 10) drawStone(x + w, y);
+        if (x > w - 10) drawStone(x - w, y);
+        if (y < 10) drawStone(x, y + h);
+        if (y > h - 10) drawStone(x, y - h);
+      }
+
+      // Subtle rust/oil trackbed wear band down the center between rails
+      const centerGrad = ctx.createLinearGradient(0, 0, w, 0);
+      centerGrad.addColorStop(0.0, 'rgba(30, 28, 25, 0.28)');
+      centerGrad.addColorStop(0.18, 'rgba(0, 0, 0, 0.0)');
+      centerGrad.addColorStop(0.36, 'rgba(92, 54, 30, 0.20)');
+      centerGrad.addColorStop(0.50, 'rgba(42, 30, 22, 0.24)');
+      centerGrad.addColorStop(0.64, 'rgba(92, 54, 30, 0.20)');
+      centerGrad.addColorStop(0.82, 'rgba(0, 0, 0, 0.0)');
+      centerGrad.addColorStop(1.0, 'rgba(30, 28, 25, 0.28)');
+      ctx.fillStyle = centerGrad;
+      ctx.fillRect(0, 0, w, h);
+    }, rx, ry);
+  }
+
+  /**
+   * Weathered creosote-treated oak railway sleeper (tie) with horizontal wood grain,
+   * end checking splits, and dark iron tie-plate stains under both rails.
+   */
+  public static createRailSleeperTexture(rx: number = 1, ry: number = 1): THREE.CanvasTexture | null {
+    return this.makeCanvas('rail_sleeper_pbr', 512, 128, (ctx, w, h) => {
+      const base = ctx.createLinearGradient(0, 0, 0, h);
+      base.addColorStop(0, '#4f3a29');
+      base.addColorStop(0.5, '#5d4430');
+      base.addColorStop(1, '#3f2e20');
+      ctx.fillStyle = base;
+      ctx.fillRect(0, 0, w, h);
+
+      // Horizontal fibrous wood grain streaks
+      for (let i = 0; i < 140; i++) {
+        const y = (i / 140) * h;
+        const dark = i % 3 === 0;
+        ctx.strokeStyle = dark ? 'rgba(24, 16, 10, 0.42)' : 'rgba(138, 108, 78, 0.16)';
+        ctx.lineWidth = 0.8 + (i % 4) * 0.6;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        for (let x = 0; x <= w; x += 32) {
+          ctx.lineTo(x, y + Math.sin(x * 0.02 + i * 0.9) * 2.2);
+        }
+        ctx.stroke();
+      }
+
+      // Natural end-grain splits / checks at both ends
+      ctx.strokeStyle = 'rgba(18, 12, 8, 0.65)';
+      for (const side of [0, 1]) {
+        for (let k = 0; k < 5; k++) {
+          const y0 = 18 + k * 23;
+          const len = 36 + (k % 3) * 22;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(side === 0 ? 0 : w, y0);
+          ctx.lineTo(side === 0 ? len : w - len, y0 + (k % 2 === 0 ? 2 : -2));
+          ctx.stroke();
+        }
+      }
+
+      // Dark oil & rust staining under both standard-gauge rail seats (u ≈ 0.19 & 0.81)
+      for (const cx of [w * 0.19, w * 0.81]) {
+        const stain = ctx.createRadialGradient(cx, h * 0.5, 6, cx, h * 0.5, 42);
+        stain.addColorStop(0, 'rgba(28, 18, 12, 0.65)');
+        stain.addColorStop(0.55, 'rgba(84, 42, 22, 0.35)');
+        stain.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = stain;
+        ctx.fillRect(cx - 46, 0, 92, h);
+      }
+    }, rx, ry);
+  }
+
+  /**
+   * Dual-zone railway steel rail texture: oxidized iron-rust web/foot edges
+   * flanking a bright brushed running crown along the top center band.
+   */
+  public static createRailSteelTexture(rx: number = 1, ry: number = 1): THREE.CanvasTexture | null {
+    return this.makeCanvas('rail_steel_pbr', 256, 256, (ctx, w, h) => {
+      const g = ctx.createLinearGradient(0, 0, w, 0);
+      g.addColorStop(0.0, '#4a3022');
+      g.addColorStop(0.24, '#5e3d2b');
+      g.addColorStop(0.36, '#707782');
+      g.addColorStop(0.45, '#e2e8f0');
+      g.addColorStop(0.55, '#f1f5f9');
+      g.addColorStop(0.64, '#707782');
+      g.addColorStop(0.76, '#5e3d2b');
+      g.addColorStop(1.0, '#4a3022');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+
+      // Longitudinal wheel-polish brushing streaks on top head + flaky rust specks on web
+      for (let i = 0; i < 180; i++) {
+        const x = (i * 47) % w;
+        const y = (i * 73) % h;
+        const len = 18 + (i % 5) * 14;
+        if (x > w * 0.35 && x < w * 0.65) {
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.18)' : 'rgba(100,116,139,0.16)';
+          ctx.fillRect(x, y, 1.5, len);
+        } else {
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(124, 58, 28, 0.25)' : 'rgba(38, 24, 18, 0.22)';
+          ctx.fillRect(x, y, 4 + (i % 4), 4 + (i % 3));
+        }
+      }
+    }, rx, ry);
+  }
+
+  /**
+   * Interlocking ribbed rubber/asphalt level-crossing deck mat with joint seams,
+   * lane edge stripes, double yellow centerline, and yellow hazard edge dashes.
+   */
+  public static createCrossingDeckTexture(rx: number = 1, ry: number = 1): THREE.CanvasTexture | null {
+    return this.makeCanvas('rail_xing_deck_pbr', 512, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#313740';
+      ctx.fillRect(0, 0, w, h);
+
+      // Gritty asphalt/neoprene grain
+      for (let i = 0; i < 4200; i++) {
+        const x = (i * 197 + (i % 13) * 17) % w;
+        const y = (i * 131 + (i % 11) * 19) % h;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.09)';
+        ctx.fillRect(x, y, 2, 2);
+      }
+
+      // Subtle molded rubber pad panel ribs running parallel to track (horizontal X)
+      for (let y = 0; y < h; y += 16) {
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.fillRect(0, y, w, 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.035)';
+        ctx.fillRect(0, y + 2, w, 2);
+      }
+
+      // Vertical interlocking pad seams
+      for (let x = 64; x < w; x += 64) {
+        ctx.fillStyle = 'rgba(15, 20, 26, 0.55)';
+        ctx.fillRect(x, 0, 3, h);
+      }
+
+      // Worn tire-track sheen down both traffic lanes
+      for (const tx of [w * 0.22, w * 0.34, w * 0.66, w * 0.78]) {
+        const tg = ctx.createLinearGradient(tx - 18, 0, tx + 18, 0);
+        tg.addColorStop(0, 'rgba(0,0,0,0)');
+        tg.addColorStop(0.5, 'rgba(16,18,22,0.22)');
+        tg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = tg;
+        ctx.fillRect(tx - 18, 0, 36, h);
+      }
+
+      // Crisp white outer road-shoulder lines
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
+      ctx.fillRect(18, 0, 10, h);
+      ctx.fillRect(w - 28, 0, 10, h);
+
+      // Double yellow centerline matching city streets
+      ctx.fillStyle = '#EAB308';
+      ctx.fillRect(w * 0.5 - 11, 0, 7, h);
+      ctx.fillRect(w * 0.5 + 4, 0, 7, h);
+
+      // Bold black/yellow chevron hazard warning trim across both deck lips
+      for (const bandY of [0, h - 18]) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, bandY, w, 18);
+        ctx.clip();
+        ctx.fillStyle = '#FACC15';
+        ctx.fillRect(0, bandY, w, 18);
+        ctx.fillStyle = '#1E293B';
+        for (let sx = -24; sx < w + 24; sx += 36) {
+          ctx.beginPath();
+          ctx.moveTo(sx, bandY + 18);
+          ctx.lineTo(sx + 18, bandY + 18);
+          ctx.lineTo(sx + 30, bandY);
+          ctx.lineTo(sx + 12, bandY);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }, rx, ry);
+  }
+
+  /**
+   * Sloped asphalt approach ramp leading onto a railroad level crossing,
+   * painted with double yellow centerline, white edge lines, STOP bar, and R X R warning stencil.
+   */
+  public static createCrossingRampTexture(rx: number = 1, ry: number = 1): THREE.CanvasTexture | null {
+    return this.makeCanvas('rail_xing_ramp_pbr', 512, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#333b46';
+      ctx.fillRect(0, 0, w, h);
+
+      // Fine asphalt aggregate speckles
+      for (let i = 0; i < 4500; i++) {
+        const x = (i * 179 + (i % 17) * 13) % w;
+        const y = (i * 149 + (i % 13) * 11) % h;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.085)';
+        ctx.fillRect(x, y, 2, 2);
+      }
+
+      // White outer shoulder lines
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
+      ctx.fillRect(18, 0, 10, h);
+      ctx.fillRect(w - 28, 0, 10, h);
+
+      // Double yellow centerline
+      ctx.fillStyle = '#EAB308';
+      ctx.fillRect(w * 0.5 - 11, 0, 7, h);
+      ctx.fillRect(w * 0.5 + 4, 0, 7, h);
+
+      // Crisp white STOP bar near track edge (top of ramp, v = 0.08)
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+      ctx.fillRect(w * 0.5 + 16, 18, w * 0.41, 18);
+
+      // Authentic painted "R X R" warning stencil in the approaching right-hand lane
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.82)';
+      ctx.lineWidth = 10;
+      const cx = w * 0.72;
+      const cy = h * 0.56;
+      ctx.beginPath();
+      ctx.moveTo(cx - 48, cy - 42);
+      ctx.lineTo(cx + 48, cy + 42);
+      ctx.moveTo(cx + 48, cy - 42);
+      ctx.lineTo(cx - 48, cy + 42);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.86)';
+      ctx.font = '900 44px "Arial Black", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('R', cx - 56, cy);
+      ctx.fillText('R', cx + 56, cy);
+    }, rx, ry);
+  }
+
+  /**
+   * Retroreflective black-bordered Railroad Crossing X-buck sign blade texture.
+   */
+  public static createCrossbuckTexture(label: string): THREE.CanvasTexture | null {
+    return this.makeCanvas(`crossbuck_${label}`, 512, 96, (ctx, w, h) => {
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(5, 5, w - 10, h - 10);
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '900 46px "Arial Black", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, w / 2, h / 2 + 2);
+    }, 1, 1);
+  }
+
+  /**
+   * Brushed metallic commuter-train livery ("SILVERPINE EXPRESS"):
+   * fluted stainless panels, deep navy skirt, amber-gold cheatline stripe, rivets & subtle weathering.
+   */
+  public static createTrainLiveryTexture(carLabel: string = '01'): THREE.CanvasTexture | null {
+    return this.makeCanvas(`train_livery_${carLabel}`, 1024, 512, (ctx, w, h) => {
+      // Upper pearlescent brushed aluminum body
+      const bodyGrad = ctx.createLinearGradient(0, 0, 0, h);
+      bodyGrad.addColorStop(0.0, '#cbd5e1');
+      bodyGrad.addColorStop(0.18, '#e2e8f0');
+      bodyGrad.addColorStop(0.55, '#f1f5f9');
+      bodyGrad.addColorStop(0.68, '#1e3a5f');
+      bodyGrad.addColorStop(1.0, '#0f1f36');
+      ctx.fillStyle = bodyGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Horizontal brushed aluminum grain
+      for (let i = 0; i < 420; i++) {
+        const y = (i / 420) * h;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.045)';
+        ctx.fillRect(0, y, w, 1);
+      }
+
+      // Stainless side corrugation flutes along lower mid-body
+      for (let fy = Math.floor(h * 0.56); fy < Math.floor(h * 0.65); fy += 8) {
+        ctx.fillStyle = 'rgba(255,255,255,0.22)';
+        ctx.fillRect(0, fy, w, 2);
+        ctx.fillStyle = 'rgba(15,23,42,0.22)';
+        ctx.fillRect(0, fy + 2, w, 2);
+      }
+
+      // Dark tinted window belt background band
+      ctx.fillStyle = '#0c1626';
+      ctx.fillRect(0, h * 0.22, w, h * 0.27);
+
+      // Signature Silverpine Express livery cheatlines (amber-gold + cyan accent)
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(0, h * 0.505, w, h * 0.032);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(0, h * 0.542, w, h * 0.015);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(0, h * 0.89, w, h * 0.018);
+
+      // Crisp vertical welded panel seams & tiny rivet lines
+      for (let sx = 64; sx < w; sx += 128) {
+        ctx.fillStyle = 'rgba(15,23,42,0.22)';
+        ctx.fillRect(sx, 0, 2, h);
+        ctx.fillStyle = 'rgba(255,255,255,0.18)';
+        ctx.fillRect(sx + 2, 0, 1, h);
+      }
+
+      // Subtle underbody track-dust weathering at very bottom skirt
+      const dirt = ctx.createLinearGradient(0, h * 0.85, 0, h);
+      dirt.addColorStop(0, 'rgba(30,24,20,0)');
+      dirt.addColorStop(1, 'rgba(38,28,22,0.45)');
+      ctx.fillStyle = dirt;
+      ctx.fillRect(0, h * 0.85, w, h * 0.15);
+
+      // Express emblem text & car number
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '900 28px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('SILVERPINE EXPRESS', w * 0.5, h * 0.72);
+      ctx.fillStyle = '#fcd34d';
+      ctx.font = '700 18px "Segoe UI", sans-serif';
+      ctx.fillText(`LOOP LINE • CAR ${carLabel}`, w * 0.5, h * 0.79);
+    }, 1, 1);
+  }
+
+  /**
+   * Corrugated aluminum train roof with subtle soot streaks & longitudinal rain gutters.
+   */
+  public static createTrainRoofTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('train_roof_pbr', 512, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(0, 0, w, h);
+      for (let y = 0; y < h; y += 12) {
+        ctx.fillStyle = 'rgba(241,245,249,0.22)';
+        ctx.fillRect(0, y, w, 4);
+        ctx.fillStyle = 'rgba(15,23,42,0.28)';
+        ctx.fillRect(0, y + 4, w, 4);
+      }
+      for (let x = 0; x < w; x += 64) {
+        ctx.fillStyle = 'rgba(15,23,42,0.24)';
+        ctx.fillRect(x, 0, 2, h);
+      }
+      const soot = ctx.createLinearGradient(0, 0, 0, h);
+      soot.addColorStop(0, 'rgba(15,23,42,0.25)');
+      soot.addColorStop(0.5, 'rgba(30,26,24,0.18)');
+      soot.addColorStop(1, 'rgba(15,23,42,0.25)');
+      ctx.fillStyle = soot;
+      ctx.fillRect(0, 0, w, h);
+    }, 1, 1);
+  }
+
+  /**
+   * Glowing amber dot-matrix LED destination board displayed on the lead/rear cab brow.
+   */
+  public static createTrainDestinationTexture(lineText: string = 'LOOP EXPRESS'): THREE.CanvasTexture | null {
+    return this.makeCanvas(`train_led_${lineText}`, 512, 96, (ctx, w, h) => {
+      ctx.fillStyle = '#070b12';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(3, 3, w - 6, h - 6);
+      ctx.fillStyle = '#fbbf24';
+      ctx.shadowColor = '#f59e0b';
+      ctx.shadowBlur = 12;
+      ctx.font = '900 40px "Consolas", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(lineText, w / 2, h / 2 + 2);
+      ctx.shadowBlur = 0;
+      // Subtle LED dot grid mask
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      for (let x = 0; x < w; x += 6) ctx.fillRect(x, 0, 1, h);
+      for (let y = 0; y < h; y += 6) ctx.fillRect(0, y, w, 1);
+    }, 1, 1);
+  }
+
+  /**
+   * Brushed stainless double-plug train door panel with safety edge stripes & status light.
+   */
+  public static createTrainDoorTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('train_door_pbr', 256, 512, (ctx, w, h) => {
+      const g = ctx.createLinearGradient(0, 0, w, 0);
+      g.addColorStop(0, '#94a3b8');
+      g.addColorStop(0.5, '#cbd5e1');
+      g.addColorStop(1, '#94a3b8');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+
+      // Lower navy skirt continuation
+      ctx.fillStyle = '#1e3a5f';
+      ctx.fillRect(0, h * 0.68, w, h * 0.32);
+
+      // Amber hazard cheatline matching body
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(0, h * 0.54, w, h * 0.032);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(0, h * 0.58, w, h * 0.016);
+
+      // Dark center rubber weatherstrip seal
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(w * 0.5 - 6, 0, 12, h);
+
+      // Yellow safety edge border stripes
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(8, 12, 8, h - 24);
+      ctx.fillRect(w - 16, 12, 8, h - 24);
+
+      // Dark upper rounded door window frames
+      for (const wx of [w * 0.24, w * 0.76]) {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(wx - 40, h * 0.14, 80, h * 0.29);
+        ctx.fillStyle = '#38bdf8';
+        ctx.globalAlpha = 0.26;
+        ctx.fillRect(wx - 32, h * 0.16, 64, h * 0.25);
+        ctx.globalAlpha = 1.0;
+      }
+
+      // Green open-door button circle
+      ctx.fillStyle = '#22c55e';
+      ctx.beginPath();
+      ctx.arc(w * 0.5 - 26, h * 0.56, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(w * 0.5 + 26, h * 0.56, 11, 0, Math.PI * 2);
+      ctx.fill();
+    }, 1, 1);
+  }
+
+  /**
+   * Radial machined steel railway wheel face with lathe turn lines and brake-disc bolts.
+   */
+  public static createTrainWheelTexture(): THREE.CanvasTexture | null {
+    return this.makeCanvas('train_wheel_pbr', 256, 256, (ctx, w, h) => {
+      const cx = w / 2;
+      const cy = h / 2;
+      const rg = ctx.createRadialGradient(cx, cy, 10, cx, cy, w * 0.5);
+      rg.addColorStop(0.0, '#1e293b');
+      rg.addColorStop(0.22, '#475569');
+      rg.addColorStop(0.32, '#2d241f');
+      rg.addColorStop(0.74, '#3f3530');
+      rg.addColorStop(0.84, '#94a3b8');
+      rg.addColorStop(1.0, '#e2e8f0');
+      ctx.fillStyle = rg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Brake disc cooling bolts
+      ctx.fillStyle = '#cbd5e1';
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(a) * 62, cy + Math.sin(a) * 62, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = 2;
+      for (const r of [38, 52, 76, 98]) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }, 1, 1);
+  }
+
+  /**
    * Natural human skin micro-texture (subtle pores, warm undertone variation, optional light jaw stubble).
    */
   public static createSkinTexture(baseHex: string = '#E2B48D', hasStubble: boolean = false): THREE.CanvasTexture | null {

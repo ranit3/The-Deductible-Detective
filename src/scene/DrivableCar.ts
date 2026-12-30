@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BoundingBox2D } from './PlayerCharacter';
 import { WORLD_BOUNDS } from './MountainOffroad';
 import { Textures } from './Textures';
+import { createHeadlightBeamMaterial } from './vehicles/HeadlightBeamShader';
 import type { VehicleNetState } from '../logic/multiplayerTypes';
 import { SnapshotBuffer } from '../network/SnapshotBuffer';
 
@@ -520,6 +521,15 @@ export class DrivableCar {
   };
   private popupHeadlights: { obj: THREE.Object3D; baseRotX: number; liftAngle: number }[] = [];
   private headlightBeams: THREE.Mesh[] = [];
+  private static ambientBeamVisibility: number = 0.0;
+  private static sharedBeamMat: THREE.ShaderMaterial | null = null;
+
+  public static setAmbientBeamVisibility(visibility: number): void {
+    DrivableCar.ambientBeamVisibility = Math.max(0, Math.min(1, visibility));
+    if (DrivableCar.sharedBeamMat) {
+      DrivableCar.sharedBeamMat.uniforms.uVisibility.value = DrivableCar.ambientBeamVisibility;
+    }
+  }
   private taillights: Record<HeadlightSide, { mesh: THREE.Mesh | null; mat: THREE.MeshStandardMaterial | null }> = {
     left: { mesh: null, mat: null },
     right: { mesh: null, mat: null }
@@ -737,16 +747,18 @@ export class DrivableCar {
   }
 
   private buildHeadlightBeams() {
-    const beamMat = new THREE.MeshBasicMaterial({
-      color: 0xFEF9C3,
-      transparent: true,
-      opacity: 0.11,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide
-    });
-    const beamLen = 4.6;
-    const beamGeo = new THREE.ConeGeometry(0.58, beamLen, 14, 1, true);
+    if (!DrivableCar.sharedBeamMat) {
+      DrivableCar.sharedBeamMat = createHeadlightBeamMaterial({
+        color: 0xfef3c7,
+        maxOpacity: 0.15,
+        edgePower: 2.7,
+        falloffPower: 2.3
+      });
+      DrivableCar.sharedBeamMat.uniforms.uVisibility.value = DrivableCar.ambientBeamVisibility;
+    }
+    const beamMat = DrivableCar.sharedBeamMat;
+    const beamLen = 4.8;
+    const beamGeo = new THREE.ConeGeometry(0.62, beamLen, 18, 1, true);
     beamGeo.translate(0, -beamLen * 0.5, 0);
     beamGeo.rotateX(-Math.PI / 2);
 
@@ -768,6 +780,21 @@ export class DrivableCar {
       slot.mesh.add(beam);
       this.headlightBeams.push(beam);
     });
+  }
+
+  private syncAllHeadlightBeamsForVisibility() {
+    const hasPopup = this.popupHeadlights.length > 0;
+    const beamActive = this.headlightsOn && (!hasPopup || this.headlightPopProgress > 0.55);
+    (['left', 'right'] as HeadlightSide[]).forEach((side, idx) => {
+      const beam = this.headlightBeams[idx];
+      if (beam) {
+        beam.visible = beamActive && this.headlights[side].state < 2 && DrivableCar.ambientBeamVisibility > 0.004;
+      }
+    });
+  }
+
+  public syncHeadlightVisibility(): void {
+    this.syncAllHeadlightBeamsForVisibility();
   }
 
   public hasPopupHeadlights(): boolean {
@@ -809,7 +836,9 @@ export class DrivableCar {
       }
       const beam = this.headlightBeams[idx];
       if (beam) {
-        beam.visible = beamActive && slot.state < 2;
+        // In clear daylight (ambientBeamVisibility === 0) hide volumetric rays completely;
+        // only the illuminated glass lens indicates ON vs OFF!
+        beam.visible = beamActive && slot.state < 2 && DrivableCar.ambientBeamVisibility > 0.004;
       }
     });
   }

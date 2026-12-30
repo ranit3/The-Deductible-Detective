@@ -5,6 +5,7 @@ import { SceneManager } from './scene/SceneManager';
 import { RaycastHitInfo } from './scene/InteractionRaycaster';
 import { DrivableCar } from './scene/DrivableCar';
 import type { HouseInteractTarget, HouseSeat } from './scene/HawthorneHouse';
+import type { TrainBoardInfo, TrainRidePose } from './scene/world/CommuterTrain';
 import { MultiplayerRoom } from './network/MultiplayerRoom';
 import { UIManager } from './ui/UIManager';
 
@@ -38,6 +39,9 @@ class App {
   private activeHouseSeat: HouseSeat | null = null;
   private isNearDealershipDesk: boolean = false;
   private isNearVendingMachine: boolean = false;
+  private currentTrainInfo: TrainBoardInfo | null = null;
+  private isRidingTrain: boolean = false;
+  private currentTrainPose: TrainRidePose | null = null;
   private hoveredClueHit: RaycastHitInfo | null = null;
   private hasEnteredWorld: boolean = false;
 
@@ -341,6 +345,19 @@ class App {
       if (this.isNearVendingMachine === isNear) return;
       this.isNearVendingMachine = isNear;
       this.updateInteractionPrompt();
+    };
+
+    this.sceneManager.onNearTrain = (info, isAboard, pose) => {
+      const changed =
+        this.isRidingTrain !== isAboard ||
+        Boolean(this.currentTrainInfo) !== Boolean(info) ||
+        (info && this.currentTrainInfo && Math.ceil(info.dwellRemaining) !== Math.ceil(this.currentTrainInfo.dwellRemaining)) ||
+        (isAboard && pose && this.currentTrainPose &&
+          (pose.state !== this.currentTrainPose.state || pose.currentStationName !== this.currentTrainPose.currentStationName || pose.nextStationName !== this.currentTrainPose.nextStationName));
+      this.currentTrainInfo = info;
+      this.isRidingTrain = isAboard;
+      this.currentTrainPose = pose;
+      if (changed) this.updateInteractionPrompt();
     };
 
     this.ui.dealershipView.onBuyVehicle = (spec) => {
@@ -693,6 +710,25 @@ class App {
         true,
         `<span class="kbd">E</span> Browse &amp; Buy Vehicles: <strong>Auto Gallery Reception</strong>`
       );
+    } else if (this.isRidingTrain && this.currentTrainPose) {
+      const pose = this.currentTrainPose;
+      if (pose.state === 'dwelling' && pose.currentStationName) {
+        this.ui.showPrompt(
+          true,
+          `<span class="kbd">E</span> Exit at <strong>${pose.currentStationName}</strong> &nbsp;•&nbsp; Departs in ${Math.ceil(pose.dwellRemaining)}s`
+        );
+      } else {
+        this.ui.showPrompt(
+          true,
+          `🚆 <strong>Silverpine Express</strong> • ${Math.round(pose.speed * 3.6)} km/h • Next: <strong>${pose.nextStationName}</strong> &nbsp;•&nbsp; <span class="kbd">V</span> Window View`
+        );
+      }
+    } else if (this.currentTrainInfo) {
+      const info = this.currentTrainInfo;
+      this.ui.showPrompt(
+        true,
+        `<span class="kbd">E</span> Board <strong>Silverpine Express</strong> (${Math.ceil(info.dwellRemaining)}s) • Next: <strong>${info.nextStationName}</strong>`
+      );
     } else if (this.isNearVendingMachine) {
       this.ui.showPrompt(
         true,
@@ -884,6 +920,19 @@ class App {
           this.ui.hideClueCard();
           this.sceneManager.releasePointerLock();
           this.ui.dealershipView.open();
+        } else if (this.isRidingTrain || this.currentTrainInfo) {
+          const res = this.sceneManager.toggleTrainBoarding();
+          if (res?.kind === 'boarded') {
+            this.sound.playPageFlip();
+            this.ui.showToast(`🚆 Boarded Silverpine Express at ${res.stationName}! Next: ${res.nextStationName} • Press [V] for window view.`);
+            this.updateInteractionPrompt();
+          } else if (res?.kind === 'exited') {
+            this.sound.playPageFlip();
+            this.ui.showToast(`🚶 Stepped out at ${res.stationName}.`);
+            this.updateInteractionPrompt();
+          } else if (res?.kind === 'moving') {
+            this.ui.showToast(`🚆 Train is moving — wait for ${res.stationName} stop to exit.`);
+          }
         } else if (this.isNearVendingMachine) {
           const flavor = this.sceneManager.triggerVendingMachine((name) => {
             this.ui.showToast(`✨ Refreshed! Finished ${name}.`);

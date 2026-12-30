@@ -18,8 +18,10 @@ import { DriftEffects } from './vehicles/DriftEffects';
 import { createProceduralNoisePipeline, ProceduralNoisePipeline } from './ProceduralNoisePass';
 import { VolumetricLighting } from './VolumetricLighting';
 import { HDRIPreset, HDRISky } from './HDRISky';
+import { getAmbientBeamVisibility } from './vehicles/HeadlightBeamShader';
 import { LightPool } from './LightPool';
 import { CellDebugOverlay } from './world/CellDebugOverlay';
+import type { TrainBoardInfo, TrainRidePose } from './world/CommuterTrain';
 import {
   worldCoordToCell,
   type DealershipSpawnNetPayload,
@@ -171,6 +173,9 @@ export class SceneManager {
   public onNearHouseAction: ((target: HouseInteractTarget | null, activeSeat: HouseSeat | null) => void) | null = null;
   public onNearDealershipDesk: ((isNear: boolean) => void) | null = null;
   public onNearVendingMachine: ((isNear: boolean) => void) | null = null;
+  public onNearTrain: ((info: TrainBoardInfo | null, isAboard: boolean, pose: TrainRidePose | null) => void) | null = null;
+  public isRidingTrain: boolean = false;
+  private lastTrainHeading: number = 0;
   private vendingDrinkTimeout: number | null = null;
   public activeHouseSeat: HouseSeat | null = null;
   public onDrivingUpdate: ((car: DrivableCar | null, speedKmh: number) => void) | null = null;
@@ -375,15 +380,19 @@ export class SceneManager {
     }
     this.volumetricLighting.setSunConfig(cfg.sunPosition, cfg.sunColor, preset);
     this.noisePipeline?.setColorGradePreset(preset);
+    const beamVis = getAmbientBeamVisibility(preset);
+    DrivableCar.setAmbientBeamVisibility(beamVis);
+    this.environment?.town?.cars?.forEach((c) => c.syncHeadlightVisibility());
+    this.environment?.train?.setAmbientBeamVisibility(beamVis);
   }
 
   private setupLights() {
-    // 1. Hemisphere Light (Bright Sky & Pavement Bounce so shaded sides stay legible)
-    this.hemiLight = new THREE.HemisphereLight(0xEAF5FF, 0x8290A3, 1.05);
+    // 1. Subtle Hemisphere Backup (PMREM Image-Based Lighting drives primary sky & ground ambient!)
+    this.hemiLight = new THREE.HemisphereLight(0xDBEEFF, 0x5C6878, 0.38);
     this.scene.add(this.hemiLight);
 
     // 2. Warm Key Sunlight with Crisp 1024px Texel-Snapped Shadows
-    this.sunLight = new THREE.DirectionalLight(0xFFF9E6, 1.55);
+    this.sunLight = new THREE.DirectionalLight(0xFFF6E0, 2.15);
     this.sunLight.position.set(22, 42, -18);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
@@ -398,8 +407,8 @@ export class SceneManager {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // 3. Sky-Side Fill Light (illuminates shadow-facing sides of vehicles & rider)
-    this.bounceLight = new THREE.DirectionalLight(0xCCE6FF, 0.72);
+    // 3. Soft Shadow-Side Bounce Fill (kept subtle so IBL contrast & metallic reflections pop)
+    this.bounceLight = new THREE.DirectionalLight(0xC2E0FF, 0.22);
     this.bounceLight.position.set(-18, 22, 20);
     this.scene.add(this.bounceLight);
 
@@ -802,6 +811,13 @@ export class SceneManager {
    * textures/geometry upload to the GPU now instead of as hitches when crossing chunk boundaries.
    */
   private prewarmScene(): void {
+    // Apply calibrated PMREM Image-Based Lighting intensity across every loaded world/car/character material
+    // (required for Three.js 0.160.0 where scene.environmentIntensity is ignored).
+    this.sky.applyEnvIntensity();
+    const beamVis = getAmbientBeamVisibility(this.sky.currentPreset);
+    DrivableCar.setAmbientBeamVisibility(beamVis);
+    this.environment.town?.cars?.forEach((c) => c.syncHeadlightVisibility());
+    this.environment.train?.setAmbientBeamVisibility(beamVis);
     const saved: Array<{ o: THREE.Object3D; v: boolean; f: boolean }> = [];
     try {
       this.scene.traverse((o) => {
@@ -1443,12 +1459,26 @@ export class SceneManager {
         }
       }
       this.walkingNPCs.appendColliders(this.combinedPlayerColliders);
-      if (this.activeHouseSeat) {
+      if (this.isRidingTrain) {
+        const pose = this.environment.train.getRidePose();
+        const coachFloorY = pose.position.y - 0.54;
+        this.player.updateMovingSeatAnchor(pose.position, pose.heading, coachFloorY);
         this.player.updateHousePose(delta);
         if (this.onNearCar) this.onNearCar(null);
+        this.onNearTrain?.(null, true, pose);
+      } else if (this.activeHouseSeat) {
+        this.player.updateHousePose(delta);
+        if (this.onNearCar) this.onNearCar(null);
+        this.onNearTrain?.(null, false, null);
       } else {
         this.player.update(delta, this.camera, this.combinedPlayerColliders, true, this.groundHeightFn, cars);
+        this.environment.train.pushOutPlayer(this.player.position);
+        this.player.group.position.copy(this.player.position);
         if (this.onNearCar) this.onNearCar(this.findNearestCar());
+        if (this.onNearTrain) {
+          const info = this.environment.train.getBoardingInfo(this.player.position);
+          this.onNearTrain(info, false, null);
+        }
       }
       if (this.onNearHouseAction) {
         const houseTarget = this.activeHouseSeat
@@ -1484,6 +1514,9 @@ export class SceneManager {
     }
     if (this.activeCar && this.onNearVendingMachine) {
       this.onNearVendingMachine(false);
+    }
+    if (this.activeCar && this.onNearTrain) {
+      this.onNearTrain(null, false, null);
     }
 
     // 3. Dynamic Adaptive Camera & Spatial Chunk/Interior Streaming
@@ -1659,6 +1692,45 @@ export class SceneManager {
 
     // 7. Render
     this.renderFrame(now * 0.001);
+  }
+
+  /**
+   * Boards or exits the Silverpine Express commuter train using [E] when stopped at a station.
+   */
+  public toggleTrainBoarding(): { kind: 'boarded' | 'exited' | 'moving'; stationName: string; nextStationName?: string } | null {
+    if (this.activeCar || this.activeHouseSeat) return null;
+    const train = this.environment.train;
+    if (this.isRidingTrain) {
+      const exited = train.tryExit();
+      if (!exited) {
+        const pose = train.getRidePose();
+        return { kind: 'moving', stationName: pose.nextStationName };
+      }
+      this.isRidingTrain = false;
+      this.player.exitHousePose(exited.position);
+      this.player.isGrounded = true;
+      this.player.verticalVelocity = 0;
+      this.onNearTrain?.(null, false, null);
+      return { kind: 'exited', stationName: exited.stationName };
+    }
+
+    const info = train.getBoardingInfo(this.player.position);
+    if (!info) return null;
+    const pose = train.board();
+    if (!pose) return null;
+    this.isRidingTrain = true;
+    this.lastTrainHeading = pose.heading;
+    this.fppYaw = pose.heading;
+    const coachFloorY = pose.position.y - 0.54;
+    this.player.enterHousePose('sit', pose.position, pose.heading, coachFloorY, 0.44);
+    // Ease TPP camera out slightly so the whole 3-car sculpted train frames gloriously around curves
+    if (!this.isFPP) {
+      this._camOffset.set(-Math.sin(pose.heading) * 14.5, 6.2, -Math.cos(pose.heading) * 14.5);
+      this.orbitControls.target.copy(pose.position).add(new THREE.Vector3(0, 0.8, 0));
+      this.camera.position.copy(this.orbitControls.target).add(this._camOffset);
+    }
+    this.onNearTrain?.(null, true, pose);
+    return { kind: 'boarded', stationName: info.stationName, nextStationName: info.nextStationName };
   }
 
   /**
@@ -2010,6 +2082,19 @@ export class SceneManager {
           car.position.y + headY,
           car.position.z - headX * s + headZ * c
         );
+      } else if (this.isRidingTrain) {
+        const pose = this.environment.train.getRidePose();
+        let dH = pose.heading - this.lastTrainHeading;
+        while (dH > Math.PI) dH -= Math.PI * 2;
+        while (dH < -Math.PI) dH += Math.PI * 2;
+        this.fppYaw += dH;
+        this.lastTrainHeading = pose.heading;
+        // Window-seat eye height inside the illuminated lounge coach
+        this.camera.position.set(
+          pose.position.x,
+          pose.position.y + 0.58,
+          pose.position.z
+        );
       } else if (this.activeHouseSeat) {
         const s = this.activeHouseSeat;
         const eyeY = s.kind === 'sleep' ? s.seatHeight + 0.24 : s.seatHeight + 0.62;
@@ -2033,6 +2118,29 @@ export class SceneManager {
     }
 
     // --- GTA-STYLE THIRD-PERSON FREE-ORBIT CAMERA (TPP) ---
+    if (this.isRidingTrain) {
+      const pose = this.environment.train.getRidePose();
+      this._camTargetGoal.copy(pose.position).add(new THREE.Vector3(0, 0.75, 0));
+      this._camPrevTarget.copy(this.orbitControls.target);
+      this.orbitControls.target.x = this._camTargetGoal.x;
+      this.orbitControls.target.z = this._camTargetGoal.z;
+      this.orbitControls.target.y += (this._camTargetGoal.y - this.orbitControls.target.y) * Math.min(1.0, 10.0 * delta);
+      this._camDeltaTarget.copy(this.orbitControls.target).sub(this._camPrevTarget);
+      this.camera.position.add(this._camDeltaTarget);
+
+      let dH = pose.heading - this.lastTrainHeading;
+      while (dH > Math.PI) dH -= Math.PI * 2;
+      while (dH < -Math.PI) dH += Math.PI * 2;
+      if (Math.abs(dH) > 1e-5) {
+        this._camOffset.copy(this.camera.position).sub(this.orbitControls.target);
+        this._camOffset.applyAxisAngle(this.upAxis, dH);
+        this.camera.position.copy(this.orbitControls.target).add(this._camOffset);
+      }
+      this.lastTrainHeading = pose.heading;
+      this.orbitControls.update();
+      return;
+    }
+
     if (this.activeCar) {
       const car = this.activeCar;
       const carDist = this.camera.position.distanceTo(this.orbitControls.target);

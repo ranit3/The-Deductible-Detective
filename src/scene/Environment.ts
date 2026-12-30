@@ -11,6 +11,8 @@ import { registerWorldCells } from './world/worldMap';
 import { SpatialHash } from './world/SpatialHash';
 import { NpcScheduler } from './world/NpcScheduler';
 import { RailNetwork } from './world/RailNetwork';
+import { CommuterTrain } from './world/CommuterTrain';
+import { FoliageScatter } from './world/FoliageScatter';
 
 /**
  * LAYER 2: STEP 3 & STEP 7 - TEXTURED BAKER'S INCIDENT DIORAMA
@@ -28,6 +30,8 @@ export class Environment {
   public town: TownEnvironment;
   public mountain: MountainOffroad;
   public readonly railNetwork: RailNetwork;
+  public readonly train: CommuterTrain;
+  public readonly foliage: FoliageScatter;
   public readonly cellManager: CellManager;
   public readonly colliderHash = new SpatialHash<BoundingBox2D>(8);
   public readonly npcScheduler = new NpcScheduler({ maxLiveAgents: 40 });
@@ -44,8 +48,12 @@ export class Environment {
     this.colliders.push(...this.mountain.colliders);
     // Scenic low-elevation railway loop connecting Auto Gallery Showroom, Pinecrest Foothills & Silverpine Pond
     this.railNetwork = new RailNetwork(this.scene, (x, z, curY) => this.mountain.getGroundHeight(x, z, curY));
+    // Procedurally modeled & mapped 3-car Silverpine Express commuter train looping autonomously
+    this.train = new CommuterTrain(this.scene, this.railNetwork);
     // Grade open-air rail cuttings & carve hollow tunnel portal mouths directly in terrain chunks
     this.mountain.applyRailGradingAndTunnels(this.railNetwork);
+    // Spatially-chunked GPU-instanced meadow grass, wildflowers, shrubs & fieldstones
+    this.foliage = new FoliageScatter(this.scene, this.town, this.mountain, this.railNetwork);
     // Phase P2: Index all static/mutable world colliders in an 8 m SpatialHash for O(1) queries
     this.colliderHash.insertAll(this.colliders);
     this.cellManager = new CellManager(this.scene, {
@@ -187,6 +195,17 @@ export class Environment {
       return Math.max(0.03, this.mountain.getGroundHeight(x, z, currentY));
     }
 
+    // 5b. Elevated Railway Station Platforms, End Ramps, Front Staircases & Level Crossings
+    //     Checked BEFORE town road boxes so approaching roads never drop players underneath stairs or crossing decks!
+    const stationH = this.railNetwork?.getStationSurfaceHeight(x, z);
+    if (stationH !== null && stationH !== undefined) {
+      return stationH;
+    }
+    const crossingH = this.railNetwork?.getLevelCrossingSurfaceHeight(x, z);
+    if (crossingH !== null && crossingH !== undefined) {
+      return crossingH;
+    }
+
     // 6. Town Roadway Network (4-lane boulevards, 2-lane streets, curved corners & sidewalks)
     const townH = this.town?.getGroundHeight(x, z);
     if (townH !== null && townH !== undefined) {
@@ -219,6 +238,8 @@ export class Environment {
   public update(elapsedSeconds: number, delta: number, focusPos?: THREE.Vector3, frustum?: THREE.Frustum): void {
     this.mountain.update(elapsedSeconds, delta, focusPos);
     this.town?.cafe?.update(elapsedSeconds, delta);
+    this.train.update(delta);
+    this.foliage.update(elapsedSeconds);
 
     if (focusPos) {
       // Phase P1–P3: Centralised streaming state machine (hysteresis + look-ahead + lazy queue)

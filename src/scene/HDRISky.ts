@@ -25,49 +25,49 @@ const PRESET_CONFIGS: Record<HDRIPreset, HDRILightingConfig> = {
     preset: 'day',
     label: '☀️ CLEAR DAY',
     sunPosition: new THREE.Vector3(22, 42, -18),
-    sunColor: 0xfff8e6,
-    sunIntensity: 1.55,
-    hemiSkyColor: 0xe6f3ff,
-    hemiGroundColor: 0x7e8c9e,
-    hemiIntensity: 1.05,
-    bounceColor: 0xcce6ff,
-    bounceIntensity: 0.72,
+    sunColor: 0xfff6e0,
+    sunIntensity: 2.15,
+    hemiSkyColor: 0xdbeeff,
+    hemiGroundColor: 0x5c6878,
+    hemiIntensity: 0.38,
+    bounceColor: 0xc2e0ff,
+    bounceIntensity: 0.22,
     fogColor: 0xcbe9fc,
     fogDensity: 0.0036,
-    exposure: 1.02,
-    envIntensity: 1.05
+    exposure: 0.98,
+    envIntensity: 1.35
   },
   golden: {
     preset: 'golden',
     label: '🌅 GOLDEN HOUR',
     sunPosition: new THREE.Vector3(46, 11.5, -24),
-    sunColor: 0xffb36b,
-    sunIntensity: 1.95,
+    sunColor: 0xffb060,
+    sunIntensity: 2.60,
     hemiSkyColor: 0xffcca3,
-    hemiGroundColor: 0x5c4b47,
-    hemiIntensity: 0.88,
-    bounceColor: 0x99b3e6,
-    bounceIntensity: 0.56,
+    hemiGroundColor: 0x4c3d3b,
+    hemiIntensity: 0.30,
+    bounceColor: 0x8eaee8,
+    bounceIntensity: 0.18,
     fogColor: 0xf0c29e,
     fogDensity: 0.0044,
-    exposure: 1.06,
-    envIntensity: 1.1
+    exposure: 1.00,
+    envIntensity: 1.45
   },
   overcast: {
     preset: 'overcast',
     label: '🌤️ OVERCAST',
     sunPosition: new THREE.Vector3(18, 48, -12),
     sunColor: 0xf4f7fb,
-    sunIntensity: 0.78,
+    sunIntensity: 1.05,
     hemiSkyColor: 0xd9e3ef,
-    hemiGroundColor: 0x737d8a,
-    hemiIntensity: 1.38,
+    hemiGroundColor: 0x616b78,
+    hemiIntensity: 0.46,
     bounceColor: 0xdbe6f2,
-    bounceIntensity: 0.82,
+    bounceIntensity: 0.24,
     fogColor: 0xcbd5e1,
     fogDensity: 0.0048,
-    exposure: 1.0,
-    envIntensity: 1.15
+    exposure: 0.98,
+    envIntensity: 1.65
   }
 };
 
@@ -166,7 +166,7 @@ export class HDRISky {
 
     let tex = this.cachedEquirects.get(preset);
     if (!tex) {
-      tex = this.synthesizeEquirectangularHDRI(preset, cfg, 768, 384);
+      tex = this.synthesizeEquirectangularHDRI(preset, cfg, 1024, 512);
       this.cachedEquirects.set(preset, tex);
     }
     this.bindEquirectTexture(tex, cfg);
@@ -207,7 +207,10 @@ export class HDRISky {
 
     this.scene.background = tex;
     this.scene.environment = envRT.texture;
+    // Set scene.environmentIntensity for future Three r163+ AND explicitly scale material.envMapIntensity
+    // because Three 0.160.0 ignores scene.environmentIntensity!
     (this.scene as THREE.Scene & { environmentIntensity?: number }).environmentIntensity = cfg.envIntensity;
+    this.applyEnvIntensity(cfg.envIntensity);
 
     // Slight alignment so background exposure feels crisp without washing shadows
     if (this.scene.fog && this.scene.fog instanceof THREE.FogExp2) {
@@ -215,6 +218,31 @@ export class HDRISky {
       this.scene.fog.density = cfg.fogDensity;
     }
     this.renderer.toneMappingExposure = cfg.exposure;
+  }
+
+  /**
+   * Calibrates `material.envMapIntensity` across every MeshStandard/PhysicalMaterial in the scene
+   * so Image-Based Lighting strength scales faithfully on Three.js 0.160.0 while preserving
+   * each material's authored reflection boost (e.g. car clearcoat, chrome, glass).
+   */
+  public applyEnvIntensity(scale: number = PRESET_CONFIGS[this.currentPreset].envIntensity): void {
+    const applyToMat = (mat: THREE.Material) => {
+      const m = mat as THREE.MeshStandardMaterial & { envMapIntensity?: number };
+      if (typeof m.envMapIntensity !== 'number') return;
+      if (m.userData._baseEnvMapIntensity === undefined) {
+        m.userData._baseEnvMapIntensity = m.envMapIntensity;
+      }
+      m.envMapIntensity = m.userData._baseEnvMapIntensity * scale;
+    };
+    this.scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.material) return;
+      if (Array.isArray(mesh.material)) {
+        for (let i = 0; i < mesh.material.length; i++) applyToMat(mesh.material[i]);
+      } else {
+        applyToMat(mesh.material);
+      }
+    });
   }
 
   /**
@@ -238,50 +266,56 @@ export class HDRISky {
     // Linear HDR color palettes per mood
     const palette = preset === 'golden'
       ? {
-          zenith: [0.055, 0.145, 0.42],
-          midSky: [0.46, 0.32, 0.42],
-          horizon: [1.55, 0.68, 0.28],
-          sunTint: [1.0, 0.56, 0.24],
-          sunPeak: 18.0,
-          cloudLit: [2.15, 1.15, 0.62],
-          cloudShade: [0.24, 0.18, 0.26],
+          zenith: [0.05, 0.13, 0.40],
+          midSky: [0.46, 0.30, 0.40],
+          horizon: [1.65, 0.68, 0.26],
+          sunTint: [1.0, 0.54, 0.22],
+          sunPeak: 26.0,
+          cloudLit: [2.25, 1.18, 0.60],
+          cloudShade: [0.20, 0.16, 0.24],
           cloudCoverMin: 0.44,
           cloudCoverMax: 0.72,
-          groundHor: [0.34, 0.24, 0.18],
-          groundNadir: [0.10, 0.08, 0.09],
+          groundHor: [0.34, 0.22, 0.16],
+          groundNadir: [0.09, 0.07, 0.08],
+          skylineDark: [0.09, 0.07, 0.11],
+          skylineLit: [0.95, 0.48, 0.22],
           miePow: 8.0,
-          mieStrength: 1.35
+          mieStrength: 1.45
         }
       : preset === 'overcast'
         ? {
-            zenith: [0.42, 0.50, 0.60],
-            midSky: [0.56, 0.64, 0.72],
-            horizon: [0.76, 0.82, 0.88],
+            zenith: [0.40, 0.48, 0.58],
+            midSky: [0.56, 0.64, 0.73],
+            horizon: [0.78, 0.84, 0.90],
             sunTint: [1.0, 0.98, 0.94],
-            sunPeak: 4.5,
-            cloudLit: [1.18, 1.24, 1.32],
-            cloudShade: [0.34, 0.40, 0.48],
+            sunPeak: 6.0,
+            cloudLit: [1.26, 1.32, 1.40],
+            cloudShade: [0.30, 0.36, 0.44],
             cloudCoverMin: 0.20,
             cloudCoverMax: 0.58,
-            groundHor: [0.28, 0.31, 0.33],
-            groundNadir: [0.12, 0.14, 0.16],
+            groundHor: [0.24, 0.27, 0.30],
+            groundNadir: [0.10, 0.12, 0.14],
+            skylineDark: [0.14, 0.17, 0.21],
+            skylineLit: [0.44, 0.48, 0.53],
             miePow: 6.0,
-            mieStrength: 0.32
+            mieStrength: 0.36
           }
         : {
-            zenith: [0.085, 0.28, 0.76],
-            midSky: [0.28, 0.60, 0.98],
-            horizon: [0.92, 1.16, 1.38],
+            zenith: [0.075, 0.26, 0.78],
+            midSky: [0.26, 0.58, 0.98],
+            horizon: [0.94, 1.18, 1.42],
             sunTint: [1.0, 0.94, 0.80],
-            sunPeak: 16.5,
-            cloudLit: [1.85, 1.88, 1.92],
-            cloudShade: [0.46, 0.58, 0.74],
+            sunPeak: 22.0,
+            cloudLit: [2.05, 2.08, 2.12],
+            cloudShade: [0.40, 0.52, 0.70],
             cloudCoverMin: 0.45,
             cloudCoverMax: 0.73,
-            groundHor: [0.26, 0.33, 0.28],
-            groundNadir: [0.11, 0.13, 0.16],
+            groundHor: [0.22, 0.29, 0.24],
+            groundNadir: [0.09, 0.11, 0.14],
+            skylineDark: [0.11, 0.15, 0.20],
+            skylineLit: [0.68, 0.74, 0.82],
             miePow: 10.0,
-            mieStrength: 0.65
+            mieStrength: 0.75
           };
 
     for (let y = 0; y < height; y++) {
@@ -361,15 +395,37 @@ export class HDRISky {
             }
           }
         } else {
-          // 4. Lower ground hemisphere (horizon haze -> soft grass/asphalt bounce)
+          // 4. Lower ground hemisphere (horizon treeline/city silhouette + asphalt/grass directional bounce!)
           const tGround = smoothstep(0.0, -0.58, dy);
           const tHorBlend = smoothstep(-0.08, 0.0, dy);
-          const gr = mix(palette.groundHor[0], palette.groundNadir[0], tGround);
-          const gg = mix(palette.groundHor[1], palette.groundNadir[1], tGround);
-          const gb = mix(palette.groundHor[2], palette.groundNadir[2], tGround);
+          // Subtle directional sunlit ground bounce facing sun vs cooler shaded ground opposite sun
+          const sunAzim = Math.max(0, dx * sunDir.x + dz * sunDir.z);
+          const bounceBoost = 0.78 + 0.58 * sunAzim;
+          const patch = 0.88 + 0.24 * noise2D(dx * 5.2 + 2.1, dz * 5.2 - 3.4);
+          const gr = mix(palette.groundHor[0], palette.groundNadir[0], tGround) * bounceBoost * patch;
+          const gg = mix(palette.groundHor[1], palette.groundNadir[1], tGround) * bounceBoost * patch;
+          const gb = mix(palette.groundHor[2], palette.groundNadir[2], tGround) * (0.88 + 0.26 * (1 - sunAzim)) * patch;
           r = mix(gr, palette.horizon[0], tHorBlend);
           g = mix(gg, palette.horizon[1], tHorBlend);
           b = mix(gb, palette.horizon[2], tHorBlend);
+        }
+
+        // 5. Crisp distant urban skyline & ridge silhouette band right on the horizon for rich car/chrome/glass IBL reflections
+        if (dy > -0.02 && dy < 0.085) {
+          const ridgeH = 0.022 + 0.032 * noise2D(Math.cos(phi) * 4.5 + 1.2, Math.sin(phi) * 4.5 + 3.7);
+          const blockIdx = Math.floor(((phi + Math.PI) / (Math.PI * 2)) * 42);
+          const blockH = hash2(blockIdx, 7.3) > 0.58 ? 0.018 + hash2(blockIdx, 19.1) * 0.048 : 0.0;
+          const sillTop = Math.max(ridgeH, blockH);
+          if (dy < sillTop) {
+            const sillAlpha = smoothstep(sillTop, sillTop - 0.008, dy) * 0.65;
+            const facingSun = Math.max(0, dx * sunDir.x + dz * sunDir.z);
+            const sr = mix(palette.skylineDark[0], palette.skylineLit[0], facingSun * 0.72);
+            const sg = mix(palette.skylineDark[1], palette.skylineLit[1], facingSun * 0.72);
+            const sb = mix(palette.skylineDark[2], palette.skylineLit[2], facingSun * 0.72);
+            r = mix(r, sr, sillAlpha);
+            g = mix(g, sg, sillAlpha);
+            b = mix(b, sb, sillAlpha);
+          }
         }
 
         const idx = (y * width + x) * 4;

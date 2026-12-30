@@ -109,6 +109,7 @@ export class PlayerCharacter {
   private strafeLocalX: number = 0;
   private strafeLocalZ: number = 1;
   private exertion: number = 0;
+  private breathPhase: number = 0;
   private turnStepPhase: number = 0;
   private turnStepBlend: number = 0;
   private idleDuration: number = 0;
@@ -1622,18 +1623,32 @@ export class PlayerCharacter {
       }
       this.position.y = nextY;
 
-      // Critically damped spring-damper vertical body suspension (zero snappy linear reset!)
-      const squatK = 145.0;
-      const squatDamp = 16.5;
-      const squatForce = -squatK * this.landingSquat - squatDamp * this.squatVel;
-      this.squatVel += squatForce * dt;
-      this.landingSquat += this.squatVel * dt;
-      this.landingSquat = Math.max(-0.04, Math.min(0.18, this.landingSquat));
+      // Unconditionally stable analytical critically-damped spring-damper for vertical body suspension
+      // (Zero ringing, overshoot, or explosion even at 10-20 FPS in High Graphics!)
+      {
+        const omega = 12.0;
+        const exp = Math.exp(-omega * dt);
+        const c = this.squatVel + omega * this.landingSquat;
+        this.landingSquat = Math.max(-0.02, Math.min(0.14, (this.landingSquat + c * dt) * exp));
+        this.squatVel = (this.squatVel - omega * c * dt) * exp;
+        if (Math.abs(this.landingSquat) < 0.0005 && Math.abs(this.squatVel) < 0.005) {
+          this.landingSquat = 0;
+          this.squatVel = 0;
+        }
+      }
 
-      // Subtle vertical head inertia lag spring
-      const headForce = -130.0 * this.headLagY - 15.0 * this.headLagVelY;
-      this.headLagVelY += headForce * dt;
-      this.headLagY = Math.max(-0.032, Math.min(0.032, this.headLagY + this.headLagVelY * dt));
+      // Unconditionally stable analytical critically-damped spring for vertical head inertia lag
+      {
+        const omega = 11.5;
+        const exp = Math.exp(-omega * dt);
+        const c = this.headLagVelY + omega * this.headLagY;
+        this.headLagY = Math.max(-0.025, Math.min(0.025, (this.headLagY + c * dt) * exp));
+        this.headLagVelY = (this.headLagVelY - omega * c * dt) * exp;
+        if (Math.abs(this.headLagY) < 0.0005 && Math.abs(this.headLagVelY) < 0.005) {
+          this.headLagY = 0;
+          this.headLagVelY = 0;
+        }
+      }
 
       // 4. Organic Biomechanical Procedural Animation Engine (Zero Linear Snapping!)
       //    Smoothly blends Idle ↔ Walk ↔ Sprint ↔ Strafe/Backpedal ↔ Crouch ↔ Airborne ↔ Roll ↔ Emotes
@@ -1651,12 +1666,12 @@ export class PlayerCharacter {
         const horizAccel = dt > 0.001 ? (horizSpeed - this.prevHorizSpeed) / dt : 0;
         this.prevHorizSpeed = horizSpeed;
 
-        // Track sprint exertion so the detective breathes heavily after hard sprints!
+        // Track sprint exertion gently so recovery is quick and subtle (no multi-second post-stop bounce!)
         const activelySprinting = this.isGrounded && isMoving && this.keys.shift && !this.isCrouching && speedRatio > 0.65;
         if (activelySprinting) {
           this.exertion = Math.min(1.0, this.exertion + dt * 0.42);
         } else {
-          this.exertion = Math.max(0.0, this.exertion - dt * 0.22);
+          this.exertion = Math.max(0.0, this.exertion - dt * 0.55);
         }
 
         // Only use directional strafe / backpedal when actively aiming a weapon.
@@ -1760,26 +1775,27 @@ export class PlayerCharacter {
         const strafeAbs = activelyAiming ? Math.min(1.0, Math.abs(this.strafeLocalX)) : 0.0;
         const forwardMag = activelyAiming ? Math.max(0.55, 1.0 - strafeAbs * 0.40) : 1.0;
 
-        // --- A. IDLE LAYER (Contrapposto weight shift + exertion panting + subtle glance) ---
-        const breathRate = 1.85 + this.exertion * 2.4;
-        const breathAmp = 1.0 + this.exertion * 1.45;
-        const breath = Math.sin(this.idleCycle * breathRate) * breathAmp;
+        // --- A. IDLE LAYER (Integrated-phase calm breathing + contrapposto shift + subtle glance) ---
+        const breathRate = 1.65 + this.exertion * 0.85;
+        const breathAmp = 1.0 + this.exertion * 0.40;
+        this.breathPhase += breathRate * dt;
+        const breath = Math.sin(this.breathPhase) * breathAmp;
         const shift = Math.sin(this.idleCycle * 0.44);
         const glance = Math.sin(this.idleCycle * 0.58) * Math.max(0, Math.sin(this.idleCycle * 0.23));
         const leftSoft = Math.max(0, shift);
         const rightSoft = Math.max(0, -shift);
 
-        let rootX = shift * 0.018 * (1 - mb);
+        let rootX = shift * 0.014 * (1 - mb);
         let rootY = -this.landingSquat;
         let rootRotX = 0;
         let rootRotZ = this.turnRoll * 0.42;
 
-        // Idle joint baseline
-        let torsoX = 0.02 + breath * 0.014;
+        // Idle joint baseline (subtle breathing keeps torso firmly planted on pelvis after stopping!)
+        let torsoX = 0.02 + breath * 0.006;
         let torsoY = shift * 0.045;
-        let torsoZ = -shift * 0.028;
-        let torsoPosY = 0.72 + breath * 0.010;
-        let headX = breath * 0.018 - 0.01;
+        let torsoZ = -shift * 0.024;
+        let torsoPosY = 0.72 + breath * 0.0032;
+        let headX = breath * 0.008 - 0.01;
         let headY = glance * 0.28 - shift * 0.03;
         let headZ = shift * 0.02;
 
@@ -1804,76 +1820,95 @@ export class PlayerCharacter {
         let rArmZ = 0.11 + 0.015 * breath;
         let rForeX = -0.22 - breath * 0.020;
 
-        // --- B. LOCOMOTION LAYER (Figure-8 Pelvis, Asymmetric Knees, 3-Phase Ankles, Forearm Lag) ---
+        // --- B. ORGANIC BIOMECHANICAL LOCOMOTION (Asymmetric Gait Curve, 3D Arm Arcs, Counter-Twist, Micro-Life) ---
         if (mb > 0.001) {
-          const amp = (0.36 + 0.42 * sb) * (1.0 + slopeUp * 0.18 - slopeDown * 0.10) * THREE.MathUtils.lerp(1.0, 0.72, cb);
-          const sW = Math.sin(wc);
-          const cW = Math.cos(wc);
+          // Asymmetric human gait phase warp: faster forward swing (~38%) & grounded weight-bearing stance (~62%)
+          const wcWarped = wc - 0.19 * Math.sin(wc);
+          const sW = Math.sin(wcWarped);
+          const cW = Math.cos(wcWarped);
+          const amp = (0.38 + 0.44 * sb) * (1.0 + slopeUp * 0.18 - slopeDown * 0.10) * THREE.MathUtils.lerp(1.0, 0.72, cb);
           const stride = sW * amp * forwardMag;
-          // Double-frequency vertical figure-8 bounce + pelvic drop toward swinging leg
-          const fig8Bob = Math.abs(sW) * THREE.MathUtils.lerp(0.028, 0.048, sb) * (1.0 + slopeUp * 0.22);
-          const fig8Sway = cW * THREE.MathUtils.lerp(0.016, 0.024, sb);
-          const targetPelvisDrop = sW * THREE.MathUtils.lerp(0.042, 0.064, sb) * forwardMag;
-          const targetPelvisYaw = -cW * THREE.MathUtils.lerp(0.09, 0.16, sb) * forwardMag;
-          this.pelvisDrop += (targetPelvisDrop - this.pelvisDrop) * Math.min(1.0, 14.0 * dt);
-          this.pelvisYaw += (targetPelvisYaw - this.pelvisYaw) * Math.min(1.0, 14.0 * dt);
 
-          // Asymmetric knee flexion: subtle stance absorption dip + snappy swing lift
-          const lSwingLift = Math.max(0, Math.sin(wc - 0.85)) * THREE.MathUtils.lerp(0.62, 0.96, sb);
-          const lContactDip = Math.max(0, Math.sin(wc + 1.35)) * THREE.MathUtils.lerp(0.14, 0.24, sb);
-          const rSwingLift = Math.max(0, Math.sin(-wc - 0.85)) * THREE.MathUtils.lerp(0.62, 0.96, sb);
-          const rContactDip = Math.max(0, Math.sin(-wc + 1.35)) * THREE.MathUtils.lerp(0.14, 0.24, sb);
+          // Double-frequency vertical weight-transfer curve (heel-strike dip -> mid-stance rise -> toe-off push!)
+          const gaitDrop = -0.5 * (1.0 - Math.cos(2.0 * wcWarped));
+          const fig8Bob = (0.55 + gaitDrop * 0.55) * THREE.MathUtils.lerp(0.014, 0.026, sb) * (1.0 + slopeUp * 0.18);
+          const fig8Sway = Math.sin(wcWarped + 0.35) * THREE.MathUtils.lerp(0.018, 0.028, sb);
+          const targetPelvisDrop = Math.sin(wcWarped + 0.22) * THREE.MathUtils.lerp(0.048, 0.072, sb) * forwardMag;
+          const targetPelvisYaw = -Math.cos(wcWarped) * THREE.MathUtils.lerp(0.11, 0.19, sb) * forwardMag;
+          const pRate = 1.0 - Math.exp(-13.0 * dt);
+          this.pelvisDrop += (targetPelvisDrop - this.pelvisDrop) * pRate;
+          this.pelvisYaw += (targetPelvisYaw - this.pelvisYaw) * pRate;
 
-          // 3-phase ankle articulation (dorsiflex heel-strike -> flat -> plantarflex toe-off!)
-          const lAnkGait = (Math.sin(wc + 0.55) * 0.26 + Math.sin(wc * 2.0) * 0.08) * THREE.MathUtils.lerp(0.85, 1.35, sb) * strideDir;
-          const rAnkGait = (Math.sin(-wc + 0.55) * 0.26 + Math.sin(-wc * 2.0) * 0.08) * THREE.MathUtils.lerp(0.85, 1.35, sb) * strideDir;
+          // Non-repeating subtle organic drift so no two strides look robotically identical
+          const microLife = Math.sin(this.idleCycle * 2.17) * 0.012 + Math.sin(this.idleCycle * 3.71) * 0.006;
+
+          // Asymmetric knee flexion: heel-strike cushion dip + snappy swing-through clearance + subtle toe-off bend
+          const lSwingPhase = Math.sin(wcWarped - 0.92);
+          const rSwingPhase = Math.sin(-wcWarped - 0.92);
+          const lSwingLift = Math.max(0, lSwingPhase) * Math.max(0, lSwingPhase) * THREE.MathUtils.lerp(0.68, 1.05, sb);
+          const lContactDip = Math.max(0, Math.sin(wcWarped + 1.42)) * THREE.MathUtils.lerp(0.16, 0.26, sb);
+          const rSwingLift = Math.max(0, rSwingPhase) * Math.max(0, rSwingPhase) * THREE.MathUtils.lerp(0.68, 1.05, sb);
+          const rContactDip = Math.max(0, Math.sin(-wcWarped + 1.42)) * THREE.MathUtils.lerp(0.16, 0.26, sb);
+
+          // 3-phase ankle roll (dorsiflex heel-strike -> flat load -> springy plantarflex push-off!)
+          const lAnkGait = (Math.sin(wcWarped + 0.62) * 0.28 + Math.sin(wcWarped * 2.0 - 0.3) * 0.10) * THREE.MathUtils.lerp(0.90, 1.40, sb) * strideDir;
+          const rAnkGait = (Math.sin(-wcWarped + 0.62) * 0.28 + Math.sin(-wcWarped * 2.0 - 0.3) * 0.10) * THREE.MathUtils.lerp(0.90, 1.40, sb) * strideDir;
 
           // Tactical hip-angle offset when strafe-aiming (no crab-like sideways leg flapping!)
           const strafePelvisYaw = activelyAiming
             ? -this.strafeLocalX * 0.48
             : 0;
 
-          // Smooth rounded elbow flexion (eliminates hard Max(0, sin) velocity kinks during run/sprint!)
-          const armAmp = THREE.MathUtils.lerp(0.84, 1.06, sb) * forwardMag;
-          const lArmSwing = Math.sin(wc) * armAmp;
-          const rArmSwing = -lArmSwing;
-          const lForeLag = 0.5 + 0.5 * Math.sin(wc - 0.58);
-          const rForeLag = 0.5 + 0.5 * Math.sin(-wc - 0.58);
-          const baseElbow = THREE.MathUtils.lerp(-0.22, -0.76, sb);
+          // 3D curved human arm arcs: arms pull naturally inward across torso on forward swing
+          // with slight natural L/R asymmetry & delayed forearm whip (never flat parallel robot paddles!)
+          const armAmpL = THREE.MathUtils.lerp(0.76, 1.02, sb) * forwardMag;
+          const armAmpR = armAmpL * 1.06; // Subtle natural dominant-side looseness
+          const lArmSwing = Math.sin(wcWarped + 0.16) * armAmpL;
+          const rArmSwing = -Math.sin(wcWarped + 0.12) * armAmpR;
+          const lCrossBody = Math.max(0, -lArmSwing) * THREE.MathUtils.lerp(0.14, 0.24, sb);
+          const rCrossBody = Math.max(0, -rArmSwing) * THREE.MathUtils.lerp(0.14, 0.24, sb);
+          const lForeLag = 0.5 + 0.5 * Math.sin(wcWarped - 0.62);
+          const rForeLag = 0.5 + 0.5 * Math.sin(-wcWarped - 0.58);
+          const baseElbow = THREE.MathUtils.lerp(-0.26, -0.82, sb);
 
-          // Smoothly blend Locomotion onto Idle baseline
+          // Anticipation forward lean on sprint start / acceleration
+          const startLean = Math.max(0, Math.min(0.12, horizAccel * 0.015));
+
+          // Smoothly blend Locomotion onto Idle baseline (head stabilizes against torso twist!)
           rootX = THREE.MathUtils.lerp(rootX, fig8Sway, mb);
           torsoPosY = THREE.MathUtils.lerp(torsoPosY, 0.72 + fig8Bob, mb);
-          torsoX = THREE.MathUtils.lerp(torsoX, 0.05 + sb * 0.17 + this.accelPitch + this.currentSlopeTan * 0.26 + (strideDir < 0 ? -0.10 : 0), mb);
-          torsoY = THREE.MathUtils.lerp(torsoY, -this.pelvisYaw * 1.15 - strafePelvisYaw * 0.72, mb);
-          torsoZ = THREE.MathUtils.lerp(torsoZ, this.turnRoll * 0.78 - this.pelvisDrop * 0.85, mb);
-          headX = THREE.MathUtils.lerp(headX, -0.05 - sb * 0.09 - this.currentSlopeTan * 0.14, mb);
-          headY = THREE.MathUtils.lerp(headY, this.pelvisYaw * 0.82 + strafePelvisYaw * 0.72, mb);
-          headZ = THREE.MathUtils.lerp(headZ, -this.turnRoll * 0.45 + this.pelvisDrop * 0.35, mb);
+          torsoX = THREE.MathUtils.lerp(torsoX, 0.055 + sb * 0.18 + startLean + this.accelPitch + this.currentSlopeTan * 0.26 + (strideDir < 0 ? -0.10 : 0) + microLife * 0.5, mb);
+          torsoY = THREE.MathUtils.lerp(torsoY, -this.pelvisYaw * 1.28 - strafePelvisYaw * 0.72, mb);
+          torsoZ = THREE.MathUtils.lerp(torsoZ, this.turnRoll * 0.85 - this.pelvisDrop * 0.92 + microLife, mb);
+          headX = THREE.MathUtils.lerp(headX, -0.055 - sb * 0.10 - startLean * 0.55 - this.currentSlopeTan * 0.14 - microLife * 0.6, mb);
+          headY = THREE.MathUtils.lerp(headY, this.pelvisYaw * 0.94 + strafePelvisYaw * 0.72 + microLife * 1.8, mb);
+          headZ = THREE.MathUtils.lerp(headZ, -this.turnRoll * 0.48 + this.pelvisDrop * 0.38, mb);
 
           lLegX = THREE.MathUtils.lerp(lLegX, stride - slopeUp * 0.22 - br * 0.28, mb);
           rLegX = THREE.MathUtils.lerp(rLegX, -stride - slopeUp * 0.22 + br * 0.24, mb);
-          lLegY = THREE.MathUtils.lerp(lLegY, -0.05 + this.pelvisYaw * 0.35 + strafePelvisYaw, mb);
-          rLegY = THREE.MathUtils.lerp(rLegY, 0.05 + this.pelvisYaw * 0.35 + strafePelvisYaw, mb);
-          lLegZ = THREE.MathUtils.lerp(lLegZ, -0.025, mb);
-          rLegZ = THREE.MathUtils.lerp(rLegZ, 0.025, mb);
+          lLegY = THREE.MathUtils.lerp(lLegY, -0.04 + this.pelvisYaw * 0.38 + strafePelvisYaw, mb);
+          rLegY = THREE.MathUtils.lerp(rLegY, 0.04 + this.pelvisYaw * 0.38 + strafePelvisYaw, mb);
+          lLegZ = THREE.MathUtils.lerp(lLegZ, -0.028 - this.pelvisDrop * 0.25, mb);
+          rLegZ = THREE.MathUtils.lerp(rLegZ, 0.028 - this.pelvisDrop * 0.25, mb);
 
-          lShinX = THREE.MathUtils.lerp(lShinX, 0.05 + lSwingLift + lContactDip + slopeUp * 0.28 + br * 0.34, mb);
-          rShinX = THREE.MathUtils.lerp(rShinX, 0.05 + rSwingLift + rContactDip + slopeUp * 0.28 + br * 0.22, mb);
+          lShinX = THREE.MathUtils.lerp(lShinX, 0.06 + lSwingLift + lContactDip + slopeUp * 0.28 + br * 0.34, mb);
+          rShinX = THREE.MathUtils.lerp(rShinX, 0.06 + rSwingLift + rContactDip + slopeUp * 0.28 + br * 0.22, mb);
           lAnkX = THREE.MathUtils.lerp(lAnkX, lAnkGait, mb);
           rAnkX = THREE.MathUtils.lerp(rAnkX, rAnkGait, mb);
 
           rArmX = THREE.MathUtils.lerp(rArmX, rArmSwing + br * 0.36, mb);
-          rArmZ = THREE.MathUtils.lerp(rArmZ, 0.10 + sb * 0.06 + br * 0.22, mb);
-          rForeX = THREE.MathUtils.lerp(rForeX, baseElbow - rForeLag * rForeLag * 0.34, mb);
+          rArmY = THREE.MathUtils.lerp(rArmY, -rCrossBody * 1.35 + this.pelvisYaw * 0.28, mb);
+          rArmZ = THREE.MathUtils.lerp(rArmZ, 0.11 + sb * 0.05 - rCrossBody + br * 0.22, mb);
+          rForeX = THREE.MathUtils.lerp(rForeX, baseElbow - rForeLag * rForeLag * 0.42, mb);
 
           if (this.isInMissionBuilding) {
-            lArmX = THREE.MathUtils.lerp(lArmX, lArmSwing * 0.30 - 0.18, mb);
+            lArmX = THREE.MathUtils.lerp(lArmX, lArmSwing * 0.28 - 0.18, mb);
             lForeX = THREE.MathUtils.lerp(lForeX, -0.52, mb);
           } else {
             lArmX = THREE.MathUtils.lerp(lArmX, lArmSwing - br * 0.32, mb);
-            lArmZ = THREE.MathUtils.lerp(lArmZ, -0.10 - sb * 0.06 - br * 0.22, mb);
-            lForeX = THREE.MathUtils.lerp(lForeX, baseElbow - lForeLag * lForeLag * 0.34, mb);
+            lArmY = THREE.MathUtils.lerp(lArmY, lCrossBody * 1.35 + this.pelvisYaw * 0.28, mb);
+            lArmZ = THREE.MathUtils.lerp(lArmZ, -0.11 - sb * 0.05 + lCrossBody - br * 0.22, mb);
+            lForeX = THREE.MathUtils.lerp(lForeX, baseElbow - lForeLag * lForeLag * 0.42, mb);
           }
         }
 
@@ -2012,30 +2047,75 @@ export class PlayerCharacter {
           }
         }
 
-        // Apply blended procedural pose cleanly to every joint!
+        // FPS-independent exponential pose smoothing eliminates robotic hard snaps between states
+        // (Idle ↔ Walk ↔ Sprint ↔ Turn-Step ↔ Crouch ↔ Jump ↔ Emote) at every framerate (5–240 FPS)!
+        const jAlpha = this.isRolling ? 1.0 : (1.0 - Math.exp(-16.0 * dt));
+        const jFast = this.isRolling ? 1.0 : (1.0 - Math.exp(-22.0 * dt));
+        const lerpAng = (cur: number, target: number, a: number) => cur + (target - cur) * a;
+
         const squatKnee = Math.max(0, this.landingSquat) * 2.4;
-        this.proceduralRoot.position.set(rootX, rootY - this.landingSquat * 0.15, 0);
-        this.proceduralRoot.rotation.set(rootRotX, 0, rootRotZ);
+        this.proceduralRoot.position.set(
+          lerpAng(this.proceduralRoot.position.x, rootX, jAlpha),
+          lerpAng(this.proceduralRoot.position.y, rootY - this.landingSquat * 0.15, jFast),
+          0
+        );
+        this.proceduralRoot.rotation.set(
+          this.isRolling ? rootRotX : lerpAng(this.proceduralRoot.rotation.x, rootRotX, jFast),
+          0,
+          lerpAng(this.proceduralRoot.rotation.z, rootRotZ, jAlpha)
+        );
         if (this.torsoPivot) {
-          this.torsoPivot.rotation.set(torsoX, torsoY, torsoZ);
-          this.torsoPivot.position.y = torsoPosY;
+          this.torsoPivot.rotation.set(
+            lerpAng(this.torsoPivot.rotation.x, torsoX, jAlpha),
+            lerpAng(this.torsoPivot.rotation.y, torsoY, jAlpha),
+            lerpAng(this.torsoPivot.rotation.z, torsoZ, jAlpha)
+          );
+          this.torsoPivot.position.y = lerpAng(this.torsoPivot.position.y, torsoPosY, jFast);
         }
         if (this.headGroup) {
           this.headGroup.position.y = 0.425 + this.headLagY;
-          this.headGroup.rotation.set(headX, headY, headZ);
+          this.headGroup.rotation.set(
+            lerpAng(this.headGroup.rotation.x, headX, jAlpha),
+            lerpAng(this.headGroup.rotation.y, headY, jAlpha),
+            lerpAng(this.headGroup.rotation.z, headZ, jAlpha)
+          );
         }
-        if (this.leftLegPivot) this.leftLegPivot.rotation.set(lLegX - squatKnee * 0.55, lLegY, lLegZ);
-        if (this.rightLegPivot) this.rightLegPivot.rotation.set(rLegX - squatKnee * 0.55, rLegY, rLegZ);
-        if (this.leftShinPivot) this.leftShinPivot.rotation.x = lShinX + squatKnee;
-        if (this.rightShinPivot) this.rightShinPivot.rotation.x = rShinX + squatKnee;
-        if (this.leftAnklePivot) this.leftAnklePivot.rotation.x = lAnkX;
-        if (this.rightAnklePivot) this.rightAnklePivot.rotation.x = rAnkX;
-        if (this.leftArmPivot) this.leftArmPivot.rotation.set(lArmX, lArmY, lArmZ);
-        if (this.leftForearmPivot) this.leftForearmPivot.rotation.x = lForeX;
+        if (this.leftLegPivot) {
+          this.leftLegPivot.rotation.set(
+            lerpAng(this.leftLegPivot.rotation.x, lLegX - squatKnee * 0.55, jFast),
+            lerpAng(this.leftLegPivot.rotation.y, lLegY, jAlpha),
+            lerpAng(this.leftLegPivot.rotation.z, lLegZ, jAlpha)
+          );
+        }
+        if (this.rightLegPivot) {
+          this.rightLegPivot.rotation.set(
+            lerpAng(this.rightLegPivot.rotation.x, rLegX - squatKnee * 0.55, jFast),
+            lerpAng(this.rightLegPivot.rotation.y, rLegY, jAlpha),
+            lerpAng(this.rightLegPivot.rotation.z, rLegZ, jAlpha)
+          );
+        }
+        if (this.leftShinPivot) this.leftShinPivot.rotation.x = lerpAng(this.leftShinPivot.rotation.x, lShinX + squatKnee, jFast);
+        if (this.rightShinPivot) this.rightShinPivot.rotation.x = lerpAng(this.rightShinPivot.rotation.x, rShinX + squatKnee, jFast);
+        if (this.leftAnklePivot) this.leftAnklePivot.rotation.x = lerpAng(this.leftAnklePivot.rotation.x, lAnkX, jFast);
+        if (this.rightAnklePivot) this.rightAnklePivot.rotation.x = lerpAng(this.rightAnklePivot.rotation.x, rAnkX, jFast);
+        if (this.leftArmPivot) {
+          this.leftArmPivot.rotation.set(
+            lerpAng(this.leftArmPivot.rotation.x, lArmX, jAlpha),
+            lerpAng(this.leftArmPivot.rotation.y, lArmY, jAlpha),
+            lerpAng(this.leftArmPivot.rotation.z, lArmZ, jAlpha)
+          );
+        }
+        if (this.leftForearmPivot) this.leftForearmPivot.rotation.x = lerpAng(this.leftForearmPivot.rotation.x, lForeX, jAlpha);
         // When pistol is equipped, let applyPistolAimPose smoothly own the right arm (zero arm-fighting jitter!)
         if (!this.isPistolEquipped) {
-          if (this.rightArmPivot) this.rightArmPivot.rotation.set(rArmX, rArmY, rArmZ);
-          if (this.rightForearmPivot) this.rightForearmPivot.rotation.x = rForeX;
+          if (this.rightArmPivot) {
+            this.rightArmPivot.rotation.set(
+              lerpAng(this.rightArmPivot.rotation.x, rArmX, jAlpha),
+              lerpAng(this.rightArmPivot.rotation.y, rArmY, jAlpha),
+              lerpAng(this.rightArmPivot.rotation.z, rArmZ, jAlpha)
+            );
+          }
+          if (this.rightForearmPivot) this.rightForearmPivot.rotation.x = lerpAng(this.rightForearmPivot.rotation.x, rForeX, jAlpha);
         }
 
         // 2nd-order damped spring cloth physics on rear/side jacket tails (speed billow + turn whip + jump lift + roll flare)
@@ -2044,12 +2124,17 @@ export class PlayerCharacter {
           (!this.isGrounded ? Math.max(-0.18, Math.min(0.42, -this.verticalVelocity * 0.065)) : 0) +
           Math.max(0, -this.accelPitch * 1.6);
         const targetCoatSway = Math.max(-0.30, Math.min(0.30, -this.turnRoll * 1.65));
-        const cK = 56.0;
-        const cDamp = 9.2;
-        this.coatPitchVel += ((targetCoatPitch - this.coatPitch) * cK - this.coatPitchVel * cDamp) * dt;
-        this.coatPitch = Math.max(-0.15, Math.min(0.80, this.coatPitch + this.coatPitchVel * dt));
-        this.coatSwayVel += ((targetCoatSway - this.coatSway) * cK - this.coatSwayVel * cDamp) * dt;
-        this.coatSway = Math.max(-0.34, Math.min(0.34, this.coatSway + this.coatSwayVel * dt));
+        // Analytical critically-damped springs for cloth motion (stable at any FPS, zero high-graphics wobble)
+        const cOmega = 7.5;
+        const cExp = Math.exp(-cOmega * dt);
+        const dp = this.coatPitch - targetCoatPitch;
+        const cp = this.coatPitchVel + cOmega * dp;
+        this.coatPitch = Math.max(-0.15, Math.min(0.80, targetCoatPitch + (dp + cp * dt) * cExp));
+        this.coatPitchVel = (this.coatPitchVel - cOmega * cp * dt) * cExp;
+        const ds = this.coatSway - targetCoatSway;
+        const cs = this.coatSwayVel + cOmega * ds;
+        this.coatSway = Math.max(-0.34, Math.min(0.34, targetCoatSway + (ds + cs * dt) * cExp));
+        this.coatSwayVel = (this.coatSwayVel - cOmega * cs * dt) * cExp;
         if (this.coatFlapL) {
           this.coatFlapL.rotation.set(this.coatPitch, 0, this.coatSway - mb * Math.sin(wc) * 0.05 * speedRatio);
         }
@@ -2578,6 +2663,15 @@ export class PlayerCharacter {
     if (exitPos) {
       this.setPosition(exitPos.x, exitPos.y, exitPos.z);
     }
+  }
+
+  /**
+   * Updates the world anchor of an active seated pose (e.g. riding the moving Silverpine Express train).
+   */
+  public updateMovingSeatAnchor(pos: THREE.Vector3, yaw: number, floorY: number): void {
+    this.housePosePos.copy(pos);
+    this.housePoseYaw = yaw;
+    this.housePoseFloorY = floorY;
   }
 
   public updateHousePose(delta: number): void {

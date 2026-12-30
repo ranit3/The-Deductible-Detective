@@ -10,6 +10,7 @@ import { HawthorneHouse } from './HawthorneHouse';
 import { CarDealership } from './CarDealership';
 import { StreetCafe } from './StreetCafe';
 import { ExpandedRoads } from './ExpandedRoads';
+import { GreenwayStrips } from './GreenwayStrips';
 import { BreakableFenceManager } from './BreakableFence';
 
 export interface SpeedBumpZone {
@@ -64,6 +65,7 @@ export class TownEnvironment {
   public dealership!: CarDealership;
   public cafe!: StreetCafe;
   public expandedRoads!: ExpandedRoads;
+  public greenways!: GreenwayStrips;
   public readonly fences: BreakableFenceManager;
   public readonly cityDetailGroup: THREE.Group = new THREE.Group();
   public speedBumps: SpeedBumpZone[] = [
@@ -108,6 +110,8 @@ export class TownEnvironment {
     this.colliders.push(...this.dealership.colliders);
     this.cafe = new StreetCafe(this.scene);
     this.colliders.push(...this.cafe.colliders);
+    this.greenways = new GreenwayStrips(this.scene);
+    this.colliders.push(...this.greenways.colliders);
     this.buildCase1SiteDetails();
     this.buildStreetFurniture();
     this.cars.push(...this.dealership.displayCars);
@@ -927,7 +931,8 @@ export class TownEnvironment {
    * Traffic Signals, Streetlights, Street Signs, Road Loop Trees & Varied Drivable Vehicles (Sedans, SUVs, Hatchbacks)
    */
   private buildStreetFurniture() {
-    // 1. 4-Way Traffic Signal Gantries at Central Crossroad (15.7, -6.5)
+    // 1. 4-Way Combo Traffic Signal + Integrated Street-Light Extender Poles at Central Crossroad (15.7, -6.5)
+    //    Mounted strictly ON the rounded concrete sidewalk corners (never in asphalt traffic lanes!).
     const poleMat = Textures.buildPBRMaterial(
       { color: 0x1E293B, roughness: 0.4, metalness: 0.8 },
       Textures.createBrushedMetalTexture(2, 2),
@@ -935,47 +940,102 @@ export class TownEnvironment {
     );
     const housingMat = new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.5 });
     const redGlow = new THREE.MeshStandardMaterial({ color: 0xEF4444, emissive: 0xDC2626, emissiveIntensity: 2.4 });
+    const amberDim = new THREE.MeshStandardMaterial({ color: 0x78350F, roughness: 0.35 });
     const greenGlow = new THREE.MeshStandardMaterial({ color: 0x22C55E, emissive: 0x16A34A, emissiveIntensity: 2.4 });
+    const lampDim = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.4 });
+    const streetLensMat = new THREE.MeshStandardMaterial({
+      color: 0xFFFBEB,
+      emissive: 0xFDE68A,
+      emissiveIntensity: 1.9,
+      roughness: 0.20
+    });
 
-    // Placed on the outer street curb apron so sidewalk crosswalk corners stay completely unobstructed for NPCs
+    // Placed strictly ON the R=2.4m rounded sidewalk corners (verified getGroundHeight === 0.10 sidewalk!)
+    // Pinwheel rotY aims each mast arm OVER the intersection lane & lenses toward oncoming traffic;
+    // positive lampYaw aims the lower street-light extender diagonally over the crosswalk/corner.
     [
-      { x: 9.95, z: -3.25, rotY: 0, isGreen: true },
-      { x: 21.45, z: -9.75, rotY: Math.PI, isGreen: true },
-      { x: 21.45, z: -3.25, rotY: -Math.PI / 2, isGreen: false },
-      { x: 9.95, z: -9.75, rotY: Math.PI / 2, isGreen: false }
+      { x: 9.20, z: -2.55, rotY: 0, isGreen: true, lampYaw: 0.68 },               // NW (Bakery corner) -> arm +X, lenses +Z
+      { x: 22.20, z: -10.45, rotY: Math.PI, isGreen: true, lampYaw: 0.68 },      // SE corner -> arm -X, lenses -Z
+      { x: 22.20, z: -2.55, rotY: Math.PI / 2, isGreen: false, lampYaw: 0.68 },  // NE corner -> arm -Z, lenses +X
+      { x: 9.20, z: -10.45, rotY: -Math.PI / 2, isGreen: false, lampYaw: 0.68 }  // SW (Apex Garage corner) -> arm +Z, lenses -X
     ].forEach(sig => {
       const g = new THREE.Group();
       g.position.set(sig.x, 0.10, sig.z);
       g.rotation.y = sig.rotY;
 
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.13, 4.6, 8), poleMat);
-      pole.position.y = 2.3;
+      // Cast-iron octagonal base plinth seated flush on sidewalk corner
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.26, 0.36, 8), poleMat);
+      base.position.y = 0.18;
+      base.castShadow = true;
+      g.add(base);
+
+      // Tapered main steel mast
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.135, 4.95, 10), poleMat);
+      pole.position.y = 2.48;
       pole.castShadow = true;
       g.add(pole);
 
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 0.12), poleMat);
-      arm.position.set(1.6, 4.5, 0);
+      // Decorative collar rings
+      const lowerCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.09, 10), housingMat);
+      lowerCollar.position.y = 1.15;
+      const midCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.12, 10), housingMat);
+      midCollar.position.y = 3.38;
+      g.add(lowerCollar, midCollar);
+
+      // Upper Traffic Signal Mast Arm (extends 3.9m cleanly out over the lane) + diagonal gusset strut
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(3.95, 0.13, 0.13), poleMat);
+      arm.position.set(1.90, 4.72, 0);
+      arm.castShadow = true;
       g.add(arm);
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.06, 0.06), poleMat);
+      brace.position.set(0.36, 4.44, 0);
+      brace.rotation.z = 0.68;
+      g.add(brace);
 
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.85, 0.30), housingMat);
-      box.position.set(2.9, 4.15, 0);
+      // Detailed 3-lens signal head with glare visors & glowing active lens
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.96, 0.32), housingMat);
+      box.position.set(3.45, 4.30, 0);
+      box.castShadow = true;
       g.add(box);
+      const redLens = new THREE.Mesh(new THREE.SphereGeometry(0.10, 8, 8), sig.isGreen ? lampDim : redGlow);
+      redLens.position.set(3.45, 4.58, 0.15);
+      const ambLens = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 8), amberDim);
+      ambLens.position.set(3.45, 4.30, 0.15);
+      const grnLens = new THREE.Mesh(new THREE.SphereGeometry(0.10, 8, 8), sig.isGreen ? greenGlow : lampDim);
+      grnLens.position.set(3.45, 4.02, 0.15);
+      for (const ly of [4.58, 4.30, 4.02]) {
+        const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 8, 1, true, 0, Math.PI), housingMat);
+        visor.rotation.set(Math.PI / 2, Math.PI, 0);
+        visor.position.set(3.45, ly, 0.21);
+        g.add(visor);
+      }
+      g.add(redLens, ambLens, grnLens);
 
-      const lamp = new THREE.Mesh(
-        new THREE.SphereGeometry(0.10, 8, 8),
-        sig.isGreen ? greenGlow : redGlow
-      );
-      lamp.position.set(2.9, sig.isGreen ? 3.92 : 4.38, 0.14);
-      g.add(lamp);
+      // Lower Integrated Street-Light Extender Arm (same pole, slightly below signal arm at y=3.38m!)
+      const extGroup = new THREE.Group();
+      extGroup.position.set(0, 3.38, 0);
+      extGroup.rotation.y = sig.lampYaw;
+      const extArm = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.08, 0.08), poleMat);
+      extArm.position.set(0.69, 0.16, 0);
+      extArm.rotation.z = 0.22;
+      const extStrut = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.045, 0.045), poleMat);
+      extStrut.position.set(0.24, -0.02, 0);
+      extStrut.rotation.z = 0.62;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.10, 0.26), housingMat);
+      head.position.set(1.36, 0.30, 0);
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.18), streetLensMat);
+      lens.position.set(1.36, 0.24, 0);
+      extGroup.add(extArm, extStrut, head, lens);
+      g.add(extGroup);
 
       this.cityDetailGroup.add(g);
-      const sigCol: BoundingBox2D = { minX: sig.x - 0.3, maxX: sig.x + 0.3, minZ: sig.z - 0.3, maxZ: sig.z + 0.3, minY: 0, maxY: 4.8 };
+      const sigCol: BoundingBox2D = { minX: sig.x - 0.28, maxX: sig.x + 0.28, minZ: sig.z - 0.28, maxZ: sig.z + 0.28, minY: 0, maxY: 5.0 };
       this.colliders.push(sigCol);
       this.breakablePoles.push({
         kind: 'traffic_light',
         mesh: g,
         collider: sigCol,
-        lampBulb: lamp,
+        lampBulb: sig.isGreen ? grnLens : redLens,
         x: sig.x,
         z: sig.z,
         baseY: 0.10,
@@ -994,10 +1054,10 @@ export class TownEnvironment {
       });
     });
 
-    // 2. Streetlights Along All Main Avenues (fragile ~20 km/h breakable GTA-style posts)
+    // 2. Streetlights Along Mid-Block Avenues (no redundant corner posts next to combo traffic signals!)
     const lampPositions: Array<[number, number, number]> = [
-      [-22.0, 0, -2.5], [-12.5, 0, -2.5], [-2.8, 0, -2.5], [6.8, 0, -2.5],
-      [-18.0, 0, -10.2], [8.8, 0, -10.2],
+      [-22.0, 0, -2.5], [-12.5, 0, -2.5], [-2.8, 0, -2.5],
+      [-18.0, 0, -10.2],
       [-22.0, 0, 20.2], [2.0, 0, 20.2], [25.0, 0, 20.2],
       [9.4, 0, 8.0], [9.4, 0, -18.0], [29.8, 0, 8.0]
     ];

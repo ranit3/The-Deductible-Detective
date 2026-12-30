@@ -44,7 +44,7 @@ export function createRailStationCell(
 
   let root: THREE.Group | null = null;
   let activeCtx: CellContext | null = null;
-  let stationCollider: BoundingBox2D | null = null;
+  const stationColliders: BoundingBox2D[] = [];
   const sharedKeys: string[] = [];
 
   const proxy = scene
@@ -343,6 +343,10 @@ export function createRailStationCell(
         tread.receiveShadow = true;
         tread.castShadow = true;
         g.add(tread);
+        // Dark-slate non-slip safety nosing strip along every step leading edge
+        const nosing = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.025, stairW - 0.04), ironMat);
+        nosing.position.set(sx + backSideSign * (stepRun * 0.5 - 0.03), curTop + 0.008, 0);
+        g.add(nosing);
       }
 
       // Solid stone cheek walls & steel handrails flanking the front staircase
@@ -513,6 +517,31 @@ export function createRailStationCell(
       const transom = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.36, 0.12), windowBackdropMat);
       transom.position.set(bldgX, deckTopY + 2.02, bldgZ + bldgL * 0.5 + 0.08);
       g.add(transom);
+
+      // Architectural mid-wall trim belt & brass wall sconces flanking the ticket door
+      const beltTrim = new THREE.Mesh(new THREE.BoxGeometry(bldgW + 0.12, 0.09, bldgL + 0.12), limestoneTrimMat);
+      beltTrim.position.set(bldgX, deckTopY + 2.48, bldgZ);
+      g.add(beltTrim);
+      for (const sx of [-0.96, 0.96]) {
+        const backPlate = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, 0.08), brassMat);
+        backPlate.position.set(bldgX + sx, deckTopY + 1.82, bldgZ + bldgL * 0.5 + 0.07);
+        const globe = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 6), lampGlowMat);
+        globe.position.set(bldgX + sx, deckTopY + 1.92, bldgZ + bldgL * 0.5 + 0.14);
+        g.add(backPlate, globe);
+      }
+
+      // Self-service automated ticket kiosk mounted outside the ticket house wall
+      const kiosk = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.56, 0.42), ironMat);
+      kiosk.position.set(bldgX + trackSideSign * 0.95, deckTopY + 0.78, bldgZ + bldgL * 0.5 + 0.30);
+      kiosk.castShadow = true;
+      const kScreen = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.46, 0.52),
+        new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, emissiveIntensity: 0.75, roughness: 0.2 })
+      );
+      kScreen.position.set(bldgX + trackSideSign * 0.95, deckTopY + 1.05, bldgZ + bldgL * 0.5 + 0.515);
+      const kHeader = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.14, 0.06), accentMat);
+      kHeader.position.set(bldgX + trackSideSign * 0.95, deckTopY + 1.44, bldgZ + bldgL * 0.5 + 0.50);
+      g.add(kiosk, kScreen, kHeader);
 
       // Ticket window lightbox plaque
       const ticketTex = Textures.createStationSignTexture('TICKETS', 'INFO • LOOP LINE', anchor.accentHex, '#111827');
@@ -765,6 +794,19 @@ export function createRailStationCell(
         bush.position.set(px, 0.92, pz);
         bush.scale.set(1.1, 0.82, 1.1);
         g.add(planter, coping, bush);
+        const fColors = [0xf43f5e, 0xfbbf24, 0x38bdf8, 0xfb923c];
+        for (let f = 0; f < 4; f++) {
+          const fl = new THREE.Mesh(
+            new THREE.SphereGeometry(0.065, 6, 5),
+            new THREE.MeshStandardMaterial({ color: fColors[f % fColors.length], roughness: 0.62 })
+          );
+          fl.position.set(
+            px + ((f % 2) * 0.34 - 0.17),
+            1.14 + (f > 1 ? 0.04 : -0.02),
+            pz + (f < 2 ? 0.22 : -0.22)
+          );
+          g.add(fl);
+        }
       }
 
       // Vintage leather suitcase duo beside the ticket house door
@@ -782,24 +824,95 @@ export function createRailStationCell(
       caseTan.rotation.y = -0.32;
       g.add(caseRed, caseTan);
 
-      // Register accurate collider strictly around the Ticket House (z = -5.8, leaves central stairs wide open!)
+      // Register FULL ground-anchored solid colliders for every station wall, rail, bench, kiosk & planter
       const cosH = Math.cos(anchor.heading);
       const sinH = Math.sin(anchor.heading);
       const absCos = Math.abs(cosH);
       const absSin = Math.abs(sinH);
-      const bWorldX = cx + bldgX * cosH + bldgZ * sinH;
-      const bWorldZ = cz - bldgX * sinH + bldgZ * cosH;
-      const cHalfX = (bldgW * 0.5 + 0.1) * absCos + (bldgL * 0.5 + 0.1) * absSin;
-      const cHalfZ = (bldgW * 0.5 + 0.1) * absSin + (bldgL * 0.5 + 0.1) * absCos;
-      stationCollider = {
-        minX: bWorldX - cHalfX,
-        maxX: bWorldX + cHalfX,
-        minZ: bWorldZ - cHalfZ,
-        maxZ: bWorldZ + cHalfZ,
-        minY: baseY + 0.5,
-        maxY: baseY + 4.4
+      const addLocalCollider = (
+        lx1: number, lx2: number,
+        lz1: number, lz2: number,
+        minY: number, maxY: number
+      ) => {
+        const lcx = (lx1 + lx2) * 0.5;
+        const lcz = (lz1 + lz2) * 0.5;
+        const hW = Math.abs(lx2 - lx1) * 0.5;
+        const hL = Math.abs(lz2 - lz1) * 0.5;
+        const wx = cx + lcx * cosH + lcz * sinH;
+        const wz = cz - lcx * sinH + lcz * cosH;
+        const wHalfX = hW * absCos + hL * absSin;
+        const wHalfZ = hW * absSin + hL * absCos;
+        const box: BoundingBox2D = {
+          minX: wx - wHalfX,
+          maxX: wx + wHalfX,
+          minZ: wz - wHalfZ,
+          maxZ: wz + wHalfZ,
+          minY: baseY + minY,
+          maxY: baseY + maxY
+        };
+        stationColliders.push(box);
+        ctx.addCollider(box);
       };
-      ctx.addCollider(stationCollider);
+
+      // 1. Solid Ticket House building + automated ticket kiosk
+      addLocalCollider(bldgX - bldgW * 0.5 - 0.1, bldgX + bldgW * 0.5 + 0.1, bldgZ - bldgL * 0.5 - 0.1, bldgZ + bldgL * 0.5 + 0.1, -0.4, 4.4);
+      const kcx = bldgX + trackSideSign * 0.95;
+      addLocalCollider(kcx - 0.36, kcx + 0.36, bldgZ + bldgL * 0.5 + 0.06, bldgZ + bldgL * 0.5 + 0.54, 0.0, deckTopY + 1.6);
+
+      // 2. Front staircase stone cheek walls (blocks walking sideways through stair walls)
+      for (const sz of [-1, 1]) {
+        const cheekLen = numSteps * stepRun + 0.18;
+        const cxLocal = backSideSign * (3.25 + cheekLen * 0.5 - 0.08);
+        const czLocal = sz * (stairW * 0.5 + 0.14);
+        addLocalCollider(cxLocal - cheekLen * 0.5, cxLocal + cheekLen * 0.5, czLocal - 0.18, czLocal + 0.18, -0.4, deckTopY + 1.05);
+      }
+
+      // 3. Back platform wrought-iron guardrails (left & right of staircase opening)
+      for (const side of [-1, 1]) {
+        const railLen = 7.4;
+        const railCZ = side * (stairW * 0.5 + 0.3 + railLen * 0.5);
+        const rxBack = backSideSign * 3.06;
+        addLocalCollider(rxBack - 0.14, rxBack + 0.14, railCZ - railLen * 0.5, railCZ + railLen * 0.5, -0.3, deckTopY + 1.15);
+      }
+
+      // 4. End-ramp side guardrails
+      for (const endSign of [-1, 1]) {
+        for (const side of [-1, 1]) {
+          const rxOff = side * (rampWidth * 0.5 - 0.14);
+          const zStart = endSign * 11.20;
+          const zEnd = endSign * (11.20 + rampRun);
+          addLocalCollider(rxOff - 0.12, rxOff + 0.12, Math.min(zStart, zEnd), Math.max(zStart, zEnd), -0.3, deckTopY + 1.05);
+        }
+      }
+
+      // 5. Departures timetable kiosk
+      addLocalCollider(ttX - 0.22, ttX + 0.22, ttZ - 1.02, ttZ + 1.02, 0.0, deckTopY + 2.15);
+
+      // 6. Slatted platform benches (solid seating)
+      for (const bz of [2.6, 7.6]) {
+        const bx = trackSideSign * 0.25;
+        addLocalCollider(bx - 0.34, bx + 0.34, bz - 1.20, bz + 1.20, 0.0, deckTopY + 0.96);
+      }
+
+      // 7. Trash bins & arrival bollards
+      for (const bz of [-9.4, 9.6]) {
+        const binX = backSideSign * 1.45;
+        addLocalCollider(binX - 0.26, binX + 0.26, bz - 0.26, bz + 0.26, 0.0, deckTopY + 1.02);
+      }
+      for (const bz of [-4.2, 4.2]) {
+        const bolX = backSideSign * 6.95;
+        addLocalCollider(bolX - 0.16, bolX + 0.16, bz - 0.16, bz + 0.16, -0.3, 1.05);
+      }
+
+      // 8. Flanking stone corner planters & vintage suitcase duo
+      for (const pz of [-4.4, 4.4]) {
+        const px = backSideSign * 5.2;
+        addLocalCollider(px - 0.64, px + 0.64, pz - 0.64, pz + 0.64, -0.4, 1.18);
+      }
+      addLocalCollider(backSideSign * 0.15 - 0.30, backSideSign * 0.15 + 0.52, -1.90, -1.16, 0.0, deckTopY + 0.52);
+
+      // 9. Platform edge retaining wall skirt beneath the deck overhang (blocks entering under platform!)
+      addLocalCollider(-3.16, 3.16, -11.05, 11.05, -2.0, deckTopY - 0.22);
 
       g.visible = false;
       ctx.scene.add(g);
@@ -811,9 +924,11 @@ export function createRailStationCell(
       if (proxy) proxy.visible = state === 'proxy';
     },
     unload() {
-      if (activeCtx && stationCollider) {
-        activeCtx.removeCollider(stationCollider);
-        stationCollider = null;
+      if (activeCtx && stationColliders.length > 0) {
+        for (const box of stationColliders) {
+          activeCtx.removeCollider(box);
+        }
+        stationColliders.length = 0;
       }
       if (root && activeCtx) {
         root.parent?.remove(root);

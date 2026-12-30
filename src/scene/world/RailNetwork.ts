@@ -60,6 +60,23 @@ export interface TrackSample {
  *
  * Future trains can simply call `railNetwork.sampleAt(distance)` every frame.
  */
+export interface LevelCrossingDef {
+  id: string;
+  label: string;
+  x: number;
+  z: number;
+  roadWidth: number;
+  /** Direction the ROAD travels (radians around Y; 0 = +Z, PI/2 = +X) */
+  roadHeading: number;
+  /** Road surface elevation beneath the crossing (0.0 for flat city streets) */
+  baseY?: number;
+}
+
+export const LEVEL_CROSSING_DEFS: LevelCrossingDef[] = [
+  { id: 'crossing_south', label: 'SOUTH BAY CROSSING', x: 36.0, z: -70.0, roadWidth: 9.6, roadHeading: 0 },
+  { id: 'crossing_east', label: 'OAKRIDGE RAIL CROSSING', x: 57.0, z: 24.2, roadWidth: 7.4, roadHeading: Math.PI / 2, baseY: 0.86 }
+];
+
 export const RAIL_CONTROL_POINTS: Array<[number, number, number]> = [
   // Station 1: Auto Gallery Central (flat ground beside showroom & South Bay Crossing)
   [-4.0, 0.26, -70.0],
@@ -161,7 +178,7 @@ export class RailNetwork {
   public readonly stations: RailStationAnchor[] = [];
   public readonly tunnels: RailTunnelSpan[] = [];
   public readonly trackGauge = 1.435; // Standard gauge (m)
-  public readonly bedHalfWidth = 1.65;
+  public readonly bedHalfWidth = 1.72;
 
   private readonly samples: InternalSample[] = [];
   private readonly sampleCount = 380;
@@ -190,9 +207,9 @@ export class RailNetwork {
       accentHex: '#38BDF8',
       bodyColor: 0x1e293b,
       roofColor: 0x0284c7,
-      targetX: 18.0,
+      targetX: 12.4,
       targetZ: -70.0,
-      platformSide: 1 // North side (z ~ -65.35, grounded right beside the Car Dealership!)
+      platformSide: 1 // North side (z ~ -65.35, clear 2.2m gap before South Bay Crossing!)
     },
     {
       id: 'rail_station_west',
@@ -482,8 +499,12 @@ export class RailNetwork {
   /**
    * Returns trackbed or station platform surface height when a player or vehicle steps onto the rail corridor.
    */
-  public getSupportHeight(x: number, z: number): number | null {
-    // 1. Check station platforms & access ramps first (comfortable walk surface)
+  /**
+   * Returns exact walkable surface elevation on any railway station platform, solid end ramp,
+   * front approach staircase, or arrival apron (checked BEFORE town roads so buried roadboxes
+   * never drop players underneath elevated stairs or platforms!).
+   */
+  public getStationSurfaceHeight(x: number, z: number): number | null {
     for (const st of this.stations) {
       const dx = x - st.trackPos.x;
       const dz = z - st.trackPos.z;
@@ -491,22 +512,83 @@ export class RailNetwork {
       const rx = -st.tangent.z;
       const rz = st.tangent.x;
       const side = (dx * rx + dz * rz) * st.platformSide;
-      if (side >= 1.55 && side <= 7.9 && Math.abs(along) <= 11.2) {
+      // Elevated platform deck (exact span matching 6.54 m wide x 22.4 m long coping cap)
+      if (side >= 1.38 && side <= 7.95 && Math.abs(along) <= 11.22) {
         return st.trackPos.y + 0.72;
       }
       // Solid sloped access ramps on both ends of the platform (11.2 m .. 16.4 m)
-      if (side >= 1.65 && side <= 7.45 && Math.abs(along) > 11.2 && Math.abs(along) <= 16.4) {
-        const t = 1 - (Math.abs(along) - 11.2) / 5.2;
+      if (side >= 1.65 && side <= 7.65 && Math.abs(along) > 11.22 && Math.abs(along) <= 16.42) {
+        const t = 1 - (Math.abs(along) - 11.22) / 5.2;
         return st.trackPos.y + 0.72 * Math.max(0, t);
       }
-      // Front center approach staircase on the city/road-facing side (side 7.9 .. 10.5)
-      if (side > 7.9 && side <= 10.5 && Math.abs(along) <= 2.65) {
-        const t = 1 - (side - 7.9) / 2.6;
-        return st.trackPos.y + 0.72 * Math.max(0, t);
+      // Front center approach staircase on the city/road-facing side (side 7.90 .. 10.50)
+      if (side > 7.90 && side <= 10.55 && Math.abs(along) <= 2.48) {
+        const t = Math.min(1, Math.max(0, (side - 7.90) / 2.60));
+        return st.trackPos.y + 0.72 * (1 - t);
       }
     }
+    return null;
+  }
 
-    // 2. Quick trackbed check
+  /**
+   * Returns exact walkable elevation on railroad level-crossing aprons and sloped approach ramps
+   * so players and vehicles ride flush over the crossing instead of sinking to town road level (0.03 m).
+   */
+  public getLevelCrossingSurfaceHeight(x: number, z: number): number | null {
+    const apronHalfLen = 2.3;
+    const rampLen = 4.8;
+    for (const xing of LEVEL_CROSSING_DEFS) {
+      const dx = x - xing.x;
+      const dz = z - xing.z;
+      const c = Math.cos(xing.roadHeading);
+      const s = Math.sin(xing.roadHeading);
+      // Inverse Y-rotation into local crossing coordinates (local Z = road direction, local X = across road)
+      const localX = dx * c - dz * s;
+      const localZ = dx * s + dz * c;
+      const absZ = Math.abs(localZ);
+      const halfW = xing.roadWidth * 0.5 + 0.2;
+      if (Math.abs(localX) > halfW || absZ > apronHalfLen + rampLen) continue;
+
+      const baseY = xing.baseY ?? 0.0;
+      const trackH = this.getTrackbedHeightAt(xing.x, xing.z) ?? (baseY + 0.42);
+      // Deck top sits flush 1 cm beneath the steel rail running head (p.y + 0.285)!
+      const relPeakY = Math.max(0.11, trackH - baseY + 0.045);
+      // Apron deck spans [-2.3, +2.3] at exact box top (relPeakY + 0.09); ramps slope smoothly down to baseY + 0.03
+      if (absZ <= apronHalfLen) {
+        return baseY + relPeakY + 0.09;
+      }
+      const t = 1 - (absZ - apronHalfLen) / rampLen;
+      return baseY + 0.03 + (relPeakY + 0.05) * Math.max(0, Math.min(1, t));
+    }
+    return null;
+  }
+
+  private getTrackbedHeightAt(x: number, z: number): number | null {
+    let bestSq = 3.2 * 3.2;
+    let bestY: number | null = null;
+    for (let i = 0; i < this.samples.length - 1; i++) {
+      const p = this.samples[i].pos;
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestSq) {
+        bestSq = dSq;
+        bestY = p.y + 0.14;
+      }
+    }
+    return bestY;
+  }
+
+  public getSupportHeight(x: number, z: number): number | null {
+    // 1. Check station platforms, end ramps & front approach staircases first
+    const stationH = this.getStationSurfaceHeight(x, z);
+    if (stationH !== null) return stationH;
+
+    // 2. Check level-crossing aprons & approach ramps
+    const xingH = this.getLevelCrossingSurfaceHeight(x, z);
+    if (xingH !== null) return xingH;
+
+    // 3. Quick trackbed check
     let bestSq = 2.1 * 2.1;
     let bestY: number | null = null;
     for (let i = 0; i < this.samples.length - 1; i++) {
@@ -524,40 +606,49 @@ export class RailNetwork {
 
   private buildBallastAndRails(): void {
     const ballastMat = Textures.buildPBRMaterial(
-      { color: 0x8b867e, roughness: 0.94, metalness: 0.02, side: THREE.DoubleSide },
-      Textures.createGraniteRockTexture(1, 2),
-      { normalStrength: 2.2, minRough: 0.78, maxRough: 0.98 }
+      { color: 0xe2ddd4, roughness: 0.96, metalness: 0.02, side: THREE.DoubleSide },
+      Textures.createRailBallastTexture(1, 1),
+      { normalStrength: 2.8, minRough: 0.80, maxRough: 0.98 }
     );
-    const railSteelMat = new THREE.MeshStandardMaterial({
-      color: 0xd0d7e2,
-      roughness: 0.28,
-      metalness: 0.88
-    });
+    const railSteelMat = Textures.buildPBRMaterial(
+      { color: 0xe8edf5, roughness: 0.34, metalness: 0.82 },
+      Textures.createRailSteelTexture(1, 1),
+      { normalStrength: 1.15, minRough: 0.22, maxRough: 0.68 }
+    );
 
-    // 1. Trapezoidal gravel ballast ribbon (sits cleanly grounded along flat terrain & gentle contours)
+    // 1. Trapezoidal crushed-gravel ballast embankment (world-scaled UVs with oil/rust center band!)
     const ballastGeo = this.buildProfileRibbon([
-      [-this.bedHalfWidth - 1.15, -0.78],
-      [-this.bedHalfWidth, 0.03],
-      [this.bedHalfWidth, 0.03],
-      [this.bedHalfWidth + 1.15, -0.78]
-    ], 0.35);
+      [-this.bedHalfWidth - 1.25, -0.82],
+      [-this.bedHalfWidth, 0.035],
+      [this.bedHalfWidth, 0.035],
+      [this.bedHalfWidth + 1.25, -0.82]
+    ], 0.42);
     const ballastMesh = new THREE.Mesh(ballastGeo, ballastMat);
     ballastMesh.name = 'RailBallastEmbankment';
     ballastMesh.receiveShadow = true;
     this.group.add(ballastMesh);
 
-    // 2. Twin standard-gauge steel rails riding cleanly atop wooden sleepers (+0.135 .. +0.28)
+    // 2. Authentic flanged Vignoles I-profile twin steel rails (foot flange -> rusty web -> burnished crown)
     const hg = this.trackGauge * 0.5;
     for (const side of [-1, 1]) {
       const cx = side * hg;
       const railGeo = this.buildProfileRibbon([
-        [cx - 0.058, 0.135],
-        [cx - 0.048, 0.28],
-        [cx + 0.048, 0.28],
-        [cx + 0.058, 0.135]
-      ], 0.5);
+        [cx - 0.072, 0.135],
+        [cx - 0.068, 0.155],
+        [cx - 0.028, 0.165],
+        [cx - 0.026, 0.245],
+        [cx - 0.046, 0.252],
+        [cx - 0.044, 0.285],
+        [cx + 0.044, 0.285],
+        [cx + 0.046, 0.252],
+        [cx + 0.026, 0.245],
+        [cx + 0.028, 0.165],
+        [cx + 0.068, 0.155],
+        [cx + 0.072, 0.135]
+      ], 0.55);
       const railMesh = new THREE.Mesh(railGeo, railSteelMat);
       railMesh.name = side < 0 ? 'RailSteelLeft' : 'RailSteelRight';
+      railMesh.castShadow = true;
       railMesh.receiveShadow = true;
       this.group.add(railMesh);
     }
@@ -609,10 +700,15 @@ export class RailNetwork {
 
   private buildInstancedSleepersAndBridges(): void {
     const sleeperMat = Textures.buildPBRMaterial(
-      { color: 0x5c4230, roughness: 0.90 },
-      Textures.createWeatheredTimberTexture(2, 1),
-      { normalStrength: 2.0, minRough: 0.72, maxRough: 0.96 }
+      { color: 0xccb8a3, roughness: 0.92 },
+      Textures.createRailSleeperTexture(1, 1),
+      { normalStrength: 2.3, minRough: 0.72, maxRough: 0.96 }
     );
+    const tiePlateMat = new THREE.MeshStandardMaterial({
+      color: 0x3b2f2a,
+      roughness: 0.62,
+      metalness: 0.74
+    });
     const pierMat = Textures.buildPBRMaterial(
       { color: 0x9ca3af, roughness: 0.88 },
       Textures.createGraniteRockTexture(2, 2),
@@ -634,16 +730,22 @@ export class RailNetwork {
       metalness: 0.78
     });
 
-    // 1. Pitch-aligned Wooden Sleepers / Ties (~1.15 m spacing -> 1 InstancedMesh draw call!)
-    const sleeperGeo = new THREE.BoxGeometry(2.30, 0.10, 0.25);
-    const sleeperSpacing = 1.15;
+    // 1. Pitch-aligned Creosote Wooden Sleepers / Ties (~0.95 m spacing) + Cast-Iron Tie Plates (2 draw calls total!)
+    const sleeperGeo = new THREE.BoxGeometry(2.38, 0.10, 0.25);
+    const sleeperSpacing = 0.95;
     const numSleepers = Math.floor(this.totalLength / sleeperSpacing);
     const sleeperInst = new THREE.InstancedMesh(sleeperGeo, sleeperMat, numSleepers);
     sleeperInst.name = 'RailSleepersInstanced';
     sleeperInst.receiveShadow = true;
+
+    const plateGeo = new THREE.BoxGeometry(0.24, 0.028, 0.22);
+    const plateInst = new THREE.InstancedMesh(plateGeo, tiePlateMat, numSleepers * 2);
+    plateInst.name = 'RailTiePlatesInstanced';
+
     const sDummy = new THREE.Object3D();
     const sUp = new THREE.Vector3(0, 1, 0);
     const sBasis = new THREE.Matrix4();
+    const hg = this.trackGauge * 0.5;
     for (let i = 0; i < numSleepers; i++) {
       const s = this.sampleAt(i * sleeperSpacing);
       const localRight = new THREE.Vector3().crossVectors(sUp, s.tangent).normalize();
@@ -654,10 +756,25 @@ export class RailNetwork {
       sDummy.scale.set(1, 1, 1);
       sDummy.updateMatrix();
       sleeperInst.setMatrixAt(i, sDummy.matrix);
+
+      // Left & right cast-iron rail tie plates + clip shoulders seated beneath rail foot flange
+      for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+        const side = sideIdx === 0 ? -1 : 1;
+        sDummy.position.set(
+          s.position.x + localRight.x * side * hg + localUp.x * 0.145,
+          s.position.y + 0.145,
+          s.position.z + localRight.z * side * hg + localUp.z * 0.145
+        );
+        sDummy.quaternion.setFromRotationMatrix(sBasis);
+        sDummy.updateMatrix();
+        plateInst.setMatrixAt(i * 2 + sideIdx, sDummy.matrix);
+      }
     }
     sleeperInst.instanceMatrix.needsUpdate = true;
     sleeperInst.computeBoundingSphere();
-    this.group.add(sleeperInst);
+    plateInst.instanceMatrix.needsUpdate = true;
+    plateInst.computeBoundingSphere();
+    this.group.add(sleeperInst, plateInst);
 
     // 2. Compact Low-Level Bridges strictly for river dips & slight contour drops (NEVER in tunnels or flat city!)
     const bridgeDeckMats: THREE.Matrix4[] = [];
