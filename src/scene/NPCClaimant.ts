@@ -472,7 +472,14 @@ export class NPCClaimant {
             const findClip = (patterns: string[]) =>
               anims.find(c => patterns.some(p => c.name.toLowerCase().includes(p.toLowerCase())));
 
-            const idleClip = findClip(['idle', 'talk', 'stand', 'wait']) || anims[0];
+            const idleClip =
+              anims.find(c => c.name.toLowerCase() === 'idle') ||
+              anims.find(c => {
+                const n = c.name.toLowerCase();
+                return n.includes('idle') && !n.includes('sit') && !n.includes('pistol');
+              }) ||
+              findClip(['talk', 'stand', 'wait']) ||
+              anims[0];
             const action = this.mixer.clipAction(idleClip);
             action.play();
           }

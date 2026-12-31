@@ -527,7 +527,14 @@ export class WalkingNPC {
         const anims: THREE.AnimationClip[] = gltf.animations;
         const findClip = (patterns: string[]) =>
           anims.find(c => patterns.some(pat => c.name.toLowerCase().includes(pat)));
-        const idleClip = findClip(['idle', 'stand', 'wait']) || anims[0];
+        const idleClip =
+          anims.find(c => c.name.toLowerCase() === 'idle') ||
+          anims.find(c => {
+            const n = c.name.toLowerCase();
+            return n.includes('idle') && !n.includes('sit') && !n.includes('pistol');
+          }) ||
+          findClip(['stand', 'wait']) ||
+          anims[0];
         const walkClip = findClip(['walk', 'stride']) || idleClip;
         const runClip = findClip(['run', 'sprint', 'jog']) || walkClip;
         this.glbActions = {

@@ -1539,7 +1539,14 @@ export class PlayerCharacter {
         const findClip = (patterns: string[]): THREE.AnimationClip | undefined =>
           nonTpose.find(c => patterns.some(p => c.name.toLowerCase().includes(p.toLowerCase())));
 
-        const idleClip = findClip(['idle', 'stand', 'wait']) || anims[0];
+        const idleClip =
+          nonTpose.find(c => c.name.toLowerCase() === 'idle') ||
+          nonTpose.find(c => {
+            const n = c.name.toLowerCase();
+            return n.includes('idle') && !n.includes('sit') && !n.includes('pistol') && !n.includes('climb');
+          }) ||
+          findClip(['stand', 'wait']) ||
+          anims[0];
         const walkClip = findClip(['walk', 'stride', 'move']) || anims[3] || nonTpose[0] || anims[0];
         const runClip = findClip(['run', 'sprint', 'jog']) || anims[1] || nonTpose[0] || anims[0];
         const jumpClip = findClip(['jump']);
