@@ -4,4 +4,6 @@ release/
 .DS_Store
 *.log
 models/*.fbx
+models/*.glb
+models/*.zip
 

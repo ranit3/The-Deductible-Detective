@@ -1156,10 +1156,10 @@ export class TownEnvironment {
           position: [2.0, 0.03, -32.5],
           heading: Math.PI / 2
         },
-        // SUVs
+        // Classic 1975 Porsche 911 (930) Turbo Fleet (replaces normal SUVs; Endeavour stays as 4x4 SUV!)
         {
           id: 'car_urban_suv',
-          name: 'Pearl Urban Crossover SUV',
+          name: '1975 Porsche 911 Turbo (Grand Prix White)',
           modelKey: 'car_suv_white',
           bodyType: 'suv',
           position: [17.1, 0.03, 2.0],
@@ -1167,7 +1167,7 @@ export class TownEnvironment {
         },
         {
           id: 'car_trail_suv',
-          name: 'Highland Trail 4x4 SUV',
+          name: '1975 Porsche 911 Turbo (Oak Green)',
           modelKey: 'car_suv_green',
           bodyType: 'suv',
           position: [-21.5, 0.03, -8.2],
@@ -1175,7 +1175,7 @@ export class TownEnvironment {
         },
         {
           id: 'car_dockside_suv',
-          name: 'Dockside Patrol 4x4 SUV',
+          name: '1975 Porsche 911 Turbo (Gunmetal)',
           modelKey: 'car_suv_charcoal',
           bodyType: 'suv',
           position: [32.6, 0.03, -16.5],
@@ -1183,7 +1183,7 @@ export class TownEnvironment {
         },
         {
           id: 'car_ridge_ranger_suv',
-          name: 'Pinecrest Trailhead 4x4 SUV',
+          name: '1975 Porsche 911 Turbo (Guards Red)',
           modelKey: 'car_suv_green',
           bodyType: 'suv',
           position: [41.5, 0.03, 22.3],

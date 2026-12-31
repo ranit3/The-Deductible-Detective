@@ -499,9 +499,9 @@ export class NPCClaimant {
   }
 
   public update(time: number, playerPos: THREE.Vector3): boolean {
-    // 1. Animate Speech Beacon (Float & Rotate cleanly above new proportional toque hat)
+    // 1. Animate Speech Beacon (Float & Rotate cleanly above chef toque hat)
     this.speechBubbleGroup.rotation.y = time * 1.5;
-    this.speechBubbleGroup.position.y = 2.08 + Math.sin(time * 3.0) * 0.07;
+    this.speechBubbleGroup.position.y = 2.22 + Math.sin(time * 3.0) * 0.07;
 
     // 2. Proximity Check with Player
     const dist = Math.hypot(this.position.x - playerPos.x, this.position.z - playerPos.z);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { BoundingBox2D } from './PlayerCharacter';
 import { WORLD_BOUNDS } from './MountainOffroad';
 import { Textures } from './Textures';
@@ -601,8 +602,98 @@ export class DrivableCar {
     this.group.rotation.y = this.heading;
     this.group.userData = { carId: this.id, carName: this.name, bodyType: this.bodyType };
 
-    // Locate articulated suspension, steering, door, hood, trunk & damageable parts created by ModelLoader
-    this.group.traverse((child) => {
+    this.bindModelParts(this.group);
+
+    // Wrap 4-wheeler chassis + wheel hubs inside a terrain-aligned frame so wheels
+    // stay centered in their wheel arches on steep mountain slopes while carBody rolls/pitches independently.
+    if (!this.isTwoWheeler()) {
+      const frame = new THREE.Group();
+      frame.name = 'terrainFrame';
+      const existingChildren = [...this.group.children];
+      for (let i = 0; i < existingChildren.length; i++) {
+        frame.add(existingChildren[i]);
+      }
+      this.group.add(frame);
+      this.terrainFrame = frame;
+    }
+
+    this.bindInput();
+    this.buildHeadlightBeams();
+    this.syncHeadlightMaterials();
+
+    if (this.isTwoWheeler() && this.kickstandPivot) {
+      this.kickstandPivot.rotation.set(0.32, 0, 0.38);
+    }
+    if (this.bodyType === 'nsx') {
+      this.tryAttachCustomNSXGLB();
+    } else if (this.bodyType === 'hatchback') {
+      this.tryAttachCustomCivicGLB();
+    } else if (this.bodyType === 'mini') {
+      this.tryAttachCustomMiniGLB();
+    } else if (this.bodyType === 'suv') {
+      this.tryAttachCustomPorscheGLB();
+    } else if (this.bodyType === 'sportbike') {
+      this.tryAttachCustomH2RGLB();
+    }
+  }
+
+  private static nsxGlbPromise: Promise<THREE.Group> | null = null;
+  private static civicGlbPromise: Promise<THREE.Group> | null = null;
+  private static miniGlbPromise: Promise<THREE.Group> | null = null;
+  private static porscheGlbPromise: Promise<THREE.Group> | null = null;
+  private static h2rGlbPromise: Promise<THREE.Group> | null = null;
+
+  private bindModelParts(root: THREE.Object3D): void {
+    this.carBody = null;
+    this.doorFLPivot = null;
+    this.doorFRPivot = null;
+    this.hoodPivot = null;
+    this.trunkPivot = null;
+    this.engineHatchPivot = null;
+    this.engineHatchStruts.length = 0;
+    this.roofPivot = null;
+    this.roofCanopy = null;
+    this.roofRearGreenhouse = null;
+    this.roofFoldedStack = null;
+    this.doorWindowDrops.length = 0;
+    this.frontClipMesh = null;
+    this.rearClipMesh = null;
+    this.frontBumperMesh = null;
+    this.rearBumperMesh = null;
+    this.smokeGroup = null;
+    this.smokePuffs.length = 0;
+    this.shatterGroup = null;
+    this.shatterShards.length = 0;
+    this.glassMeshes.front = null;
+    this.glassMeshes.rear = null;
+    this.glassMeshes.left = null;
+    this.glassMeshes.right = null;
+    this.glassShards.front = null;
+    this.glassShards.rear = null;
+    this.glassShards.left = null;
+    this.glassShards.right = null;
+    this.steerFL = null;
+    this.steerFR = null;
+    this.forkSlider = null;
+    this.swingarmPivot = null;
+    this.kickstandPivot = null;
+    this.shockSpring = null;
+    this.wheelHubs.FL = null;
+    this.wheelHubs.FR = null;
+    this.wheelHubs.RL = null;
+    this.wheelHubs.RR = null;
+    this.wheels.length = 0;
+    this.popupHeadlights.length = 0;
+    this.headlights.left.mesh = null;
+    this.headlights.left.mat = null;
+    this.headlights.right.mesh = null;
+    this.headlights.right.mat = null;
+    this.taillights.left = { mesh: null, mat: null };
+    this.taillights.right = { mesh: null, mat: null };
+    this.shadowCasters.length = 0;
+
+    // Locate articulated suspension, steering, door, hood, trunk & damageable parts
+    root.traverse((child) => {
       if (child.name === 'carBody') this.carBody = child;
       else if (child.name === 'doorFL') this.doorFLPivot = child;
       else if (child.name === 'doorFR') this.doorFRPivot = child;
@@ -701,27 +792,398 @@ export class DrivableCar {
         this.shadowCasters.push(child as THREE.Mesh);
       }
     });
+  }
 
-    // Wrap 4-wheeler chassis + wheel hubs inside a terrain-aligned frame so wheels
-    // stay centered in their wheel arches on steep mountain slopes while carBody rolls/pitches independently.
-    if (!this.isTwoWheeler()) {
-      const frame = new THREE.Group();
-      frame.name = 'terrainFrame';
-      const existingChildren = [...this.group.children];
-      for (let i = 0; i < existingChildren.length; i++) {
-        frame.add(existingChildren[i]);
-      }
-      this.group.add(frame);
-      this.terrainFrame = frame;
+  private tryAttachCustomNSXGLB(): void {
+    if (typeof window === 'undefined' || !window.location || !window.location.origin) return;
+    if (!DrivableCar.nsxGlbPromise) {
+      const loader = new GLTFLoader();
+      DrivableCar.nsxGlbPromise = new Promise<THREE.Group>((resolve, reject) => {
+        loader.load('/models/cars/honda_nsx.glb', (gltf) => resolve(gltf.scene), undefined, reject);
+      });
     }
+    const isWhiteVariant =
+      this.id.toLowerCase().includes('white') || this.name.toLowerCase().includes('white');
+    DrivableCar.nsxGlbPromise
+      .then((src) => {
+        const clone = src.clone(true);
+        clone.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const clonedMats = srcMats.map((sm) => {
+            if (!sm) return sm;
+            const m = sm.clone() as THREE.MeshStandardMaterial;
+            const mn = String(m.name || '').toLowerCase();
+            const isGlass = mn.includes('glass');
+            if (mn === 'nsx_paint') {
+              if (isWhiteVariant) {
+                m.color.setHex(0xeceae2);
+                m.metalness = 0.14;
+                m.roughness = 0.20;
+              } else {
+                // Iconic Formula Red clearcoat
+                m.color.setHex(0xc8141b);
+                m.metalness = 0.22;
+                m.roughness = 0.18;
+              }
+              m.envMapIntensity = 1.45;
+            } else if (mn === 'nsx_roof') {
+              m.envMapIntensity = 1.50;
+            } else if (isGlass) {
+              m.transparent = true;
+              m.opacity = mn.includes('rear') ? 0.44 : 0.36;
+              m.depthWrite = false;
+              m.side = THREE.DoubleSide;
+              m.roughness = 0.06;
+              m.metalness = 0.22;
+              m.envMapIntensity = 1.55;
+            } else if (mn === 'nsx_rim' || mn === 'nsx_exhaust' || mn === 'nsx_headhousing') {
+              m.envMapIntensity = 1.45;
+            } else if (mn === 'nsx_headlightlens') {
+              m.emissive.setHex(0xfff4dc);
+              m.emissiveIntensity = 0;
+            } else if (mn === 'nsx_taillight') {
+              m.emissive.setHex(0xd91216);
+              m.emissiveIntensity = 0.12;
+            }
+            return m;
+          });
+          mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
+          const isGlassMesh = clonedMats.some((m) => String((m as THREE.Material)?.name || '').toLowerCase().includes('glass'));
+          mesh.castShadow = !isGlassMesh;
+          mesh.receiveShadow = !isGlassMesh;
+        });
 
-    this.bindInput();
-    this.buildHeadlightBeams();
-    this.syncHeadlightMaterials();
+        const host = this.terrainFrame || this.group;
+        while (host.children.length > 0) {
+          host.remove(host.children[0]);
+        }
+        host.add(clone);
+        this.headlightBeams.length = 0;
+        this.bindModelParts(host);
+        this.buildHeadlightBeams();
+        this.syncHeadlightMaterials();
+        this.setShadowsEnabled(this.shadowsEnabled);
+        // Preserve live lighting/pop-up state if swapped after startup
+        if (this.popupHeadlights.length > 0) {
+          for (let i = 0; i < this.popupHeadlights.length; i++) {
+            const slot = this.popupHeadlights[i];
+            slot.obj.rotation.x = slot.baseRotX - slot.liftAngle * this.headlightPopProgress;
+          }
+        }
+      })
+      .catch(() => {
+        // Keep procedural NSX fallback if GLB fails to load
+      });
+  }
 
-    if (this.isTwoWheeler() && this.kickstandPivot) {
-      this.kickstandPivot.rotation.set(0.32, 0, 0.38);
+  private tryAttachCustomCivicGLB(): void {
+    if (typeof window === 'undefined' || !window.location || !window.location.origin) return;
+    if (!DrivableCar.civicGlbPromise) {
+      const loader = new GLTFLoader();
+      DrivableCar.civicGlbPromise = new Promise<THREE.Group>((resolve, reject) => {
+        loader.load('/models/cars/civic_ek9.glb', (gltf) => resolve(gltf.scene), undefined, reject);
+      });
     }
+    const idL = `${this.id} ${this.name}`.toLowerCase();
+    // Classic EK9 Type R factory finishes mapped cleanly onto existing hatchback variants
+    const paintTint =
+      idL.includes('yellow') || idL.includes('sunburst') || idL.includes('pocket')
+        ? 0xf5cc2e // Sunlight Yellow EK9
+        : idL.includes('coral') || idL.includes('oakridge')
+          ? 0xdf3a3e // Milano Red EK9
+          : 0xf4f4f0; // Championship White EK9
+
+    DrivableCar.civicGlbPromise
+      .then((src) => {
+        const clone = src.clone(true);
+        clone.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const clonedMats = srcMats.map((sm) => {
+            if (!sm) return sm;
+            const m = sm.clone() as THREE.MeshStandardMaterial;
+            const mn = String(m.name || '').toLowerCase();
+            if (mn.includes('body_mat')) {
+              m.color.setHex(paintTint);
+              m.metalness = 0.14;
+              m.roughness = 0.18;
+              m.envMapIntensity = 1.4;
+            } else if (mn.includes('glass_02') || mn.includes('civic_taillight')) {
+              m.emissive.setHex(0xd91216);
+              m.emissiveIntensity = 0.16;
+              m.envMapIntensity = 1.3;
+            } else if (mn.includes('civic_headlight')) {
+              m.transparent = true;
+              m.opacity = 0.85;
+              m.emissive.setHex(0xfff4dc);
+              m.emissiveIntensity = 0;
+              m.roughness = 0.08;
+              m.envMapIntensity = 1.5;
+            } else if (mn.includes('glass_mat')) {
+              m.transparent = true;
+              m.opacity = 0.28;
+              m.depthWrite = false;
+              m.side = THREE.DoubleSide;
+              m.roughness = 0.06;
+              m.metalness = 0.16;
+              m.envMapIntensity = 1.5;
+            } else if (mn.includes('silver_mat') || mn.includes('mirror_mat')) {
+              m.envMapIntensity = 1.45;
+            }
+            return m;
+          });
+          mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
+          const isGlassMesh = clonedMats.some((m) => String((m as THREE.Material)?.name || '').toLowerCase().includes('glass_mat'));
+          mesh.castShadow = !isGlassMesh;
+          mesh.receiveShadow = !isGlassMesh;
+        });
+
+        const host = this.terrainFrame || this.group;
+        while (host.children.length > 0) {
+          host.remove(host.children[0]);
+        }
+        host.add(clone);
+        this.headlightBeams.length = 0;
+        this.bindModelParts(host);
+        this.buildHeadlightBeams();
+        this.syncHeadlightMaterials();
+        this.setShadowsEnabled(this.shadowsEnabled);
+      })
+      .catch(() => {
+        // Keep procedural hatchback fallback if GLB fails to load
+      });
+  }
+
+  private tryAttachCustomMiniGLB(): void {
+    if (typeof window === 'undefined' || !window.location || !window.location.origin) return;
+    if (!DrivableCar.miniGlbPromise) {
+      const loader = new GLTFLoader();
+      DrivableCar.miniGlbPromise = new Promise<THREE.Group>((resolve, reject) => {
+        loader.load('/models/cars/mini_cooper.glb', (gltf) => resolve(gltf.scene), undefined, reject);
+      });
+    }
+    const idL = `${this.id} ${this.name}`.toLowerCase();
+    const isSunny = idL.includes('sunny') || idL.includes('yellow');
+    const bodyHex = isSunny ? 0xeab308 : 0x3b6e50; // Sunny Yellow vs British Racing Sage Green
+    const roofHex = isSunny ? 0x16181d : 0xeeede8; // Contrast gloss black vs crisp white roof & mirror caps
+
+    DrivableCar.miniGlbPromise
+      .then((src) => {
+        const clone = src.clone(true);
+        clone.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const clonedMats = srcMats.map((sm) => {
+            if (!sm) return sm;
+            const m = sm.clone() as THREE.MeshStandardMaterial;
+            const mn = String(m.name || '').toLowerCase();
+            if (mn === 'kuzov_main_color') {
+              m.color.setHex(bodyHex);
+              m.metalness = isSunny ? 0.18 : 0.28;
+              m.roughness = 0.18;
+              m.envMapIntensity = 1.45;
+            } else if (mn === 'kuzov_potolok' || mn === 'mirrors_color') {
+              m.color.setHex(roofHex);
+              m.metalness = isSunny ? 0.22 : 0.08;
+              m.roughness = 0.16;
+              m.envMapIntensity = 1.45;
+            } else if (mn === 'panarama') {
+              m.transparent = true;
+              m.opacity = 0.72;
+              m.depthWrite = false;
+              m.side = THREE.DoubleSide;
+              m.envMapIntensity = 1.5;
+            } else if (mn.includes('glass_windows')) {
+              m.transparent = true;
+              m.opacity = 0.34;
+              m.depthWrite = false;
+              m.side = THREE.DoubleSide;
+              m.roughness = 0.06;
+              m.metalness = 0.18;
+              m.envMapIntensity = 1.5;
+            } else if (mn.includes('mini_headlight')) {
+              m.transparent = true;
+              m.opacity = 0.80;
+              m.emissive.setHex(0xfff4dc);
+              m.emissiveIntensity = 0;
+              m.roughness = 0.06;
+              m.envMapIntensity = 1.5;
+            } else if (mn.includes('mini_taillight') || mn.includes('glass_backlights')) {
+              m.emissive.setHex(0xd91216);
+              m.emissiveIntensity = 0.18;
+              m.envMapIntensity = 1.3;
+            } else if (mn.includes('back_lights_emissive')) {
+              m.emissive.setHex(0xef2323);
+              m.emissiveIntensity = 0.45;
+            } else if (mn.includes('koleso_mat_base') || mn.includes('koles_mat_spec') || mn.includes('tormoz')) {
+              m.envMapIntensity = 1.45;
+            }
+            return m;
+          });
+          mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
+          const isGlassMesh = clonedMats.some((m) => {
+            const mn = String((m as THREE.Material)?.name || '').toLowerCase();
+            return mn.includes('glass_windows') || mn.includes('panarama');
+          });
+          mesh.castShadow = !isGlassMesh;
+          mesh.receiveShadow = !isGlassMesh;
+        });
+
+        const host = this.terrainFrame || this.group;
+        while (host.children.length > 0) {
+          host.remove(host.children[0]);
+        }
+        host.add(clone);
+        this.headlightBeams.length = 0;
+        this.bindModelParts(host);
+        this.buildHeadlightBeams();
+        this.syncHeadlightMaterials();
+        this.setShadowsEnabled(this.shadowsEnabled);
+        if (this.roofPivot) {
+          this.roofBaseZ = this.roofPivot.position.z;
+        }
+      })
+      .catch(() => {
+        // Keep procedural Mini Cooper fallback if GLB fails to load
+      });
+  }
+
+  private tryAttachCustomPorscheGLB(): void {
+    if (typeof window === 'undefined' || !window.location || !window.location.origin) return;
+    if (!DrivableCar.porscheGlbPromise) {
+      const loader = new GLTFLoader();
+      DrivableCar.porscheGlbPromise = new Promise<THREE.Group>((resolve, reject) => {
+        loader.load('/models/cars/porsche_930.glb', (gltf) => resolve(gltf.scene), undefined, reject);
+      });
+    }
+    const idL = `${this.id} ${this.name}`.toLowerCase();
+    // Classic 1975 Porsche 911 (930) Turbo factory finishes replacing the normal SUV slots
+    const paintHex =
+      idL.includes('urban') || idL.includes('pearl') || idL.includes('white')
+        ? 0xefece4 // Grand Prix White
+        : idL.includes('dockside') || idL.includes('charcoal') || idL.includes('patrol')
+          ? 0x5a616b // Slate / Gunmetal Metallic
+          : idL.includes('ridge') || idL.includes('pinecrest')
+            ? 0xc61a1e // Guards Red
+            : 0x1f4a36; // Oak Green Metallic
+
+    DrivableCar.porscheGlbPromise
+      .then((src) => {
+        const clone = src.clone(true);
+        clone.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const clonedMats = srcMats.map((sm) => {
+            if (!sm) return sm;
+            const m = sm.clone() as THREE.MeshStandardMaterial;
+            const mn = String(m.name || '').toLowerCase();
+            if (mn === 'coat' || mn === 'paint') {
+              m.color.setHex(paintHex);
+              m.metalness = paintHex === 0xefece4 ? 0.14 : 0.26;
+              m.roughness = 0.15;
+              m.envMapIntensity = 1.5;
+            } else if (mn === 'glass') {
+              m.transparent = true;
+              m.opacity = 0.36;
+              m.depthWrite = false;
+              m.side = THREE.DoubleSide;
+              m.roughness = 0.06;
+              m.metalness = 0.20;
+              m.envMapIntensity = 1.5;
+            } else if (mn.includes('porsche_headlight')) {
+              m.transparent = true;
+              m.opacity = 0.78;
+              m.emissive.setHex(0xfff4dc);
+              m.emissiveIntensity = 0;
+              m.roughness = 0.06;
+              m.envMapIntensity = 1.5;
+            } else if (mn.includes('porsche_taillight')) {
+              m.emissive.setHex(0xd91216);
+              m.emissiveIntensity = 0.16;
+              m.envMapIntensity = 1.3;
+            } else if (mn.includes('930_chromes') || mn.includes('930_rim')) {
+              m.envMapIntensity = 1.48;
+            }
+            return m;
+          });
+          mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
+          const isGlassMesh = clonedMats.some((m) => String((m as THREE.Material)?.name || '').toLowerCase() === 'glass');
+          mesh.castShadow = !isGlassMesh;
+          mesh.receiveShadow = !isGlassMesh;
+        });
+
+        const host = this.terrainFrame || this.group;
+        while (host.children.length > 0) {
+          host.remove(host.children[0]);
+        }
+        host.add(clone);
+        this.headlightBeams.length = 0;
+        this.bindModelParts(host);
+        this.buildHeadlightBeams();
+        this.syncHeadlightMaterials();
+        this.setShadowsEnabled(this.shadowsEnabled);
+      })
+      .catch(() => {
+        // Keep procedural fallback if GLB fails to load
+      });
+  }
+
+  private tryAttachCustomH2RGLB(): void {
+    if (typeof window === 'undefined' || !window.location || !window.location.origin) return;
+    if (!DrivableCar.h2rGlbPromise) {
+      const loader = new GLTFLoader();
+      DrivableCar.h2rGlbPromise = new Promise<THREE.Group>((resolve, reject) => {
+        loader.load('/models/cars/kawasaki_h2r.glb', (gltf) => resolve(gltf.scene), undefined, reject);
+      });
+    }
+    DrivableCar.h2rGlbPromise
+      .then((src) => {
+        const clone = src.clone(true);
+        clone.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const clonedMats = srcMats.map((sm) => {
+            if (!sm) return sm;
+            const m = sm.clone() as THREE.MeshStandardMaterial;
+            const mn = String(m.name || '').toLowerCase();
+            if (mn === 'vt_liu.001') {
+              m.envMapIntensity = 1.6;
+            } else if (mn === 'vt_liu.006') {
+              m.envMapIntensity = 1.4;
+            } else if (mn === 'vt_liu.002' || mn === 'vt_liu') {
+              m.envMapIntensity = 1.5;
+            } else if (mn === 'vt_liu.015') {
+              m.transparent = true;
+              m.opacity = 0.42;
+              m.depthWrite = false;
+              m.side = THREE.DoubleSide;
+              m.envMapIntensity = 1.5;
+            }
+            return m;
+          });
+          mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
+          const isGlassMesh = clonedMats.some((m) => String((m as THREE.Material)?.name || '').toLowerCase() === 'vt_liu.015');
+          mesh.castShadow = !isGlassMesh;
+          mesh.receiveShadow = !isGlassMesh;
+        });
+
+        while (this.group.children.length > 0) {
+          this.group.remove(this.group.children[0]);
+        }
+        this.group.add(clone);
+        this.headlightBeams.length = 0;
+        this.bindModelParts(this.group);
+        this.setShadowsEnabled(this.shadowsEnabled);
+      })
+      .catch(() => {
+        // Keep procedural H2R fallback if GLB fails to load
+      });
   }
 
   public setShadowsEnabled(enabled: boolean): void {
@@ -742,6 +1204,13 @@ export class DrivableCar {
     while (cur && cur !== this.group) {
       x += cur.position.x;
       cur = cur.parent;
+    }
+    if (Math.abs(x) < 1e-4 && (obj as THREE.Mesh).isMesh) {
+      const g = (obj as THREE.Mesh).geometry;
+      if (g) {
+        if (!g.boundingBox) g.computeBoundingBox();
+        if (g.boundingBox) x += 0.5 * (g.boundingBox.min.x + g.boundingBox.max.x);
+      }
     }
     return x >= 0 ? 'left' : 'right';
   }
@@ -770,6 +1239,17 @@ export class DrivableCar {
       beam.name = `headlightBeam_${side}`;
       beam.visible = false;
       beam.position.set(0, 0, 0.04);
+      if (slot.mesh.geometry && slot.mesh.position.lengthSq() < 1e-4) {
+        slot.mesh.geometry.computeBoundingBox();
+        const bb = slot.mesh.geometry.boundingBox;
+        if (bb) {
+          beam.position.set(
+            0.5 * (bb.min.x + bb.max.x),
+            0.5 * (bb.min.y + bb.max.y),
+            bb.max.z + 0.02
+          );
+        }
+      }
       beam.rotation.x = 0.09;
       if (this.popupHeadlights.length > 0) {
         // Compensate for the popped-up pod's upward pitch so low-beams aim slightly down onto the road!

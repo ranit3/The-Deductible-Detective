@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { HouseInteractTarget, HouseSeat } from './HawthorneHouse';
 import { BoundingBox2D } from './PlayerCharacter';
 import { batchStaticMeshes } from './StaticBatcher';
@@ -30,6 +32,8 @@ export class StreetCafe {
   private cookLeftArm: THREE.Group | null = null;
   private cookSpatula: THREE.Group | null = null;
   private cookPatty: THREE.Mesh | null = null;
+  private cookGlbMixer: THREE.AnimationMixer | null = null;
+  private cookGlbLastTime: number = -1;
   private cookSteamPuffs: Array<{ mesh: THREE.Mesh; baseX: number; baseY: number; baseZ: number; phase: number; speed: number }> = [];
   // Vending machine animated state
   private vendFlapPivot: THREE.Group | null = null;
@@ -219,7 +223,13 @@ export class StreetCafe {
       }
     }
 
-    if (this.cookTorso) {
+    if (this.cookGlbMixer) {
+      const dt = this.cookGlbLastTime < 0 ? 0.016 : Math.min(0.05, Math.max(0.001, t - this.cookGlbLastTime));
+      this.cookGlbLastTime = t;
+      this.cookGlbMixer.update(dt);
+    }
+
+    if (this.cookTorso && !this.cookGlbMixer) {
       const breath = Math.sin(t * 2.1);
       this.cookTorso.position.y = 0.72 + breath * 0.012;
       this.cookTorso.rotation.y = Math.sin(t * 0.65) * 0.14;
@@ -554,6 +564,82 @@ export class StreetCafe {
 
     this.cookGroup = cook;
     this.detailGroup.add(cook);
+
+    // Replace procedural cook with the optimized chef GLB (with pleated toque hat!) in browser
+    this.tryAttachChefGLB(cook);
+  }
+
+  private tryAttachChefGLB(cookGroup: THREE.Group): void {
+    if (typeof window === 'undefined' || !window.location || !window.location.origin) return;
+    const loader = new GLTFLoader();
+    loader.load(
+      '/models/claimant.glb',
+      (gltf) => {
+        if (!gltf?.scene) return;
+        const chef = SkeletonUtils.clone(gltf.scene);
+        chef.rotation.y = 0; // GLB faces +Z; cookGroup is rotated -PI/2 to face West counter
+        chef.traverse((obj: any) => {
+          if (!obj.isMesh) return;
+          const oName = String(obj.name || '').toLowerCase();
+          const isTinyFeature =
+            oName.includes('eye') || oName.includes('lash') || oName.includes('teeth') || oName.includes('tongue') || oName.includes('mouth');
+          obj.castShadow = !isTinyFeature;
+          obj.receiveShadow = !isTinyFeature;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          const clonedMats = mats.map((src: any) => {
+            if (!src) return src;
+            const m = src.clone();
+            const mName = String(m.name || '').toLowerCase();
+            m.metalness = Math.min(m.metalness ?? 0.0, 0.15);
+            m.roughness = Math.max(m.roughness ?? 0.68, 0.44);
+            if (m.map) m.color.setHex(0xffffff);
+            if (mName.includes('hair') || mName.includes('eyelash') || oName.includes('hair') || oName.includes('eyelash')) {
+              m.side = THREE.DoubleSide;
+              if (m.alphaMap || m.transparent || m.map) {
+                m.alphaTest = (mName.includes('eyelash') || oName.includes('eyelash')) ? 0.55 : 0.35;
+                m.transparent = false;
+                m.depthWrite = true;
+              }
+            }
+            return m;
+          });
+          obj.material = Array.isArray(obj.material) ? clonedMats : clonedMats[0];
+        });
+
+        // Hide procedural body children cleanly, then attach realistic chef GLB
+        for (const ch of cookGroup.children) {
+          ch.visible = false;
+        }
+        this.cookTorso = null;
+        this.cookHead = null;
+        this.cookRightArm = null;
+        this.cookRightForearm = null;
+        this.cookLeftArm = null;
+        this.cookSpatula = null;
+        this.cookPatty = null;
+        cookGroup.add(chef);
+
+        if (gltf.animations && gltf.animations.length > 0) {
+          this.cookGlbMixer = new THREE.AnimationMixer(chef);
+          const anims: THREE.AnimationClip[] = gltf.animations;
+          const idleClip =
+            anims.find((c) => c.name.toLowerCase() === 'idle') ||
+            anims.find((c) => {
+              const n = c.name.toLowerCase();
+              return n.includes('idle') && !n.includes('sit') && !n.includes('pistol');
+            }) ||
+            anims[0];
+          const act = this.cookGlbMixer.clipAction(idleClip);
+          act.enabled = true;
+          act.setEffectiveWeight(1);
+          act.play();
+        }
+      },
+      undefined,
+      () => {
+        // Keep procedural cook fallback if GLB fails to load
+      }
+    );
   }
 
   private buildCafe(): void {
