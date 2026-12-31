@@ -228,7 +228,8 @@ export class FoliageScatter {
       { minX: 15.0, maxX: 28.5, minZ: -24.5, maxZ: -11.0 },   // Apex Auto Garage & lot
       { minX: -20.5, maxX: -2.0, minZ: -27.5, maxZ: -9.0 },   // Hawthorne House & driveway
       { minX: 31.0, maxX: 41.5, minZ: -78.5, maxZ: -61.5 },   // South Bay Level Crossing
-      { minX: 49.0, maxX: 65.5, minZ: 19.5, maxZ: 29.0 }      // Oakridge Rail Crossing
+      { minX: 46.5, maxX: 65.0, minZ: 19.5, maxZ: 29.2 },     // Oakridge Rail Crossing & approach ramps
+      { minX: 61.0, maxX: 80.5, minZ: 19.5, maxZ: 29.2 }      // Canyon Timber Bridge deck & abutments
     ];
 
     const addBounds = (b: { minX: number; maxX: number; minZ: number; maxZ: number } | undefined, pad = 2.0) => {

@@ -76,7 +76,7 @@ export function createExpandedCityCells(
     buildZoningAndCrossingCell({
       id: 'city_east_xing',
       label: 'Oakridge Rail Crossing',
-      bounds: { minX: 47, maxX: 68, minZ: 14, maxZ: 34 },
+      bounds: { minX: 46, maxX: 68, minZ: 14, maxZ: 34 },
       plots: [],
       crossings: eastCrossings,
       trees: [],
@@ -270,12 +270,14 @@ function buildZoningAndCrossingCell(opts: {
         xg.position.set(xing.x, baseY, xing.z);
         xg.rotation.y = xing.roadHeading;
 
-        // Solid concrete foundation plinth beneath the crossing deck (prevents any floating-box gap over ballast!)
+        // Solid concrete foundation plinth beneath the crossing deck (deepened on sloped crossings so zero air gap!)
+        const plinthBottomY = baseY > 0.01 ? -baseY - 0.35 : -0.25;
+        const plinthH = deckTopY - plinthBottomY;
         const plinth = new THREE.Mesh(
-          new THREE.BoxGeometry(xing.roadWidth + 0.52, deckTopY + 0.25, 4.72),
+          new THREE.BoxGeometry(xing.roadWidth + 0.52, plinthH, 4.72),
           curbMat
         );
-        plinth.position.y = (deckTopY - 0.25) * 0.5 - 0.015;
+        plinth.position.y = plinthBottomY + plinthH * 0.5 - 0.015;
         plinth.receiveShadow = true;
         xg.add(plinth);
 
@@ -306,76 +308,103 @@ function buildZoningAndCrossingCell(opts: {
 
         // Solid sloped asphalt approach ramps (textured with double yellow line, white edges, STOP bar & RXR!)
         for (const side of [-1, 1]) {
-          const rampLen = 4.8;
+          const rampLen = side < 0 ? (xing.westRampLen ?? 4.8) : (xing.eastRampLen ?? 4.8);
+          const outerWorldY = side < 0
+            ? (xing.westEndY ?? (baseY + 0.03))
+            : (xing.eastEndY ?? (baseY + 0.03));
+          const innerY = deckTopY;
+          const outerY = outerWorldY - baseY;
+          const deltaY = innerY - outerY;
+          const rampHyp = Math.hypot(rampLen, deltaY);
+
           const ramp = new THREE.Mesh(
-            new THREE.BoxGeometry(xing.roadWidth, 0.16, rampLen),
+            new THREE.BoxGeometry(xing.roadWidth, 0.16, rampHyp),
             [apronMat, apronMat, rampTexMat, apronMat, apronMat, apronMat]
           );
-          // 'YXZ' order: Rx(+pitch) raises the v=1 (STOP bar) edge first, then Ry(PI) rotates side=-1 cleanly onto the track!
+          // 'YXZ' order: Rx(pitch) sets inner edge (local -Z) to innerY & outer edge (local +Z) to outerY;
+          // Ry(PI) flips side=-1 cleanly so inner edge faces the track!
           ramp.rotation.order = 'YXZ';
-          ramp.rotation.set(Math.atan2(relPeakY, rampLen), side < 0 ? Math.PI : 0, 0);
-          ramp.position.set(0, relPeakY * 0.5, side * (2.28 + rampLen * 0.5));
+          ramp.rotation.set(Math.atan2(deltaY, rampLen), side < 0 ? Math.PI : 0, 0);
+          ramp.position.set(0, 0.5 * (innerY + outerY) - 0.08, side * (2.28 + rampLen * 0.5));
           ramp.receiveShadow = true;
           xg.add(ramp);
 
-          // Grounded wedge cheek skirts sealing both sides of each ramp down into ground (zero floating lip!)
+          // Grounded trapezoidal concrete cheek walls sealing both sides of each ramp down into the embankment
+          const skirtBottomY = baseY > 0.01 ? -baseY - 0.35 : -0.18;
+          const zInner = side * 2.28;
+          const zOuter = side * (2.28 + rampLen);
+          const zMin = Math.min(zInner, zOuter);
+          const zMax = Math.max(zInner, zOuter);
+          const yAtMin = side < 0 ? outerY : innerY;
+          const yAtMax = side < 0 ? innerY : outerY;
+          const cheekShape = new THREE.Shape();
+          // Shape lies in local XY mapped to world (Z, Y) via rotation.y = -PI/2
+          cheekShape.moveTo(zMin, skirtBottomY);
+          cheekShape.lineTo(zMax, skirtBottomY);
+          cheekShape.lineTo(zMax, yAtMax + 0.06);
+          cheekShape.lineTo(zMin, yAtMin + 0.06);
+          cheekShape.closePath();
+          const cheekGeo = new THREE.ExtrudeGeometry(cheekShape, { depth: 0.26, bevelEnabled: false });
+          cheekGeo.rotateY(-Math.PI / 2);
+          cheekGeo.translate(0.13, 0, 0);
           for (const sideX of [-1, 1]) {
-            const rampCurb = new THREE.Mesh(new THREE.BoxGeometry(0.26, relPeakY + 0.22, rampLen + 0.1), curbMat);
-            rampCurb.position.set(
-              sideX * (xing.roadWidth * 0.5 + 0.14),
-              relPeakY * 0.35 - 0.08,
-              side * (2.28 + rampLen * 0.5)
-            );
-            rampCurb.rotation.x = side * Math.atan2(relPeakY * 0.72, rampLen);
+            const rampCurb = new THREE.Mesh(cheekGeo, curbMat);
+            rampCurb.position.x = sideX * (xing.roadWidth * 0.5 + 0.14);
+            rampCurb.castShadow = true;
             rampCurb.receiveShadow = true;
             xg.add(rampCurb);
           }
 
-          // Crossbuck Gate Signal Assembly on outer road shoulder with concrete base pad & safety bollard
+          // Crossbuck Gate Signal Assembly on outer road shoulder with grounded concrete pier & safety bollard
           const gx = side * (xing.roadWidth * 0.5 + 0.98);
           const gz = side * 3.55;
+          const mastDistFromApron = Math.max(0, Math.abs(gz) - 2.3);
+          const mastRoadY = innerY + (outerY - innerY) * Math.min(1, mastDistFromApron / rampLen);
+          const mastOffsetY = baseY > 0.01 ? Math.max(0, mastRoadY - 0.12) : 0;
 
-          const mastBase = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.32, 0.66), curbMat);
-          mastBase.position.set(gx, 0.12, gz);
+          const padBottomY = baseY > 0.01 ? -baseY - 0.35 : -0.04;
+          const padTopY = mastOffsetY + 0.28;
+          const mastBase = new THREE.Mesh(new THREE.BoxGeometry(0.66, padTopY - padBottomY, 0.66), curbMat);
+          mastBase.position.set(gx, 0.5 * (padTopY + padBottomY), gz);
           mastBase.receiveShadow = true;
           xg.add(mastBase);
 
           const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.88, 8), yellowMat);
-          bollard.position.set(gx - side * 0.36, 0.44, gz + side * 0.46);
+          bollard.position.set(gx - side * 0.36, mastOffsetY + 0.44, gz + side * 0.46);
           const bCap = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.12, 8), flangeMat);
-          bCap.position.set(gx - side * 0.36, 0.82, gz + side * 0.46);
+          bCap.position.set(gx - side * 0.36, mastOffsetY + 0.82, gz + side * 0.46);
           xg.add(bollard, bCap);
 
           const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.135, 3.85, 10), steelMat);
-          mast.position.set(gx, 1.98, gz);
+          mast.position.set(gx, mastOffsetY + 1.98, gz);
           mast.castShadow = true;
           xg.add(mast);
 
           // Classic retroreflective "RAILROAD / CROSSING" X-buck sign blades
           const xBuckA = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.24, 0.06), xBuckRailMat);
-          xBuckA.position.set(gx, 3.18, gz + side * 0.15);
+          xBuckA.position.set(gx, mastOffsetY + 3.18, gz + side * 0.15);
           xBuckA.rotation.z = Math.PI / 4;
           const xBuckB = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.24, 0.06), xBuckCrossMat);
-          xBuckB.position.set(gx, 3.18, gz + side * 0.19);
+          xBuckB.position.set(gx, mastOffsetY + 3.18, gz + side * 0.19);
           xBuckB.rotation.z = -Math.PI / 4;
           xg.add(xBuckA, xBuckB);
 
           // Twin red alternating signal lamps with dark glare hoods/visors!
           const crossArm = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.10, 0.10), steelMat);
-          crossArm.position.set(gx, 2.38, gz + side * 0.12);
+          crossArm.position.set(gx, mastOffsetY + 2.38, gz + side * 0.12);
           xg.add(crossArm);
           for (const lx of [-0.38, 0.38]) {
             const backplate = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.05, 12), flangeMat);
             backplate.rotation.x = Math.PI / 2;
-            backplate.position.set(gx + lx, 2.38, gz + side * 0.14);
+            backplate.position.set(gx + lx, mastOffsetY + 2.38, gz + side * 0.14);
             const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.20, 10), steelMat);
             housing.rotation.x = Math.PI / 2;
-            housing.position.set(gx + lx, 2.38, gz + side * 0.19);
+            housing.position.set(gx + lx, mastOffsetY + 2.38, gz + side * 0.19);
             const hood = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.175, 0.20, 10, 1, true, 0, Math.PI), flangeMat);
             hood.rotation.set(Math.PI / 2, Math.PI, 0);
-            hood.position.set(gx + lx, 2.38, gz + side * 0.28);
+            hood.position.set(gx + lx, mastOffsetY + 2.38, gz + side * 0.28);
             const lens = new THREE.Mesh(new THREE.CircleGeometry(0.125, 12), redLampMat);
-            lens.position.set(gx + lx, 2.38, gz + side * 0.30);
+            lens.position.set(gx + lx, mastOffsetY + 2.38, gz + side * 0.30);
             if (side < 0) lens.rotation.y = Math.PI;
             xg.add(backplate, housing, hood, lens);
           }
@@ -383,7 +412,7 @@ function buildZoningAndCrossingCell(opts: {
           // Hinged red/white striped boom gate + cast-iron counterweight arm (raised open for traffic!)
           const gatePivot = new THREE.Group();
           gatePivot.name = `CrossingGate_${xing.id}_${side > 0 ? 'A' : 'B'}`;
-          gatePivot.position.set(gx, 1.18, gz);
+          gatePivot.position.set(gx, mastOffsetY + 1.18, gz);
           gatePivot.rotation.z = side * -1.35; // Raised open!
           const counterweight = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.22, 0.18), flangeMat);
           counterweight.position.set(side * 0.38, 0, 0);

@@ -994,8 +994,8 @@ const highPeakY = env.getGroundHeight(225.0, 75.0, 0);
 if (Math.abs(trailheadY - 0.03) > 0.15) {
   throw new Error(`Expected smooth Oakridge trailhead exit elevation ~0.03m, got ${trailheadY.toFixed(2)}m`);
 }
-if (Math.abs(bridgeDeckY - 2.75) > 0.05) {
-  throw new Error(`Expected Canyon Bridge deck at 2.75m, got ${bridgeDeckY.toFixed(2)}m`);
+if (Math.abs(bridgeDeckY - 1.85) > 0.05) {
+  throw new Error(`Expected Canyon Bridge deck at 1.85m, got ${bridgeDeckY.toFixed(2)}m`);
 }
 if (creekUnderBridgeY >= 0.0) {
   throw new Error(`Expected carved creek gorge beneath bridge (< 0m), got ${creekUnderBridgeY.toFixed(2)}m`);
@@ -1025,9 +1025,9 @@ for (let i = 0; i < 110; i++) {
 }
 rangerSuv.setOccupied(false);
 
-if (!crossedMidBridge || minYOnBridge < 2.55 || rangerSuv.position.x < 78.0) {
+if (!crossedMidBridge || minYOnBridge < 1.65 || rangerSuv.position.x < 78.0) {
   throw new Error(
-    `Expected Trailhead SUV to drive OVER the opaque Canyon Bridge (y ~ 2.75m), not under! ` +
+    `Expected Trailhead SUV to drive OVER the opaque Canyon Bridge (y ~ 1.85m), not under! ` +
     `crossedMidBridge=${crossedMidBridge}, minYOnBridge=${minYOnBridge.toFixed(2)}m, finalPos=(${rangerSuv.position.x.toFixed(2)}, ${rangerSuv.position.y.toFixed(2)}, ${rangerSuv.position.z.toFixed(2)})`
   );
 }

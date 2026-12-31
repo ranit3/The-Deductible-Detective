@@ -143,13 +143,13 @@ export class MountainOffroad {
   private terrainChunks: Array<{ mesh: THREE.Mesh; cx: number; cz: number }> = [];
   private anemometerRotor: THREE.Group | null = null;
 
-  // Bridge bounds (span over the carved canyon creek at x = 61.8..79.2, z = 24.4, wide enough for both lanes)
+  // Bridge bounds (span over the carved canyon creek at x = 64.1..79.2, z = 24.3, flush with Oakridge crossing east ramp)
   private readonly bridge = {
-    minX: 61.8,
+    minX: 64.1,
     maxX: 79.2,
     minZ: 20.6,
-    maxZ: 28.2,
-    deckY: 2.75
+    maxZ: 28.0,
+    deckY: 1.85
   };
 
   // Arched footbridge spanning Silverpine River (links North Ridge Pkwy directly to the camping area)
@@ -207,12 +207,13 @@ export class MountainOffroad {
     const mainControl: TrailPoint[] = [
       { x: 37.0, y: 0.03, z: 24.0, halfWidth: 3.1, shoulderWidth: 3.0, isAsphalt: true },
       { x: 46.0, y: 0.06, z: 24.2, halfWidth: 3.1, shoulderWidth: 3.2, isAsphalt: true },
-      { x: 55.0, y: 0.45, z: 24.2, halfWidth: 3.3, shoulderWidth: 3.5, isAsphalt: false },
-      { x: 58.8, y: 1.65, z: 24.3, halfWidth: 3.4, shoulderWidth: 3.6 },
-      { x: 62.2, y: 2.75, z: 24.4, halfWidth: 3.5, shoulderWidth: 3.6 }, // West Abutment meets bridge deck at exact 2.75m
-      { x: 70.5, y: 2.75, z: 24.4, halfWidth: 3.5, shoulderWidth: 2.5 }, // Over Canyon Bridge
-      { x: 78.8, y: 2.75, z: 24.4, halfWidth: 3.5, shoulderWidth: 3.6 }, // East Abutment meets bridge deck at exact 2.75m
-      { x: 84.5, y: 2.55, z: 24.0, halfWidth: 3.3, shoulderWidth: 3.8 },
+      { x: 50.8, y: 0.68, z: 24.3, halfWidth: 3.3, shoulderWidth: 3.5, isAsphalt: false },
+      { x: 55.0, y: 1.12, z: 24.3, halfWidth: 3.3, shoulderWidth: 3.5, isAsphalt: false },
+      { x: 59.3, y: 1.18, z: 24.3, halfWidth: 3.4, shoulderWidth: 3.6 },
+      { x: 64.1, y: 1.85, z: 24.3, halfWidth: 3.5, shoulderWidth: 3.6 }, // West Abutment meets bridge deck at exact 1.85m
+      { x: 71.5, y: 1.85, z: 24.3, halfWidth: 3.5, shoulderWidth: 2.5 }, // Over Canyon Bridge
+      { x: 79.2, y: 1.85, z: 24.3, halfWidth: 3.5, shoulderWidth: 3.6 }, // East Abutment meets bridge deck at exact 1.85m
+      { x: 84.5, y: 2.25, z: 24.0, halfWidth: 3.3, shoulderWidth: 3.8 },
       { x: 92.0, y: 3.10, z: 22.0, halfWidth: 3.2, shoulderWidth: 4.2 },
       { x: 108.0, y: 5.00, z: 14.0, halfWidth: 3.2, shoulderWidth: 4.5 },
       { x: 122.0, y: 7.10, z: 1.0, halfWidth: 3.3, shoulderWidth: 4.6 },
@@ -527,7 +528,7 @@ export class MountainOffroad {
     const loop = this.closestTrailSample(x, z, this.offroadLoopSegments);
 
     // Skip trail carving only across the open central gorge span (between stone abutments) so ramps meet bridge seamlessly!
-    const onBridgeSpan = x > 64.8 && x < 76.2 && Math.abs(z - 24.4) < 7.2;
+    const onBridgeSpan = x > 66.0 && x < 76.5 && Math.abs(z - 24.3) < 7.2;
 
     let trailWeight = 0;
     let asphaltWeight = 0;
@@ -871,13 +872,13 @@ export class MountainOffroad {
    * including the elevated Canyon Bridge deck when above the gorge.
    */
   public getGroundHeight(x: number, z: number, currentY?: number): number {
-    // 1. Check Canyon Bridge Deck (spans creek gorge at y = 2.75m)
+    // 1. Check Canyon Bridge Deck (spans creek gorge at bridge.deckY)
     if (
       x >= this.bridge.minX &&
       x <= this.bridge.maxX &&
       z >= this.bridge.minZ &&
       z <= this.bridge.maxZ &&
-      (currentY === undefined || currentY >= 1.0)
+      (currentY === undefined || currentY >= this.bridge.deckY - 1.0)
     ) {
       return this.bridge.deckY;
     }
@@ -931,7 +932,7 @@ export class MountainOffroad {
   }
 
   /**
-   * Timber-and-Steel Truss Canyon Bridge spanning the Mountain Creek Gorge (x = 62.6..78.4, z = 25.0).
+   * Timber-and-Steel Truss Canyon Bridge spanning the Mountain Creek Gorge (x = 64.1..79.2, z = 24.3).
    */
   private buildCanyonBridge(): void {
     const group = new THREE.Group();
@@ -967,8 +968,8 @@ export class MountainOffroad {
     const deckY = this.bridge.deckY;
     const halfSpanZ = deckWidth * 0.5;
 
-    // Solid Stone Masonry Abutments + Wing-Walls anchored deep into canyon banks
-    [this.bridge.minX + 1.4, this.bridge.maxX - 1.4].forEach((ax) => {
+    // Solid Stone Masonry Abutments + Wing-Walls anchored deep into canyon banks (outer faces flush with bridge ends)
+    [this.bridge.minX + 1.6, this.bridge.maxX - 1.6].forEach((ax) => {
       const abutment = new THREE.Mesh(new THREE.BoxGeometry(3.2, 5.8, deckWidth + 0.8), stoneMat);
       abutment.position.set(ax, deckY - 2.9, midZ);
       abutment.castShadow = true;
@@ -1013,8 +1014,8 @@ export class MountainOffroad {
 
     // Solid abutment colliders strictly inside the lower gorge beneath the deck (never block ramp traffic above!)
     this.colliders.push(
-      { minX: this.bridge.minX + 1.4, maxX: this.bridge.minX + 3.4, minZ: this.bridge.minZ - 0.3, maxZ: this.bridge.maxZ + 0.3, minY: -3.5, maxY: 1.6 },
-      { minX: this.bridge.maxX - 3.4, maxX: this.bridge.maxX - 1.4, minZ: this.bridge.minZ - 0.3, maxZ: this.bridge.maxZ + 0.3, minY: -3.5, maxY: 1.6 }
+      { minX: this.bridge.minX + 1.4, maxX: this.bridge.minX + 3.4, minZ: this.bridge.minZ - 0.3, maxZ: this.bridge.maxZ + 0.3, minY: -3.5, maxY: this.bridge.deckY - 0.85 },
+      { minX: this.bridge.maxX - 3.4, maxX: this.bridge.maxX - 1.4, minZ: this.bridge.minZ - 0.3, maxZ: this.bridge.maxZ + 0.3, minY: -3.5, maxY: this.bridge.deckY - 0.85 }
     );
 
     // Twin longitudinal timber wheel-runner wear strips
@@ -1064,16 +1065,16 @@ export class MountainOffroad {
       maxX: this.bridge.maxX,
       minZ: this.bridge.minZ - 0.55,
       maxZ: this.bridge.minZ - 0.05,
-      minY: 1.3,
-      maxY: 4.5
+      minY: this.bridge.deckY - 0.8,
+      maxY: this.bridge.deckY + 1.8
     });
     this.colliders.push({
       minX: this.bridge.minX,
       maxX: this.bridge.maxX,
       minZ: this.bridge.maxZ + 0.05,
       maxZ: this.bridge.maxZ + 0.55,
-      minY: 1.3,
-      maxY: 4.5
+      minY: this.bridge.deckY - 0.8,
+      maxY: this.bridge.deckY + 1.8
     });
   }
 
@@ -1721,7 +1722,7 @@ export class MountainOffroad {
       const loop = this.closestTrailSample(rx, rz, this.offroadLoopSegments);
       // Keep drivable trail surfaces, river, pond & camping clearing clear
       if (main.dist < main.halfWidth + 1.35 || loop.dist < loop.halfWidth + 1.35) continue;
-      if (rx > this.bridge.minX - 2 && rx < this.bridge.maxX + 2 && Math.abs(rz - 25.0) < 6.0) continue;
+      if (rx > this.bridge.minX - 2 && rx < this.bridge.maxX + 2 && Math.abs(rz - 24.3) < 6.0) continue;
       if (this.isNearWaterOrCamp(rx, rz, 0.2)) continue;
       if (isPointNearRailOrStation(rx, rz, 4.6)) continue;
 

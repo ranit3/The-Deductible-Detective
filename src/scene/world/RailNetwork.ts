@@ -70,11 +70,31 @@ export interface LevelCrossingDef {
   roadHeading: number;
   /** Road surface elevation beneath the crossing (0.0 for flat city streets) */
   baseY?: number;
+  /** Optional length of the local -Z approach ramp (defaults to 4.8 m) */
+  westRampLen?: number;
+  /** Optional length of the local +Z approach ramp (defaults to 4.8 m) */
+  eastRampLen?: number;
+  /** Optional world Y at the outer end of the local -Z approach ramp (defaults to baseY + 0.03) */
+  westEndY?: number;
+  /** Optional world Y at the outer end of the local +Z approach ramp (defaults to baseY + 0.03) */
+  eastEndY?: number;
 }
 
 export const LEVEL_CROSSING_DEFS: LevelCrossingDef[] = [
   { id: 'crossing_south', label: 'SOUTH BAY CROSSING', x: 36.0, z: -70.0, roadWidth: 9.6, roadHeading: 0 },
-  { id: 'crossing_east', label: 'OAKRIDGE RAIL CROSSING', x: 57.0, z: 24.2, roadWidth: 7.4, roadHeading: Math.PI / 2, baseY: 0.86 }
+  {
+    id: 'crossing_east',
+    label: 'OAKRIDGE RAIL CROSSING',
+    x: 57.0,
+    z: 24.3,
+    roadWidth: 7.4,
+    roadHeading: Math.PI / 2,
+    baseY: 0.86,
+    westRampLen: 7.5,
+    westEndY: 0.08,
+    eastRampLen: 4.8,
+    eastEndY: 1.85
+  }
 ];
 
 export const RAIL_CONTROL_POINTS: Array<[number, number, number]> = [
@@ -536,7 +556,6 @@ export class RailNetwork {
    */
   public getLevelCrossingSurfaceHeight(x: number, z: number): number | null {
     const apronHalfLen = 2.3;
-    const rampLen = 4.8;
     for (const xing of LEVEL_CROSSING_DEFS) {
       const dx = x - xing.x;
       const dz = z - xing.z;
@@ -547,18 +566,24 @@ export class RailNetwork {
       const localZ = dx * s + dz * c;
       const absZ = Math.abs(localZ);
       const halfW = xing.roadWidth * 0.5 + 0.2;
+      const westRampLen = xing.westRampLen ?? 4.8;
+      const eastRampLen = xing.eastRampLen ?? 4.8;
+      const isEast = localZ > 0;
+      const rampLen = isEast ? eastRampLen : westRampLen;
       if (Math.abs(localX) > halfW || absZ > apronHalfLen + rampLen) continue;
 
       const baseY = xing.baseY ?? 0.0;
       const trackH = this.getTrackbedHeightAt(xing.x, xing.z) ?? (baseY + 0.42);
       // Deck top sits flush 1 cm beneath the steel rail running head (p.y + 0.285)!
       const relPeakY = Math.max(0.11, trackH - baseY + 0.045);
-      // Apron deck spans [-2.3, +2.3] at exact box top (relPeakY + 0.09); ramps slope smoothly down to baseY + 0.03
+      const deckTopY = baseY + relPeakY + 0.09;
+      // Apron deck spans [-2.3, +2.3] at exact box top; ramps slope smoothly to each side's target endY
       if (absZ <= apronHalfLen) {
-        return baseY + relPeakY + 0.09;
+        return deckTopY;
       }
+      const endY = isEast ? (xing.eastEndY ?? (baseY + 0.03)) : (xing.westEndY ?? (baseY + 0.03));
       const t = 1 - (absZ - apronHalfLen) / rampLen;
-      return baseY + 0.03 + (relPeakY + 0.05) * Math.max(0, Math.min(1, t));
+      return endY + (deckTopY - endY) * Math.max(0, Math.min(1, t));
     }
     return null;
   }
