@@ -76,7 +76,7 @@ export class SceneManager {
   };
   private frameTimeAvg: number = 16.7;
   private frameSampleCount: number = 0;
-  private qualityCooldown: number = 8.0;
+  private qualityCooldown: number = 4.5;
   public autoQualityEnabled: boolean = true;
   public onAutoQualityChange: ((preset: GraphicsQuality, avgFps: number) => void) | null = null;
 
@@ -109,7 +109,7 @@ export class SceneManager {
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private bounceLight!: THREE.DirectionalLight;
-  private sunOffset = new THREE.Vector3(24, 44, -18);
+  private sunOffset = new THREE.Vector3(38, 28, -22);
   private noisePipeline: ProceduralNoisePipeline | null = null;
   public graphicsQuality: GraphicsQuality = 'balanced';
   public ambientOcclusionEnabled: boolean = true;
@@ -388,27 +388,27 @@ export class SceneManager {
 
   private setupLights() {
     // 1. Subtle Hemisphere Backup (PMREM Image-Based Lighting drives primary sky & ground ambient!)
-    this.hemiLight = new THREE.HemisphereLight(0xDBEEFF, 0x5C6878, 0.38);
+    this.hemiLight = new THREE.HemisphereLight(0xD2E4F5, 0x756C5F, 0.42);
     this.scene.add(this.hemiLight);
 
     // 2. Warm Key Sunlight with Crisp 1024px Texel-Snapped Shadows
-    this.sunLight = new THREE.DirectionalLight(0xFFF6E0, 2.15);
-    this.sunLight.position.set(22, 42, -18);
+    this.sunLight = new THREE.DirectionalLight(0xFFE9C2, 2.65);
+    this.sunLight.position.set(38, 28, -22);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 0.5;
-    this.sunLight.shadow.camera.far = 105;
-    this.sunLight.shadow.camera.left = -26;
-    this.sunLight.shadow.camera.right = 26;
-    this.sunLight.shadow.camera.top = 26;
-    this.sunLight.shadow.camera.bottom = -26;
+    this.sunLight.shadow.camera.far = 115;
+    this.sunLight.shadow.camera.left = -28;
+    this.sunLight.shadow.camera.right = 28;
+    this.sunLight.shadow.camera.top = 28;
+    this.sunLight.shadow.camera.bottom = -28;
     this.sunLight.shadow.bias = -0.00035;
     this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // 3. Soft Shadow-Side Bounce Fill (kept subtle so IBL contrast & metallic reflections pop)
-    this.bounceLight = new THREE.DirectionalLight(0xC2E0FF, 0.22);
+    // 3. Soft Shadow-Side Bounce Fill (kept subtle so warm-vs-cool contrast & metallic reflections pop)
+    this.bounceLight = new THREE.DirectionalLight(0xB5CAE0, 0.26);
     this.bounceLight.position.set(-18, 22, 20);
     this.scene.add(this.bounceLight);
 
@@ -846,12 +846,12 @@ export class SceneManager {
     this.frameTimeAvg += (ms - this.frameTimeAvg) * 0.04;
     this.frameSampleCount++;
     this.qualityCooldown -= delta;
-    if (this.qualityCooldown > 0 || this.frameSampleCount < 150) return;
+    if (this.qualityCooldown > 0 || this.frameSampleCount < 90) return;
     if (this.frameTimeAvg > 30 && this.graphicsQuality !== 'fast') {
       const next: GraphicsQuality = this.graphicsQuality === 'high' ? 'balanced' : 'fast';
       const fps = 1000 / this.frameTimeAvg;
       this.setGraphicsQuality(next);
-      this.qualityCooldown = 10.0;
+      this.qualityCooldown = 8.0;
       this.frameSampleCount = 0;
       this.frameTimeAvg = 16.7;
       this.onAutoQualityChange?.(next, fps);
@@ -1622,7 +1622,7 @@ export class SceneManager {
     }
 
     // Keep directional shadow frustum centered near active player/car (texel-snapped to prevent shimmer)
-    const texel = 52 / 1024;
+    const texel = 56 / 1024;
     const sx = Math.round(focusPos.x / texel) * texel;
     const sz = Math.round(focusPos.z / texel) * texel;
     this.sunLight.target.position.set(sx, focusPos.y, sz);

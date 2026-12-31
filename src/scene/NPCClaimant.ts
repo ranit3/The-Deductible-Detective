@@ -24,6 +24,7 @@ export class NPCClaimant {
   private bodyTiltGroup: THREE.Group = new THREE.Group();
 
   private speechBubbleGroup: THREE.Group;
+  private lastUpdateTime: number = -1;
   public position: THREE.Vector3 = new THREE.Vector3();
   public interactRadius: number = 2.8;
   public name: string = '';
@@ -432,18 +433,34 @@ export class NPCClaimant {
         (gltf) => {
           this.model = gltf.scene;
           this.group.add(this.model);
-          this.model.rotation.y = Math.PI;
+          // Mixamo GLBs exported via Blender (+Y up) face +Z forward
+          this.model.rotation.y = 0;
 
           // Hide procedural claimant when GLTF model is provided
           this.proceduralRoot.visible = false;
 
-          // Preserve textures
+          // Preserve PBR textures & configure crisp cutout alpha on Hair/Eyelashes
           this.model.traverse((obj: any) => {
             if (obj.isMesh) {
-              obj.castShadow = true;
-              obj.receiveShadow = true;
-              if (obj.material && obj.material.map) {
-                obj.material.color.setHex(0xFFFFFF);
+              const oName = String(obj.name || '').toLowerCase();
+              const isTinyFeature = oName.includes('eye') || oName.includes('lash') || oName.includes('teeth') || oName.includes('tongue') || oName.includes('mouth');
+              obj.castShadow = !isTinyFeature;
+              obj.receiveShadow = !isTinyFeature;
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              for (const mat of mats) {
+                if (!mat) continue;
+                const mName = String(mat.name || obj.name || '').toLowerCase();
+                mat.metalness = Math.min(mat.metalness ?? 0.0, 0.15);
+                mat.roughness = Math.max(mat.roughness ?? 0.65, 0.44);
+                if (mat.map) mat.color.setHex(0xFFFFFF);
+                if (mName.includes('hair') || mName.includes('eyelash') || mName.includes('eyeleash')) {
+                  mat.side = THREE.DoubleSide;
+                  if (mat.alphaMap || mat.transparent || mat.map) {
+                    mat.alphaTest = mName.includes('eyelash') || mName.includes('eyeleash') ? 0.55 : 0.35;
+                    mat.transparent = false;
+                    mat.depthWrite = true;
+                  }
+                }
               }
             }
           });
@@ -523,7 +540,17 @@ export class NPCClaimant {
     }
 
     if (this.mixer) {
-      this.mixer.update(0.016);
+      const dt = this.lastUpdateTime >= 0 ? Math.min(0.05, Math.max(0.001, time - this.lastUpdateTime)) : 0.016;
+      this.lastUpdateTime = time;
+      this.mixer.update(dt);
+      if (isNear) {
+        const dx = playerPos.x - this.position.x;
+        const dz = playerPos.z - this.position.z;
+        this.group.rotation.y = Math.atan2(dx, dz);
+        this.speechBubbleGroup.scale.set(1.15, 1.15, 1.15);
+      } else {
+        this.speechBubbleGroup.scale.set(1.0, 1.0, 1.0);
+      }
     }
 
     return isNear;

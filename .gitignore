@@ -3,4 +3,5 @@ dist/
 release/
 .DS_Store
 *.log
+models/*.fbx
 

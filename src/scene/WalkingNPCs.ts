@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { BoundingBox2D } from './PlayerCharacter';
 import { Textures } from './Textures';
 import {
@@ -62,6 +64,14 @@ CITY_FOOTPATH_NODES.NW_SE.neighbors = ['NW_SW', 'NW_NE', 'NE_SW', 'SW_NE'];
 
 export type NPCPersonality = 'flee' | 'fight' | 'cautious';
 
+export interface NPCTintOverrides {
+  top?: number;
+  bottom?: number;
+  shoes?: number;
+  hair?: number;
+  skin?: number;
+}
+
 export interface WalkingNPCConfig {
   id: string;
   name: string;
@@ -70,6 +80,12 @@ export interface WalkingNPCConfig {
   walkSpeed: number;
   startNodeId: string;
   laneOffset: number;
+  /** Optional rigged GLB variant path (falls back seamlessly to procedural rig if absent). */
+  modelPath?: string;
+  /** Optional height multiplier so shared base rigs look visually varied. */
+  heightScale?: number;
+  /** Optional per-NPC PBR diffuse tint multipliers (keeps NPCs diverse without cloning huge textures). */
+  tintOverrides?: NPCTintOverrides;
   palette: {
     skin: number;
     hair: number;
@@ -129,7 +145,16 @@ export class WalkingNPC {
   public hitStyle: NPCHitStyle = 'forward_tumble';
   public isLimping: boolean = false;
 
+  private static glbCache = new Map<string, Promise<any>>();
   private rig: NPCRig;
+  private glbModel: THREE.Object3D | null = null;
+  private glbMixer: THREE.AnimationMixer | null = null;
+  private glbActions: Record<string, THREE.AnimationAction> = {};
+  private glbCurrentAction: string = 'Idle';
+  private glbWalkRefSpeed: number = 1.65;
+  private glbAnimAccum: number = 0;
+  private glbShadowMeshes: THREE.Mesh[] = [];
+  private glbShadowsOn: boolean = true;
   private healthBarGroup: THREE.Group;
   private healthFillMesh: THREE.Mesh;
   private healthFillMat: THREE.MeshBasicMaterial;
@@ -213,6 +238,11 @@ export class WalkingNPC {
     this.rig.root.traverse((obj) => {
       obj.userData.walkingNpcId = config.id;
     });
+
+    // Asynchronously attach rigged GLB variant if configured (falls back cleanly to procedural rig)
+    if (config.modelPath) {
+      this.tryAttachGLBVariant(config.modelPath);
+    }
 
     // Floating health bar (hidden while at 100% health)
     this.healthBarGroup = new THREE.Group();
@@ -414,6 +444,125 @@ export class WalkingNPC {
       this.tumbleRollVel = (Math.random() - 0.5) * 1.2;
       this.tumbleYawVel = (Math.random() - 0.5) * 1.0;
     }
+  }
+
+  private tryAttachGLBVariant(modelPath: string): void {
+    if (typeof window === 'undefined' || !window.location || !window.location.origin) return;
+    let p = WalkingNPC.glbCache.get(modelPath);
+    if (!p) {
+      const loader = new GLTFLoader();
+      p = new Promise<any>((resolve, reject) => {
+        loader.load(modelPath, resolve, undefined, reject);
+      });
+      WalkingNPC.glbCache.set(modelPath, p);
+    }
+    p.then((gltf: any) => {
+      if (!gltf?.scene) return;
+      const cloned = SkeletonUtils.clone(gltf.scene);
+      const scale = this.config.heightScale ?? 1.0;
+      cloned.scale.setScalar(scale);
+      cloned.rotation.y = 0;
+
+      const tints = this.config.tintOverrides;
+      this.glbShadowMeshes.length = 0;
+      cloned.traverse((obj: any) => {
+        obj.userData.walkingNpcId = this.config.id;
+        if (!obj.isMesh) return;
+        const srcMats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        const oName = String(obj.name || '').toLowerCase();
+        const isTinyFeature = oName.includes('eye') || oName.includes('lash') || oName.includes('teeth') || oName.includes('tongue') || oName.includes('mouth');
+        obj.castShadow = !isTinyFeature;
+        obj.receiveShadow = !isTinyFeature;
+        if (!isTinyFeature) {
+          this.glbShadowMeshes.push(obj);
+        }
+        const clonedMats = srcMats.map((src: any) => {
+          if (!src) return src;
+          const m = src.clone();
+          const mName = String(m.name || '').toLowerCase();
+          const key = `${oName} ${mName}`;
+          m.metalness = Math.min(m.metalness ?? 0.0, 0.15);
+          m.roughness = Math.max(m.roughness ?? 0.68, 0.44);
+          if (m.map) m.color.setHex(0xFFFFFF);
+          if (key.includes('hair') || key.includes('eyelash') || key.includes('eyelassh')) {
+            m.side = THREE.DoubleSide;
+            if (m.alphaMap || m.transparent || m.map) {
+              m.alphaTest = key.includes('eyelash') || key.includes('eyelassh') ? 0.55 : 0.35;
+              m.transparent = false;
+              m.depthWrite = true;
+            }
+          }
+          // Apply subtle per-NPC clothing/hair/skin tint multipliers (check mesh name first so shared atlases still tint cleanly!)
+          if (tints) {
+            const isTop = oName.includes('top') || oName.includes('shirt') || oName.includes('sweater') || oName.includes('collar') || oName.includes('coat') || oName.includes('jacket') || oName.includes('suit');
+            const isBottom = oName.includes('bottom') || oName.includes('pant') || oName.includes('jean') || oName.includes('short') || oName.includes('trouser');
+            const isShoe = oName.includes('shoe') || oName.includes('boot');
+            const isHair = oName.includes('hair') || mName.includes('hair');
+            if (tints.top !== undefined && (isTop || (!isBottom && !isShoe && !isHair && (mName.includes('top') || mName.includes('shirt'))))) {
+              m.color.multiply(new THREE.Color(tints.top));
+            } else if (tints.bottom !== undefined && (isBottom || (!isTop && !isShoe && !isHair && (mName.includes('bottom') || mName.includes('pant'))))) {
+              m.color.multiply(new THREE.Color(tints.bottom));
+            } else if (tints.shoes !== undefined && (isShoe || mName.includes('shoe'))) {
+              m.color.multiply(new THREE.Color(tints.shoes));
+            } else if (tints.hair !== undefined && isHair) {
+              m.color.multiply(new THREE.Color(tints.hair));
+            } else if (tints.skin !== undefined && oName.includes('body') && !isHair) {
+              m.color.multiply(new THREE.Color(tints.skin));
+            }
+          }
+          return m;
+        });
+        obj.material = Array.isArray(obj.material) ? clonedMats : clonedMats[0];
+      });
+
+      // Keep rig.root transforms/tumbles/knockdowns intact; hide procedural body meshes inside it
+      this.rig.torsoPivot.visible = false;
+      this.rig.leftLegPivot.visible = false;
+      this.rig.rightLegPivot.visible = false;
+      this.rig.root.add(cloned);
+      this.glbModel = cloned;
+
+      if (gltf.animations && gltf.animations.length > 0) {
+        this.glbMixer = new THREE.AnimationMixer(cloned);
+        const anims: THREE.AnimationClip[] = gltf.animations;
+        const findClip = (patterns: string[]) =>
+          anims.find(c => patterns.some(pat => c.name.toLowerCase().includes(pat)));
+        const idleClip = findClip(['idle', 'stand', 'wait']) || anims[0];
+        const walkClip = findClip(['walk', 'stride']) || idleClip;
+        const runClip = findClip(['run', 'sprint', 'jog']) || walkClip;
+        this.glbActions = {
+          Idle: this.glbMixer.clipAction(idleClip),
+          Walk: this.glbMixer.clipAction(walkClip),
+          Run: this.glbMixer.clipAction(runClip)
+        };
+        for (const k in this.glbActions) {
+          const act = this.glbActions[k];
+          act.enabled = true;
+          act.setEffectiveWeight(k === 'Idle' ? 1 : 0);
+          act.play();
+        }
+        this.glbCurrentAction = 'Idle';
+      }
+    }).catch(() => {
+      // Silently stay on procedural rig when optional NPC GLB file isn't provided yet
+    });
+  }
+
+  private playGlbAction(name: 'Idle' | 'Walk' | 'Run', speed?: number): void {
+    if (!this.glbMixer || !this.glbActions[name]) return;
+    if (name === 'Walk' && speed !== undefined) {
+      this.glbActions.Walk.setEffectiveTimeScale(Math.max(0.55, Math.min(1.6, speed / this.glbWalkRefSpeed)));
+    } else if (name === 'Run' && speed !== undefined) {
+      this.glbActions.Run.setEffectiveTimeScale(Math.max(0.7, Math.min(1.45, speed / 3.6)));
+    }
+    if (this.glbCurrentAction === name) return;
+    const prev = this.glbActions[this.glbCurrentAction];
+    const next = this.glbActions[name];
+    next.enabled = true;
+    next.setEffectiveWeight(1);
+    next.time = Math.random() * 0.4;
+    if (prev) prev.crossFadeTo(next, 0.22, true);
+    this.glbCurrentAction = name;
   }
 
   private pickNextNode(fromId: string, prevId: string | null): string {
@@ -1600,6 +1749,27 @@ export class WalkingNPC {
       this.targetQuat.setFromRotationMatrix(this._mat);
       this.group.quaternion.slerp(this.targetQuat, Math.min(1, 8.0 * dt));
 
+      if (this.glbMixer) {
+        this.playGlbAction(activeSpeed > 2.35 ? 'Run' : 'Walk', activeSpeed);
+        const camDistSq = cameraPos
+          ? (this.position.x - cameraPos.x) ** 2 + (this.position.z - cameraPos.z) ** 2
+          : 0;
+        const shouldCast = camDistSq <= 24 * 24;
+        if (shouldCast !== this.glbShadowsOn) {
+          this.glbShadowsOn = shouldCast;
+          for (let s = 0; s < this.glbShadowMeshes.length; s++) {
+            this.glbShadowMeshes[s].castShadow = shouldCast;
+          }
+        }
+        // Distance-based skinning LOD: full rate <=18m, ~20Hz at 18-34m, ~10Hz beyond 34m
+        this.glbAnimAccum += dt;
+        const minStep = camDistSq > 34 * 34 ? 0.10 : (camDistSq > 18 * 18 ? 0.05 : 0);
+        if (this.glbAnimAccum >= minStep) {
+          this.glbMixer.update(this.glbAnimAccum);
+          this.glbAnimAccum = 0;
+        }
+      }
+
       const speedRatio = Math.min(1, activeSpeed / 3.6);
       const freq = this.isLimping ? 4.8 + speedRatio * 1.4 : 6.5 + speedRatio * 2.7;
       this.walkCycle += freq * dt;
@@ -1638,6 +1808,25 @@ export class WalkingNPC {
         this.rig.headGroup.rotation.set(-0.03, -Math.cos(this.walkCycle) * 0.025, 0);
       }
     } else {
+      if (this.glbMixer) {
+        this.playGlbAction('Idle');
+        const camDistSq = cameraPos
+          ? (this.position.x - cameraPos.x) ** 2 + (this.position.z - cameraPos.z) ** 2
+          : 0;
+        const shouldCast = camDistSq <= 24 * 24;
+        if (shouldCast !== this.glbShadowsOn) {
+          this.glbShadowsOn = shouldCast;
+          for (let s = 0; s < this.glbShadowMeshes.length; s++) {
+            this.glbShadowMeshes[s].castShadow = shouldCast;
+          }
+        }
+        this.glbAnimAccum += dt;
+        const minStep = camDistSq > 30 * 30 ? 0.12 : (camDistSq > 16 * 16 ? 0.06 : 0.025);
+        if (this.glbAnimAccum >= minStep) {
+          this.glbMixer.update(this.glbAnimAccum);
+          this.glbAnimAccum = 0;
+        }
+      }
       this.idleCycle += dt;
       this.lookGlanceTimer -= dt;
       if (this.lookGlanceTimer <= 0) {
@@ -1687,6 +1876,9 @@ export class WalkingNPCManager {
         walkSpeed: 1.55,
         startNodeId: 'NW_SW',
         laneOffset: 0.22,
+        modelPath: '/models/npcs/kate.glb',
+        heightScale: 0.98,
+        tintOverrides: { top: 0x8EB6E8, bottom: 0x64748B, hair: 0x7A543B, shoes: 0x475569 },
         palette: {
           skin: 0xE5B48A,
           hair: 0x3B2314,
@@ -1705,6 +1897,9 @@ export class WalkingNPCManager {
         walkSpeed: 2.15,
         startNodeId: 'SW_NE',
         laneOffset: -0.22,
+        modelPath: '/models/npcs/james.glb',
+        heightScale: 1.01,
+        tintOverrides: { top: 0x8CE0D6, bottom: 0x7C90A4 },
         palette: {
           skin: 0xC68B59,
           hair: 0x1C1917,
@@ -1723,6 +1918,9 @@ export class WalkingNPCManager {
         walkSpeed: 1.15,
         startNodeId: 'NE_SW',
         laneOffset: 0.18,
+        modelPath: '/models/npcs/leonard.glb',
+        heightScale: 0.99,
+        tintOverrides: { top: 0xA8C686, bottom: 0xB6ABA0, hair: 0xD8DDE3, shoes: 0x7A5536 },
         palette: {
           skin: 0xF1C7A5,
           hair: 0xCBD5E1,
@@ -1741,6 +1939,9 @@ export class WalkingNPCManager {
         walkSpeed: 2.45,
         startNodeId: 'NW_NE',
         laneOffset: 0.20,
+        modelPath: '/models/npcs/kate.glb',
+        heightScale: 1.02,
+        tintOverrides: { top: 0xF294A8, bottom: 0x73829A, hair: 0xB86A35, shoes: 0xE2E8F0 },
         palette: {
           skin: 0xF0C9A9,
           hair: 0xB45309,
@@ -1759,6 +1960,9 @@ export class WalkingNPCManager {
         walkSpeed: 1.48,
         startNodeId: 'SW_SW',
         laneOffset: 0.16,
+        modelPath: '/models/npcs/james.glb',
+        heightScale: 1.06,
+        tintOverrides: { top: 0x7B8CA6, bottom: 0x5C6B7E, skin: 0xB89172 },
         palette: {
           skin: 0x8D5524,
           hair: 0x111827,
@@ -1777,6 +1981,9 @@ export class WalkingNPCManager {
         walkSpeed: 1.38,
         startNodeId: 'SE_NW',
         laneOffset: -0.18,
+        modelPath: '/models/npcs/kate.glb',
+        heightScale: 0.95,
+        tintOverrides: { top: 0xF5C97A, bottom: 0x8C8278, hair: 0x4A3728, shoes: 0x92623D },
         palette: {
           skin: 0xF3D2B8,
           hair: 0x292524,
@@ -1795,6 +2002,9 @@ export class WalkingNPCManager {
         walkSpeed: 1.95,
         startNodeId: 'SE_SE',
         laneOffset: 0.22,
+        modelPath: '/models/npcs/leonard.glb',
+        heightScale: 1.04,
+        tintOverrides: { top: 0x8A98E8, bottom: 0x5B6478, hair: 0x3A3532, skin: 0xC99F7E },
         palette: {
           skin: 0xA8704A,
           hair: 0x1C1917,
@@ -1813,6 +2023,9 @@ export class WalkingNPCManager {
         walkSpeed: 1.28,
         startNodeId: 'NE_NW',
         laneOffset: -0.20,
+        modelPath: '/models/npcs/kate.glb',
+        heightScale: 0.93,
+        tintOverrides: { top: 0xD6829A, bottom: 0x526074, hair: 0x26262C, shoes: 0x6B4B34 },
         palette: {
           skin: 0xEAD0B3,
           hair: 0x18181B,

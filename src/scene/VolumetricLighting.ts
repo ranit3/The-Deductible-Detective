@@ -38,7 +38,7 @@ export class VolumetricLighting {
   private readonly scatterMat: THREE.ShaderMaterial;
   private enabled: boolean = true;
 
-  private readonly sunDir = new THREE.Vector3(22, 42, -18).normalize();
+  private readonly sunDir = new THREE.Vector3(38, 28, -22).normalize();
   private readonly upAxis = new THREE.Vector3(0, 1, 0);
   private readonly _quat = new THREE.Quaternion();
 

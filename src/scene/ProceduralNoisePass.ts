@@ -24,18 +24,18 @@ export const ProceduralNoiseShader = {
     tDiffuse: { value: null as THREE.Texture | null },
     uTime: { value: 0.0 },
     uResolution: { value: new THREE.Vector2(1280, 720) },
-    uStrength: { value: 0.018 },
+    uStrength: { value: 0.012 },
     uSurfaceNoiseStrength: { value: 0.0 },
     uDitherStrength: { value: 1.0 / 255.0 },
-    uVignetteStrength: { value: 0.035 },
+    uVignetteStrength: { value: 0.030 },
     uEnabled: { value: 1.0 },
     // Zero-cost cinematic color grading uniforms (synced to active HDRI preset)
     uGradingEnabled: { value: 1.0 },
-    uContrast: { value: 1.06 },
-    uSaturation: { value: 1.10 },
-    uTempBalance: { value: new THREE.Vector3(1.01, 1.0, 0.99) },
-    uShadowTint: { value: new THREE.Vector3(-0.012, -0.004, 0.018) },
-    uHighlightTint: { value: new THREE.Vector3(0.018, 0.008, -0.010) }
+    uContrast: { value: 1.08 },
+    uSaturation: { value: 1.04 },
+    uTempBalance: { value: new THREE.Vector3(1.02, 1.00, 0.97) },
+    uShadowTint: { value: new THREE.Vector3(-0.004, -0.002, 0.006) },
+    uHighlightTint: { value: new THREE.Vector3(0.020, 0.010, -0.012) }
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -189,7 +189,7 @@ export class SmartGTAOPass extends GTAOPass {
     camera: THREE.Camera,
     width: number,
     height: number,
-    resolutionScale: number = 0.38
+    resolutionScale: number = 0.32
   ) {
     const scaledW = Math.max(1, Math.floor(width * resolutionScale));
     const scaledH = Math.max(1, Math.floor(height * resolutionScale));
@@ -333,15 +333,15 @@ export function createProceduralNoisePipeline(
   composer.setSize(Math.max(1, Math.floor(cssSize.x)), Math.max(1, Math.floor(cssSize.y)));
 
   const renderPass = new RenderPass(scene, camera);
-  const gtaoPass = new SmartGTAOPass(scene, camera, w, h, 0.38);
+  const gtaoPass = new SmartGTAOPass(scene, camera, w, h, 0.32);
   gtaoPass.output = GTAOPass.OUTPUT.Default;
   const outputPass = new OutputPass();
 
   // Emissive Bloom: runs in linear HDR BEFORE ACES tone mapping. The high-pass keys off the brightest
   // colour channel (not luma) so saturated emissives (red tail-lights, signals, neon) glow, while
   // sunlit diffuse surfaces (max channel ~<=1.0) stay crisp - no global haze.
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.max(1, w >> 1), Math.max(1, h >> 1)), 0.42, 0.55, 1.05);
-  bloomPass.threshold = 1.05;
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.max(1, w >> 1), Math.max(1, h >> 1)), 0.28, 0.50, 1.20);
+  bloomPass.threshold = 1.20;
   bloomPass.materialHighPassFilter.fragmentShader = /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform vec3 defaultColor;
@@ -383,22 +383,22 @@ export function createProceduralNoisePipeline(
       const u = noisePass.uniforms;
       if (preset === 'golden') {
         u.uContrast.value = 1.09;
-        u.uSaturation.value = 1.14;
-        u.uTempBalance.value.set(1.045, 1.00, 0.94);
-        u.uShadowTint.value.set(-0.018, -0.008, 0.022);
-        u.uHighlightTint.value.set(0.036, 0.014, -0.018);
+        u.uSaturation.value = 1.08;
+        u.uTempBalance.value.set(1.04, 1.00, 0.94);
+        u.uShadowTint.value.set(-0.008, -0.004, 0.012);
+        u.uHighlightTint.value.set(0.030, 0.012, -0.016);
       } else if (preset === 'overcast') {
-        u.uContrast.value = 1.08;
-        u.uSaturation.value = 0.95;
-        u.uTempBalance.value.set(0.97, 0.99, 1.03);
-        u.uShadowTint.value.set(-0.012, -0.004, 0.014);
-        u.uHighlightTint.value.set(0.006, 0.008, 0.014);
+        u.uContrast.value = 1.07;
+        u.uSaturation.value = 0.94;
+        u.uTempBalance.value.set(0.99, 1.00, 1.01);
+        u.uShadowTint.value.set(-0.006, -0.002, 0.008);
+        u.uHighlightTint.value.set(0.006, 0.006, 0.008);
       } else {
-        u.uContrast.value = 1.06;
-        u.uSaturation.value = 1.10;
-        u.uTempBalance.value.set(1.01, 1.00, 0.99);
-        u.uShadowTint.value.set(-0.012, -0.004, 0.018);
-        u.uHighlightTint.value.set(0.018, 0.008, -0.010);
+        u.uContrast.value = 1.08;
+        u.uSaturation.value = 1.04;
+        u.uTempBalance.value.set(1.02, 1.00, 0.97);
+        u.uShadowTint.value.set(-0.004, -0.002, 0.006);
+        u.uHighlightTint.value.set(0.020, 0.010, -0.012);
       }
     },
     resize(width: number, height: number, pixelRatio: number) {

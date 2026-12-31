@@ -299,11 +299,11 @@ export class Textures {
           const fleck = grain > 0.968 ? 28 : (grain < 0.03 ? -12 : 0);
           const shade = (fbm - 0.5) * 44 + fleck;
 
-          // Slate-charcoal base matched to original palette (#334155)
+          // Neutral weathered charcoal asphalt (no unnatural royal-blue tint under sky IBL)
           const idx = (py * w + px) * 4;
-          data[idx] = Math.max(0, Math.min(255, Math.round(52 + shade * 0.92)));
-          data[idx + 1] = Math.max(0, Math.min(255, Math.round(64 + shade * 0.96)));
-          data[idx + 2] = Math.max(0, Math.min(255, Math.round(80 + shade * 1.02)));
+          data[idx] = Math.max(0, Math.min(255, Math.round(58 + shade * 0.96)));
+          data[idx + 1] = Math.max(0, Math.min(255, Math.round(60 + shade * 0.98)));
+          data[idx + 2] = Math.max(0, Math.min(255, Math.round(64 + shade * 1.00)));
           data[idx + 3] = 255;
         }
       }
@@ -331,10 +331,10 @@ export class Textures {
     return this.makeCanvas('sidewalk_v2', 512, 512, (ctx, w, h) => {
       // Base weathered concrete tone with subtle slab-to-slab tonal variation
       const slabs = [
-        [0, 0, '#CDD4DC'],
-        [256, 0, '#C5CDD6'],
-        [0, 256, '#C8D0D9'],
-        [256, 256, '#D1D7DF']
+        [0, 0, '#D5D4CE'],
+        [256, 0, '#CDCBC5'],
+        [0, 256, '#D0CFC9'],
+        [256, 256, '#D8D6D0']
       ] as const;
       for (const [sx, sy, hex] of slabs) {
         ctx.fillStyle = hex;

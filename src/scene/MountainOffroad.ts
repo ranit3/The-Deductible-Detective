@@ -558,6 +558,16 @@ export class MountainOffroad {
       trailWeight = Math.max(trailWeight, loopSurface);
     }
 
+    // Keep terrain cleanly below the bridge sub-deck so bank dirt never pokes through the timber planks
+    if (
+      x >= this.bridge.minX - 0.5 &&
+      x <= this.bridge.maxX + 0.5 &&
+      z >= this.bridge.minZ - 0.5 &&
+      z <= this.bridge.maxZ + 0.5
+    ) {
+      rawH = Math.min(rawH, this.bridge.deckY - 0.30);
+    }
+
     return { y: rawH, trailWeight, asphaltWeight, wetWeight };
   }
 
@@ -968,18 +978,18 @@ export class MountainOffroad {
     const deckY = this.bridge.deckY;
     const halfSpanZ = deckWidth * 0.5;
 
-    // Solid Stone Masonry Abutments + Wing-Walls anchored deep into canyon banks (outer faces flush with bridge ends)
+    // Solid Stone Masonry Abutments + Wing-Walls anchored deep into canyon banks (top cleanly below sub-deck to prevent z-fighting!)
     [this.bridge.minX + 1.6, this.bridge.maxX - 1.6].forEach((ax) => {
-      const abutment = new THREE.Mesh(new THREE.BoxGeometry(3.2, 5.8, deckWidth + 0.8), stoneMat);
-      abutment.position.set(ax, deckY - 2.9, midZ);
+      const abutment = new THREE.Mesh(new THREE.BoxGeometry(3.2, 5.5, deckWidth + 0.8), stoneMat);
+      abutment.position.set(ax, deckY - 3.05, midZ);
       abutment.castShadow = true;
       abutment.receiveShadow = true;
       group.add(abutment);
 
-      // Solid stone parapet end-posts
+      // Solid stone parapet end-posts seated cleanly onto lowered abutment shoulders
       [-halfSpanZ - 0.1, halfSpanZ + 0.1].forEach((dz) => {
-        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.35, 0.55), stoneMat);
-        pillar.position.set(ax, deckY + 0.65, midZ + dz);
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.65, 0.55), stoneMat);
+        pillar.position.set(ax, deckY + 0.50, midZ + dz);
         pillar.castShadow = true;
         group.add(pillar);
       });

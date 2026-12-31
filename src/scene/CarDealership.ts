@@ -160,7 +160,7 @@ export class CarDealership {
   public updateReflectorProximity(focusPos: THREE.Vector3): void {
     const dx = focusPos.x - 0.5 * (this.bounds.minX + this.bounds.maxX);
     const dz = focusPos.z - 0.5 * (this.bounds.minZ + this.bounds.maxZ);
-    this.reflectorInRange = (dx * dx + dz * dz) <= 24 * 24;
+    this.reflectorInRange = (dx * dx + dz * dz) <= 16 * 16;
     if (this.floorReflector) {
       this.floorReflector.visible = this.reflectionsEnabled && this.interiorGroup.visible && this.reflectorInRange;
     }
@@ -175,11 +175,11 @@ export class CarDealership {
     }
     if (this.showroomLightA) {
       this.showroomLightA.visible = loaded;
-      this.showroomLightA.intensity = loaded ? 1.85 : 0;
+      this.showroomLightA.intensity = loaded ? 2.2 : 0;
     }
     if (this.showroomLightB) {
       this.showroomLightB.visible = loaded;
-      this.showroomLightB.intensity = loaded ? 1.85 : 0;
+      this.showroomLightB.intensity = loaded ? 2.2 : 0;
     }
   }
 
@@ -279,7 +279,7 @@ export class CarDealership {
       map: Textures.createSidewalkTexture(6, 2),
       roughness: 0.72
     });
-    const whiteFacadeMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.42, metalness: 0.10 });
+    const whiteFacadeMat = new THREE.MeshStandardMaterial({ color: 0xe4e5e7, roughness: 0.58, metalness: 0.08 });
     const claddingMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: Textures.createModernCladdingTexture(5, 2),
@@ -301,16 +301,16 @@ export class CarDealership {
     });
 
     this.northGlassMat = new THREE.MeshStandardMaterial({
-      color: 0xc8ebff,
-      roughness: 0.06,
-      metalness: 0.28,
+      color: 0xdbe8f0,
+      roughness: 0.08,
+      metalness: 0.22,
       transparent: true,
-      opacity: 0.30,
+      opacity: 0.22,
       side: THREE.DoubleSide,
       depthWrite: false
     });
     const sideGlassMat = this.northGlassMat.clone();
-    sideGlassMat.opacity = 0.28;
+    sideGlassMat.opacity = 0.20;
 
     // --- 1. Concrete Foundation Terrace, Showroom Tile Slab & Front Plaza (zero Z-fighting!) ---
     const plinth = new THREE.Mesh(
@@ -332,7 +332,7 @@ export class CarDealership {
       clipBias: 0.004,
       textureWidth: 256,
       textureHeight: 256,
-      color: 0x6b7688
+      color: 0x7c7b79
     });
     reflector.name = 'DealershipFloorReflector';
     reflector.rotation.x = -Math.PI / 2;
@@ -491,10 +491,10 @@ export class CarDealership {
     canopyLed.position.set(cx, roofY - 0.01, b.maxZ + 2.02);
     this.roofGroup.add(canopyLed);
 
-    // Dual Showroom Interior Lighting Rigs
-    this.showroomLightA = new VirtualPointLight(0xf8fafc, 1.85, 16, 1.4);
+    // Dual Showroom Interior Lighting Rigs (warm architectural gallery glow)
+    this.showroomLightA = new VirtualPointLight(0xfff2dc, 2.2, 16, 1.4);
     this.showroomLightA.position.set(-9.6, roofY - 0.5, -56.4);
-    this.showroomLightB = new VirtualPointLight(0xf8fafc, 1.85, 16, 1.4);
+    this.showroomLightB = new VirtualPointLight(0xfff2dc, 2.2, 16, 1.4);
     this.showroomLightB.position.set(-0.4, roofY - 0.5, -56.4);
     this.interiorGroup.add(this.showroomLightA, this.showroomLightB);
 
