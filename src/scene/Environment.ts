@@ -303,9 +303,9 @@ export class Environment {
     floor.receiveShadow = true;
     this.scene.add(floor);
 
-    // Front Entrance Walkway / Porch (Cobblestone texture, aligned at y = 0.10)
-    const porch = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.10, 4.2), porchMat);
-    porch.position.set(0, 0.05, -1.1);
+    // Front Entrance Walkway / Porch (Cobblestone texture, trimmed to inner sidewalk edge z = -1.9 to prevent z-fighting)
+    const porch = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.10, 2.9), porchMat);
+    porch.position.set(0, 0.05, -0.45);
     porch.receiveShadow = true;
     this.scene.add(porch);
 
