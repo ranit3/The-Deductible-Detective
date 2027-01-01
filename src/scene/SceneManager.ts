@@ -1033,7 +1033,7 @@ export class SceneManager {
         return { action: 'exited', car };
       }
 
-      car.pulseDriverDoor(0.85);
+      car.pulseDriverDoor(1.12);
       this.exitingCar = car;
       this.carExitTimer = 0;
       this.isFPP = false;
@@ -1105,7 +1105,7 @@ export class SceneManager {
     // Play open-door step-and-duck enter animation for 4-wheelers
     this.enteringCar = nearCar;
     this.carEnterTimer = 0;
-    nearCar.pulseDriverDoor(0.85);
+    nearCar.pulseDriverDoor(1.30);
     this.isFPP = false;
     this.player.setFirstPerson(false);
     this.player.group.visible = true;
@@ -1337,7 +1337,7 @@ export class SceneManager {
     } else if (this.enteringCar) {
       this.carEnterTimer += delta;
       const car = this.enteringCar;
-      const progress = Math.min(1, this.carEnterTimer / 0.72);
+      const progress = Math.min(1, this.carEnterTimer / 1.18);
       this.player.group.visible = true;
       this.player.setCarEnterPose(
         true,
@@ -1369,7 +1369,7 @@ export class SceneManager {
     } else if (this.exitingCar) {
       this.carExitTimer += delta;
       const car = this.exitingCar;
-      const progress = Math.min(1, this.carExitTimer / 0.68);
+      const progress = Math.min(1, this.carExitTimer / 1.05);
       this.player.group.visible = true;
       this.player.setCarEnterPose(
         true,

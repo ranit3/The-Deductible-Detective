@@ -1565,6 +1565,8 @@ export class PlayerCharacter {
         const jumpClip = findClip(['jump']);
         const pistolIdleClip = findClip(['pistolidle', 'pistol']);
         const sitIdleClip = findClip(['sitidle', 'sitting', 'sit']);
+        const enterCarClip = findClip(['entercar', 'enter_car']);
+        const driveIdleClip = findClip(['driveidle', 'drive_idle']);
         const climbClip = findClip(['climb', 'freehang', 'mantle', 'vault']);
 
         this.actions = {
@@ -1583,6 +1585,15 @@ export class PlayerCharacter {
         }
         if (sitIdleClip) {
           this.actions.SitIdle = this.mixer.clipAction(sitIdleClip);
+        }
+        if (enterCarClip) {
+          const act = this.mixer.clipAction(enterCarClip);
+          act.setLoop(THREE.LoopOnce, 1);
+          act.clampWhenFinished = true;
+          this.actions.EnterCar = act;
+        }
+        if (driveIdleClip) {
+          this.actions.DriveIdle = this.mixer.clipAction(driveIdleClip);
         }
         if (climbClip) {
           const act = this.mixer.clipAction(climbClip);
@@ -2984,6 +2995,24 @@ export class PlayerCharacter {
     if (!active || !carPos) {
       this.proceduralRoot.position.set(0, 0, 0);
       this.proceduralRoot.rotation.set(0, 0, 0);
+      if (this.model) {
+        this.model.position.set(0, 0, 0);
+        this.model.rotation.set(0, 0, 0);
+      }
+      if (this.mixer && this.actions.EnterCar && this.currentAction === 'EnterCar') {
+        const idleAct = this.actions.Idle;
+        for (const key in this.actions) {
+          const act = this.actions[key];
+          act.setEffectiveTimeScale(1);
+          act.setEffectiveWeight(key === 'Idle' ? 1 : 0);
+        }
+        if (idleAct) {
+          idleAct.enabled = true;
+          idleAct.time = 0;
+        }
+        this.currentAction = 'Idle';
+        this.mixer.update(0);
+      }
       if (this.torsoPivot) this.torsoPivot.rotation.set(0, 0, 0);
       if (this.headGroup) this.headGroup.rotation.set(0, 0, 0);
       if (this.leftLegPivot) this.leftLegPivot.rotation.set(0, 0, 0);
@@ -3012,18 +3041,22 @@ export class PlayerCharacter {
     let seatX = 0.32;
     let seatZ = 0.06;
     let seatRootY = -0.20;
+    let seatModelY = -0.02;
     if (bodyType === 'hatchback') {
       seatX = 0.27;
       seatZ = -0.08;
       seatRootY = -0.22;
+      seatModelY = -0.05;
     } else if (bodyType === 'suv') {
       seatX = 0.35;
       seatZ = 0.12;
       seatRootY = 0.02;
+      seatModelY = 0.08;
     } else if (bodyType === 'endeavour') {
       seatX = 0.37;
       seatZ = 0.10;
       seatRootY = 0.10;
+      seatModelY = 0.16;
     }
 
     const standX = Math.max(1.28, exitOffset * 0.86);
@@ -3043,6 +3076,25 @@ export class PlayerCharacter {
     this.group.position.set(wx, wy, wz);
     // Face into the open driver doorway (-1.35 rad) and smoothly turn forward along vehicle heading
     this.group.rotation.set(0, heading - 1.35 * (1 - seatT), 0, 'YXZ');
+
+    // Drive Mixamo EnterCar clip deterministically by progress p (works smoothly forward for enter AND reverse for exit!)
+    if (this.model && this.mixer && this.actions.EnterCar) {
+      const enterAct = this.actions.EnterCar;
+      if (this.currentAction !== 'EnterCar') {
+        for (const key in this.actions) {
+          this.actions[key].setEffectiveWeight(key === 'EnterCar' ? 1 : 0);
+        }
+        enterAct.enabled = true;
+        enterAct.setEffectiveTimeScale(0);
+        this.currentAction = 'EnterCar';
+      }
+      const clipDur = enterAct.getClip().duration || 1.16;
+      const animT = Math.max(0, Math.min(1, p));
+      enterAct.time = animT * clipDur;
+      this.mixer.update(0);
+      this.model.position.set(0, seatModelY * seatT, 0);
+      this.model.rotation.set(0, 0, 0);
+    }
 
     // Duck & lower pelvis into seat cushion height
     const rootY = seatRootY * seatT - 0.08 * duckArc + 0.06 * stepArc * (1 - seatT);
