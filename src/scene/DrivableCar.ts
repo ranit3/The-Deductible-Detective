@@ -63,15 +63,15 @@ export interface CarSpecs {
 
 export const CAR_SPECS: Record<CarBodyType, CarSpecs> = {
   sedan: {
-    mass: 1450,
-    wheelRadius: 0.34,
-    wheelBase: 2.44,
-    trackHalfWidth: 0.92,
-    halfWidth: 0.93,
-    halfLength: 2.08,
-    collisionRadius: 1.05,
-    height: 2.0,
-    exitOffset: 1.75,
+    mass: 1520,
+    wheelRadius: 0.304,
+    wheelBase: 2.69,
+    trackHalfWidth: 0.735,
+    halfWidth: 0.94,
+    halfLength: 2.30,
+    collisionRadius: 1.12,
+    height: 1.85,
+    exitOffset: 1.78,
     maxForwardSpeed: 22.0,
     maxReverseSpeed: -5.5,
     acceleration: 10.6,
@@ -494,6 +494,10 @@ export class DrivableCar {
   private carBody: THREE.Object3D | null = null;
   private doorFLPivot: THREE.Object3D | null = null;
   private doorFRPivot: THREE.Object3D | null = null;
+  private doorRLPivot: THREE.Object3D | null = null;
+  private doorRRPivot: THREE.Object3D | null = null;
+  private doorRLAngle: number = 0;
+  private doorRRAngle: number = 0;
   private hoodPivot: THREE.Object3D | null = null;
   private trunkPivot: THREE.Object3D | null = null;
   private engineHatchPivot: THREE.Object3D | null = null;
@@ -625,7 +629,9 @@ export class DrivableCar {
     if (this.isTwoWheeler() && this.kickstandPivot) {
       this.kickstandPivot.rotation.set(0.32, 0, 0.38);
     }
-    if (this.bodyType === 'nsx') {
+    if (this.bodyType === 'sedan') {
+      this.tryAttachCustomSedanGLB();
+    } else if (this.bodyType === 'nsx') {
       this.tryAttachCustomNSXGLB();
     } else if (this.bodyType === 'hatchback') {
       this.tryAttachCustomCivicGLB();
@@ -638,6 +644,7 @@ export class DrivableCar {
     }
   }
 
+  private static sedanGlbPromise: Promise<THREE.Group> | null = null;
   private static nsxGlbPromise: Promise<THREE.Group> | null = null;
   private static civicGlbPromise: Promise<THREE.Group> | null = null;
   private static miniGlbPromise: Promise<THREE.Group> | null = null;
@@ -648,6 +655,8 @@ export class DrivableCar {
     this.carBody = null;
     this.doorFLPivot = null;
     this.doorFRPivot = null;
+    this.doorRLPivot = null;
+    this.doorRRPivot = null;
     this.hoodPivot = null;
     this.trunkPivot = null;
     this.engineHatchPivot = null;
@@ -698,6 +707,8 @@ export class DrivableCar {
       if (child.name === 'carBody') this.carBody = child;
       else if (child.name === 'doorFL') this.doorFLPivot = child;
       else if (child.name === 'doorFR') this.doorFRPivot = child;
+      else if (child.name === 'doorRL') this.doorRLPivot = child;
+      else if (child.name === 'doorRR') this.doorRRPivot = child;
       else if (child.name === 'hoodPivot') this.hoodPivot = child;
       else if (child.name === 'trunkPivot') this.trunkPivot = child;
       else if (child.name === 'engineHatchPivot') this.engineHatchPivot = child;
@@ -893,8 +904,14 @@ export class DrivableCar {
       if (
         n === 'doorFL' ||
         n === 'doorFR' ||
+        n === 'doorRL' ||
+        n === 'doorRR' ||
         n === 'hoodPivot' ||
         n === 'trunkPivot' ||
+        n === 'frontBumper' ||
+        n === 'rearBumper' ||
+        n === 'smokeGroup' ||
+        n === 'shatterGroup' ||
         n === 'engineHatchPivot' ||
         n === 'roofPivot' ||
         n.startsWith('engineHatchStrut_') ||
@@ -903,6 +920,7 @@ export class DrivableCar {
         n.startsWith('popupHeadlight') ||
         n.startsWith('windshield') ||
         n.startsWith('rearGlass') ||
+        n.startsWith('rearShards') ||
         n.startsWith('wheel') ||
         n.startsWith('steer') ||
         n.startsWith('glass') ||
@@ -915,6 +933,196 @@ export class DrivableCar {
       excludeObjects: excludes,
       namePrefix: `CarBody_${this.bodyType}`
     });
+  }
+
+  /**
+   * Builds pooled engine-bay smoke puffs, shattered-glass burst particles, and jagged window corner shards
+   * so GLB vehicles (starting with the Mercedes W210 executive sedan) have complete progressive damage visuals.
+   */
+  private attachGlbDamageEffects(carBody: THREE.Object3D, opts: { smokeZ: number; smokeY: number; glassY: number; halfW: number; frontZ: number; rearZ: number }): void {
+    const smokeGroup = new THREE.Group();
+    smokeGroup.name = 'smokeGroup';
+    smokeGroup.position.set(0, opts.smokeY, opts.smokeZ);
+    smokeGroup.visible = false;
+    const puffGeo = new THREE.SphereGeometry(0.16, 7, 6);
+    const puffMat = new THREE.MeshStandardMaterial({
+      color: 0x4b5563,
+      roughness: 1.0,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false
+    });
+    for (let i = 0; i < 6; i++) {
+      const puff = new THREE.Mesh(puffGeo, puffMat);
+      puff.name = `smokePuff_${i}`;
+      smokeGroup.add(puff);
+    }
+    carBody.add(smokeGroup);
+
+    const shardGeo = new THREE.TetrahedronGeometry(0.042, 0);
+    const shardMat = new THREE.MeshStandardMaterial({
+      color: 0xdbeafe,
+      roughness: 0.08,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0.82
+    });
+    const shatterGroup = new THREE.Group();
+    shatterGroup.name = 'shatterGroup';
+    shatterGroup.visible = false;
+    for (let i = 0; i < 10; i++) {
+      const s = new THREE.Mesh(shardGeo, shardMat);
+      s.name = `shatterShard_${i}`;
+      shatterGroup.add(s);
+    }
+    carBody.add(shatterGroup);
+
+    const makeCornerShards = (name: string, parent: THREE.Object3D, positions: [number, number, number][]) => {
+      const g = new THREE.Group();
+      g.name = name;
+      g.visible = false;
+      for (let i = 0; i < positions.length; i++) {
+        const m = new THREE.Mesh(shardGeo, shardMat);
+        const p = positions[i];
+        m.position.set(p[0], p[1], p[2]);
+        m.scale.set(1.2, 0.9, 1.0);
+        m.rotation.set(i * 0.9, i * 1.3, i * 0.5);
+        g.add(m);
+      }
+      parent.add(g);
+    };
+
+    makeCornerShards('windshieldShards', carBody, [
+      [-0.56, opts.glassY - 0.10, opts.frontZ],
+      [0.56, opts.glassY - 0.10, opts.frontZ],
+      [-0.48, opts.glassY + 0.18, opts.frontZ - 0.36],
+      [0.48, opts.glassY + 0.18, opts.frontZ - 0.36]
+    ]);
+    makeCornerShards('rearShards', carBody, [
+      [-0.52, opts.glassY - 0.06, opts.rearZ],
+      [0.52, opts.glassY - 0.06, opts.rearZ],
+      [-0.45, opts.glassY + 0.16, opts.rearZ + 0.32],
+      [0.45, opts.glassY + 0.16, opts.rearZ + 0.32]
+    ]);
+    const doorFL = carBody.getObjectByName('doorFL');
+    if (doorFL) {
+      makeCornerShards('doorFLShards', doorFL, [
+        [-0.08, 0.44, -0.18],
+        [-0.10, 0.44, -0.82],
+        [-0.14, 0.68, -0.52]
+      ]);
+    }
+    const doorFR = carBody.getObjectByName('doorFR');
+    if (doorFR) {
+      makeCornerShards('doorFRShards', doorFR, [
+        [0.08, 0.44, -0.18],
+        [0.10, 0.44, -0.82],
+        [0.14, 0.68, -0.52]
+      ]);
+    }
+  }
+
+  private tryAttachCustomSedanGLB(): void {
+    if (typeof window === 'undefined' || !window.location || !window.location.origin) return;
+    if (!DrivableCar.sedanGlbPromise) {
+      const loader = new GLTFLoader();
+      DrivableCar.sedanGlbPromise = new Promise<THREE.Group>((resolve, reject) => {
+        loader.load('/models/cars/executive_sedan.glb', (gltf) => resolve(gltf.scene), undefined, reject);
+      });
+    }
+    const idL = `${this.id} ${this.name}`.toLowerCase();
+    // Classic Mercedes-Benz W210 E-Class factory metallic finishes mapped onto existing sedan slots
+    const paintHex =
+      idL.includes('inspector') || idL.includes('navy') || idL.includes('cruiser')
+        ? 0x1e3357 // Obsidian Midnight Navy Metallic
+        : idL.includes('pierre') || idL.includes('driveway') || idL.includes('sport') || idL.includes('red')
+          ? 0x981f28 // Almandine Red Metallic
+          : idL.includes('amber') || idL.includes('cream') || idL.includes('town') || idL.includes('gold')
+            ? 0xc4ab7c // Champagne Desert Gold Metallic
+            : 0xcbd2da; // Brilliant Silver Metallic
+
+    DrivableCar.sedanGlbPromise
+      .then((src) => {
+        const clone = src.clone(true);
+        clone.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const clonedMats = srcMats.map((sm) => {
+            if (!sm) return sm;
+            const m = sm.clone() as THREE.MeshStandardMaterial;
+            const mn = String(m.name || '').toLowerCase();
+            if (mn === 'sedan_paint') {
+              m.color.setHex(paintHex);
+              m.metalness = paintHex === 0xcbd2da ? 0.52 : 0.34;
+              m.roughness = 0.16;
+              m.envMapIntensity = 1.55;
+            } else if (mn === 'sedan_chrome' || mn === 'sedan_rim' || mn === 'sedan_rotor') {
+              m.envMapIntensity = 1.55;
+            } else if (mn.startsWith('sedan_glass_')) {
+              m.transparent = true;
+              m.opacity = mn.includes('rear') ? 0.44 : 0.38;
+              m.depthWrite = false;
+              m.side = THREE.DoubleSide;
+              m.roughness = 0.06;
+              m.metalness = 0.18;
+              m.envMapIntensity = 1.5;
+            } else if (mn.startsWith('sedan_headlight_')) {
+              m.transparent = true;
+              m.opacity = 0.78;
+              m.emissive.setHex(0xfff4dc);
+              m.emissiveIntensity = 0;
+              m.roughness = 0.06;
+              m.envMapIntensity = 1.55;
+            } else if (mn.startsWith('sedan_taillight_')) {
+              m.emissive.setHex(0xd91216);
+              m.emissiveIntensity = 0.16;
+              m.envMapIntensity = 1.3;
+            } else if (mn === 'sedan_caliper') {
+              m.envMapIntensity = 1.35;
+            } else if (mn === 'sedan_tire') {
+              m.roughness = 0.84;
+              m.metalness = 0.0;
+            }
+            return m;
+          });
+          mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
+          const isGlassMesh = clonedMats.some((m) => {
+            const mn = String((m as THREE.Material)?.name || '').toLowerCase();
+            return mn.startsWith('sedan_glass_') || mn.startsWith('sedan_headlight_');
+          });
+          mesh.castShadow = !isGlassMesh;
+          mesh.receiveShadow = !isGlassMesh;
+        });
+
+        const host = this.terrainFrame || this.group;
+        while (host.children.length > 0) {
+          host.remove(host.children[0]);
+        }
+        host.add(clone);
+        const carBody = clone.getObjectByName('carBody');
+        if (carBody) {
+          this.attachGlbDamageEffects(carBody, {
+            smokeZ: 1.52,
+            smokeY: 0.76,
+            glassY: 1.06,
+            halfW: 0.76,
+            frontZ: 0.92,
+            rearZ: -1.68
+          });
+        }
+        this.batchStaticCarBody(clone);
+        this.headlightBeams.length = 0;
+        this.bindModelParts(host);
+        this.buildHeadlightBeams();
+        this.syncHeadlightMaterials();
+        this.updateVisualDamage();
+        this.setShadowsEnabled(this.shadowsEnabled);
+      })
+      .catch(() => {
+        // Keep procedural sedan fallback if GLB fails to load
+      });
   }
 
   private tryAttachCustomCivicGLB(): void {
@@ -2974,16 +3182,23 @@ export class DrivableCar {
     }
 
     const maxDoorAngle = 1.05; // ~60 degrees open
+    const maxRearDoorAngle = 0.94; // ~54 degrees open for 4-door sedans
     const warpFL = this.zoneDamage.left > 0.35 ? (this.zoneDamage.left - 0.35) * 0.32 : 0;
     const warpFR = this.zoneDamage.right > 0.35 ? (this.zoneDamage.right - 0.35) * 0.32 : 0;
     const targetFL = this.doorFLOpen ? maxDoorAngle : warpFL;
     const targetFR = this.doorFROpen ? maxDoorAngle : warpFR;
+    const targetRL = this.doorsOpen ? maxRearDoorAngle : warpFL * 0.6;
+    const targetRR = this.doorsOpen ? maxRearDoorAngle : warpFR * 0.6;
     const doorLerp = Math.min(1.0, 10.0 * dt);
     this.doorFLAngle += (targetFL - this.doorFLAngle) * doorLerp;
     this.doorFRAngle += (targetFR - this.doorFRAngle) * doorLerp;
+    this.doorRLAngle += (targetRL - this.doorRLAngle) * doorLerp;
+    this.doorRRAngle += (targetRR - this.doorRRAngle) * doorLerp;
 
     if (this.doorFLPivot) this.doorFLPivot.rotation.y = -this.doorFLAngle;
     if (this.doorFRPivot) this.doorFRPivot.rotation.y = this.doorFRAngle;
+    if (this.doorRLPivot) this.doorRLPivot.rotation.y = -this.doorRLAngle;
+    if (this.doorRRPivot) this.doorRRPivot.rotation.y = this.doorRRAngle;
 
     // 6b. Animate Hinged Front Hood & Rear Trunk / Tailgate
     const hoodPop = this.zoneDamage.front > 0.55 ? 0.16 : 0;
@@ -3231,8 +3446,12 @@ export class DrivableCar {
     const doorLerp = Math.min(1.0, 10.0 * dt);
     this.doorFLAngle += ((this.doorFLOpen ? 1.05 : 0) - this.doorFLAngle) * doorLerp;
     this.doorFRAngle += ((this.doorFROpen ? 1.05 : 0) - this.doorFRAngle) * doorLerp;
+    this.doorRLAngle += ((this.doorsOpen ? 0.94 : 0) - this.doorRLAngle) * doorLerp;
+    this.doorRRAngle += ((this.doorsOpen ? 0.94 : 0) - this.doorRRAngle) * doorLerp;
     if (this.doorFLPivot) this.doorFLPivot.rotation.y = -this.doorFLAngle;
     if (this.doorFRPivot) this.doorFRPivot.rotation.y = this.doorFRAngle;
+    if (this.doorRLPivot) this.doorRLPivot.rotation.y = -this.doorRLAngle;
+    if (this.doorRRPivot) this.doorRRPivot.rotation.y = this.doorRRAngle;
 
     this.hoodAngle += ((this.hoodOpen ? 0.88 : 0) - this.hoodAngle) * doorLerp;
     this.trunkAngle += ((this.trunkOpen ? (this.bodyType === 'sedan' ? 1.05 : 1.26) : 0) - this.trunkAngle) * doorLerp;
