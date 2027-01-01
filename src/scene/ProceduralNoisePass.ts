@@ -203,14 +203,14 @@ export class SmartGTAOPass extends GTAOPass {
       thickness: 0.85,
       distanceFallOff: 0.85,
       scale: 1.0,
-      samples: 6,
+      samples: 4,
       screenSpaceRadius: false
     });
     this.updatePdMaterial({
       lumaPhi: 10.0,
       depthPhi: 2.2,
       normalPhi: 3.2,
-      radius: 5,
+      radius: 4,
       radiusExponent: 1.6,
       rings: 1,
       samples: 4
@@ -219,11 +219,11 @@ export class SmartGTAOPass extends GTAOPass {
 
   public applyQuality(mode: 'balanced' | 'high'): void {
     if (mode === 'high') {
-      this.updateGtaoMaterial({ samples: 12 });
-      this.updatePdMaterial({ rings: 2, samples: 8, radius: 6 });
+      this.updateGtaoMaterial({ samples: 8 });
+      this.updatePdMaterial({ rings: 1, samples: 6, radius: 5 });
     } else {
-      this.updateGtaoMaterial({ samples: 6 });
-      this.updatePdMaterial({ rings: 1, samples: 4, radius: 5 });
+      this.updateGtaoMaterial({ samples: 4 });
+      this.updatePdMaterial({ rings: 1, samples: 4, radius: 4 });
     }
   }
 
@@ -333,7 +333,7 @@ export function createProceduralNoisePipeline(
   composer.setSize(Math.max(1, Math.floor(cssSize.x)), Math.max(1, Math.floor(cssSize.y)));
 
   const renderPass = new RenderPass(scene, camera);
-  const gtaoPass = new SmartGTAOPass(scene, camera, w, h, 0.32);
+  const gtaoPass = new SmartGTAOPass(scene, camera, w, h, 0.24);
   gtaoPass.output = GTAOPass.OUTPUT.Default;
   const outputPass = new OutputPass();
 

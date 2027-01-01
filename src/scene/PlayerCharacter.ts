@@ -10,6 +10,15 @@ export interface ClimbableVehicle {
   applyRoofWeight?(strength?: number): void;
 }
 
+export interface OrientedBox2D {
+  cx: number;
+  cz: number;
+  halfW: number;
+  halfL: number;
+  cosH: number;
+  sinH: number;
+}
+
 export interface BoundingBox2D {
   minX: number;
   maxX: number;
@@ -17,6 +26,8 @@ export interface BoundingBox2D {
   maxZ: number;
   minY?: number;
   maxY?: number;
+  /** Optional oriented box for rotated vehicles so players hug slanted cars tightly with zero invisible rectangle. */
+  obb?: OrientedBox2D;
 }
 
 /**
@@ -1918,6 +1929,56 @@ export class PlayerCharacter {
         for (const b of colliders) {
           if (b.minY !== undefined && this.position.y < b.minY) continue;
           if (b.maxY !== undefined && this.position.y > b.maxY) continue;
+
+          if (b.obb) {
+            // Exact circle-vs-rotated-OBB collision (eliminates invisible corner rectangles on slanted cars!)
+            const { cx, cz, halfW, halfL, cosH, sinH } = b.obb;
+            const dx = nextX - cx;
+            const dz = nextZ - cz;
+            const lx = dx * cosH - dz * sinH;
+            const lz = dx * sinH + dz * cosH;
+
+            // Closest point on the rotated car body rectangle to the player circle center
+            const clx = Math.max(-halfW, Math.min(halfW, lx));
+            const clz = Math.max(-halfL, Math.min(halfL, lz));
+            let ex = lx - clx;
+            let ez = lz - clz;
+            const distSq = ex * ex + ez * ez;
+
+            if (distSq < radius * radius) {
+              let nlx = 0;
+              let nlz = 0;
+              let push = 0;
+              if (distSq > 1e-8) {
+                const dist = Math.sqrt(distSq);
+                nlx = ex / dist;
+                nlz = ez / dist;
+                push = radius - dist;
+              } else {
+                // Player center is inside the box: push out along nearest local face
+                const penX = halfW - Math.abs(lx);
+                const penZ = halfL - Math.abs(lz);
+                if (penX < penZ) {
+                  nlx = lx >= 0 ? 1 : -1;
+                  push = penX + radius;
+                } else {
+                  nlz = lz >= 0 ? 1 : -1;
+                  push = penZ + radius;
+                }
+              }
+              // Rotate outward normal back to world space & remove only inward velocity for smooth sliding
+              const nwx = nlx * cosH + nlz * sinH;
+              const nwz = -nlx * sinH + nlz * cosH;
+              nextX += nwx * push;
+              nextZ += nwz * push;
+              const vn = this.velX * nwx + this.velZ * nwz;
+              if (vn < 0) {
+                this.velX -= vn * nwx;
+                this.velZ -= vn * nwz;
+              }
+            }
+            continue;
+          }
 
           const minX = b.minX - radius;
           const maxX = b.maxX + radius;

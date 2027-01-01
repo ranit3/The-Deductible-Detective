@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { BoundingBox2D } from './PlayerCharacter';
 import { WORLD_BOUNDS } from './MountainOffroad';
 import { Textures } from './Textures';
+import { batchStaticMeshes } from './StaticBatcher';
 import { createHeadlightBeamMaterial } from './vehicles/HeadlightBeamShader';
 import type { VehicleNetState } from '../logic/multiplayerTypes';
 import { SnapshotBuffer } from '../network/SnapshotBuffer';
@@ -860,6 +861,7 @@ export class DrivableCar {
           host.remove(host.children[0]);
         }
         host.add(clone);
+        this.batchStaticCarBody(clone);
         this.headlightBeams.length = 0;
         this.bindModelParts(host);
         this.buildHeadlightBeams();
@@ -876,6 +878,43 @@ export class DrivableCar {
       .catch(() => {
         // Keep procedural NSX fallback if GLB fails to load
       });
+  }
+
+  /**
+   * Merges static same-material meshes inside a GLB car's `carBody` to slash draw calls
+   * without touching doors, hood, trunk, engine hatch, wheels, steering, headlights, or glass.
+   */
+  private batchStaticCarBody(root: THREE.Object3D): void {
+    const carBody = root.getObjectByName('carBody');
+    if (!carBody) return;
+    const excludes: THREE.Object3D[] = [];
+    carBody.traverse((o) => {
+      const n = o.name;
+      if (
+        n === 'doorFL' ||
+        n === 'doorFR' ||
+        n === 'hoodPivot' ||
+        n === 'trunkPivot' ||
+        n === 'engineHatchPivot' ||
+        n === 'roofPivot' ||
+        n.startsWith('engineHatchStrut_') ||
+        n.startsWith('headlight') ||
+        n.startsWith('taillight') ||
+        n.startsWith('popupHeadlight') ||
+        n.startsWith('windshield') ||
+        n.startsWith('rearGlass') ||
+        n.startsWith('wheel') ||
+        n.startsWith('steer') ||
+        n.startsWith('glass') ||
+        n.startsWith('license')
+      ) {
+        excludes.push(o);
+      }
+    });
+    batchStaticMeshes(carBody, {
+      excludeObjects: excludes,
+      namePrefix: `CarBody_${this.bodyType}`
+    });
   }
 
   private tryAttachCustomCivicGLB(): void {
@@ -946,6 +985,7 @@ export class DrivableCar {
           host.remove(host.children[0]);
         }
         host.add(clone);
+        this.batchStaticCarBody(clone);
         this.headlightBeams.length = 0;
         this.bindModelParts(host);
         this.buildHeadlightBeams();
@@ -1038,6 +1078,7 @@ export class DrivableCar {
           host.remove(host.children[0]);
         }
         host.add(clone);
+        this.batchStaticCarBody(clone);
         this.headlightBeams.length = 0;
         this.bindModelParts(host);
         this.buildHeadlightBeams();
@@ -1122,6 +1163,7 @@ export class DrivableCar {
           host.remove(host.children[0]);
         }
         host.add(clone);
+        this.batchStaticCarBody(clone);
         this.headlightBeams.length = 0;
         this.bindModelParts(host);
         this.buildHeadlightBeams();
@@ -1547,8 +1589,10 @@ export class DrivableCar {
   }
 
   public getCollider(): BoundingBox2D {
-    const absCos = Math.abs(Math.cos(this.heading));
-    const absSin = Math.abs(Math.sin(this.heading));
+    const cosH = Math.cos(this.heading);
+    const sinH = Math.sin(this.heading);
+    const absCos = Math.abs(cosH);
+    const absSin = Math.abs(sinH);
     const halfW = absCos * this.halfWidth + absSin * this.halfLength;
     const halfD = absSin * this.halfWidth + absCos * this.halfLength;
     return {
@@ -1556,7 +1600,15 @@ export class DrivableCar {
       maxX: this.position.x + halfW,
       minZ: this.position.z - halfD,
       maxZ: this.position.z + halfD,
-      maxY: this.height
+      maxY: this.height,
+      obb: {
+        cx: this.position.x,
+        cz: this.position.z,
+        halfW: this.halfWidth,
+        halfL: this.halfLength,
+        cosH,
+        sinH
+      }
     };
   }
 

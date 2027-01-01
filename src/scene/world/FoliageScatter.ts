@@ -464,7 +464,7 @@ export class FoliageScatter {
 
     addChunked(grassGeo, grassMat, grassMats, grassCols, 'MeadowGrass', false);
     addChunked(flowerGeo, flowerMat, flowerMats, flowerCols, 'MeadowFlowers', false);
-    addChunked(shrubGeo, shrubMat, shrubMats, shrubCols, 'MeadowShrubs', true);
+    addChunked(shrubGeo, shrubMat, shrubMats, shrubCols, 'MeadowShrubs', false);
     addChunked(pebbleGeo, pebbleMat, pebbleMats, null, 'MeadowPebbles', false);
 
     scene.add(this.group);

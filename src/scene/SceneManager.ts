@@ -738,7 +738,7 @@ export class SceneManager {
       this.setProceduralNoiseEnabled(true);
       this.setBloomEnabled(true, 0.36);
       this.volumetricLighting.setEnabled(true);
-      this.setPlanarReflectionsEnabled(true);
+      this.setPlanarReflectionsEnabled(false);
       if (this.noisePipeline) {
         this.noisePipeline.noisePass.uniforms.uGradingEnabled.value = 1.0;
         this.noisePipeline.gtaoPass.applyQuality('balanced');
@@ -1472,8 +1472,10 @@ export class SceneManager {
         this.onNearTrain?.(null, false, null);
       } else {
         this.player.update(delta, this.camera, this.combinedPlayerColliders, true, this.groundHeightFn, cars);
-        this.environment.train.pushOutPlayer(this.player.position);
-        this.player.group.position.copy(this.player.position);
+        if (this.environment.train.pushOutPlayer(this.player.position)) {
+          this.player.group.position.x = this.player.position.x;
+          this.player.group.position.z = this.player.position.z;
+        }
         if (this.onNearCar) this.onNearCar(this.findNearestCar());
         if (this.onNearTrain) {
           const info = this.environment.train.getBoardingInfo(this.player.position);
@@ -1543,11 +1545,14 @@ export class SceneManager {
     this.runQualityGovernor(delta);
 
     // Distance + frustum + conservative occlusion culling for vehicle visibility & shadows
+    // Cap dynamic car shadow-casters to closest 4 visible cars within 20m to avoid shadow-pass spikes
+    let carShadowCount = 0;
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
       if (c === this.activeCar) {
         c.group.visible = true;
         c.setShadowsEnabled(true);
+        carShadowCount++;
         continue;
       }
       const dx = c.position.x - focusPos.x;
@@ -1556,17 +1561,15 @@ export class SceneManager {
       const occluded = !c.isDisplayLocked && dSq > 10 * 10 &&
         this.occlusionCuller.isEntityOccluded(c.position, Math.max(c.halfWidth, c.halfLength), 1.9);
       if (!c.isDisplayLocked) {
-        c.group.visible = dSq <= 125 * 125 && !occluded;
+        c.group.visible = dSq <= 95 * 95 && !occluded;
       }
-      if (occluded) {
+      if (occluded || carShadowCount >= 4 || dSq > 20 * 20) {
         c.setShadowsEnabled(false);
-      } else if (dSq <= 14 * 14) {
-        c.setShadowsEnabled(true);
-      } else if (dSq <= 26 * 26) {
-        this._cullSphere.set(c.position, 4.2);
-        c.setShadowsEnabled(this._frustum.intersectsSphere(this._cullSphere));
       } else {
-        c.setShadowsEnabled(false);
+        this._cullSphere.set(c.position, 4.2);
+        const vis = dSq <= 10 * 10 || this._frustum.intersectsSphere(this._cullSphere);
+        c.setShadowsEnabled(vis);
+        if (vis) carShadowCount++;
       }
     }
 

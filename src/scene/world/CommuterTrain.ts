@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Textures } from '../Textures';
+import { batchStaticMeshes } from '../StaticBatcher';
 import { createHeadlightBeamMaterial } from '../vehicles/HeadlightBeamShader';
 import type { RailNetwork, RailStationAnchor } from './RailNetwork';
 
@@ -190,13 +191,15 @@ export class CommuterTrain {
       roughness: 0.94,
       metalness: 0.04
     });
+    // Use glossy clearcoat + IBL glass WITHOUT `transmission` (transmission forces Three.js
+    // to re-render the ENTIRE 3D scene into a second full-res framebuffer every single frame!).
     this.glassMat = new THREE.MeshPhysicalMaterial({
       color: 0x93c5fd,
       roughness: 0.08,
-      metalness: 0.12,
-      transmission: 0.35,
+      metalness: 0.14,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.44,
+      depthWrite: false,
       clearcoat: 1.0,
       clearcoatRoughness: 0.06,
       side: THREE.DoubleSide,
@@ -496,6 +499,16 @@ export class CommuterTrain {
     invGeo.translate(0, 0, -1.175);
     const invBox = new THREE.Mesh(invGeo, this.bogieMat);
     car.add(invBox);
+
+    // Batch static car parts by material signature while keeping doors, wheels, bogies & pantograph articulated!
+    const dynamicParts: THREE.Object3D[] = [bogieFront, bogieRear];
+    if (role === 'lead') dynamicParts.push(this.pantoArmGroup);
+    for (const d of doorsPos) dynamicParts.push(d.leftLeaf, d.rightLeaf);
+    for (const d of doorsNeg) dynamicParts.push(d.leftLeaf, d.rightLeaf);
+    batchStaticMeshes(car, {
+      excludeObjects: dynamicParts,
+      namePrefix: `TrainStatic_${role}`
+    });
 
     this.group.add(car);
     return { group: car, frontOffset, bogieFront, bogieRear, wheels, doorsPos, doorsNeg };
