@@ -96,6 +96,8 @@ export class PlayerCharacter {
   private prevBodyYaw: number = 0;
   private currentSlopeTan: number = 0;
   private coyoteTimer: number = 0;
+  private airTime: number = 0;
+  private stepVisualOffset: number = 0;
   private jumpBufferTimer: number = 0;
   private coatPitch: number = 0;
   private coatPitchVel: number = 0;
@@ -1896,8 +1898,9 @@ export class PlayerCharacter {
 
       const horizSpeed = Math.hypot(this.velX, this.velZ);
       const isMoving = horizSpeed > 0.15;
+      const isTrulyAirborne = !this.isGrounded && (this.verticalVelocity > 0.5 || this.airTime > 0.14);
       let targetAction = 'Idle';
-      if (!this.isGrounded && this.actions.Jump) {
+      if (isTrulyAirborne && this.actions.Jump) {
         targetAction = 'Jump';
       } else if (isMoving) {
         targetAction = this.keys.shift && horizSpeed > this.walkSpeed * 1.15 ? 'Run' : 'Walk';
@@ -1974,38 +1977,56 @@ export class PlayerCharacter {
       this.verticalVelocity += effGravity * dt;
       let nextY = this.position.y + this.verticalVelocity * dt;
 
-      // Smooth grounded step-up absorption over real curbs & stair risers (0.03m .. 0.24m; ignore tiny road seams)
+      // Smooth grounded step-UP *and* step-DOWN across footpath curbs (0.07 m), speed bumps (0.06 m),
+      // and stair risers (0.18 m) so small elevation changes never trigger an aggressive fall/Jump clip or squat slam!
       const stepDelta = groundY - this.position.y;
       if (wasGrounded && this.verticalVelocity <= 0 && stepDelta > 0 && stepDelta <= 0.24) {
         nextY = groundY;
         this.verticalVelocity = 0;
         this.isGrounded = true;
-        if (stepDelta > 0.03) {
-          // Brief knee compression absorbs real curb/step risers cleanly without road-seam jitter
-          this.squatVel += stepDelta * 3.8;
+        this.airTime = 0;
+        this.stepVisualOffset = Math.max(-0.24, Math.min(0.24, this.stepVisualOffset - stepDelta));
+        if (stepDelta > 0.12) {
+          // Very mild knee absorption only for full stair-height risers (curbs & bumps stay completely calm)
+          this.squatVel += (stepDelta - 0.10) * 1.15;
+        }
+      } else if (wasGrounded && this.verticalVelocity <= 0 && stepDelta < 0 && stepDelta >= -0.28) {
+        nextY = groundY;
+        this.verticalVelocity = 0;
+        this.isGrounded = true;
+        this.airTime = 0;
+        // Glide visual Y down smoothly instead of snapping or playing an aggressive drop/Jump animation!
+        this.stepVisualOffset = Math.max(-0.28, Math.min(0.28, this.stepVisualOffset - stepDelta));
+        if (stepDelta < -0.18) {
+          this.squatVel += Math.abs(stepDelta) * 0.55;
         }
       } else if (nextY <= groundY) {
         nextY = groundY;
-        if (!wasGrounded && prevVertVel < -1.8) {
-          const impact = Math.min(1.0, Math.abs(prevVertVel) / 11.5);
-          this.squatVel += 1.9 * impact;
-          this.coatPitchVel += 4.2 * impact;
-          this.headLagVelY += 0.28 * impact;
+        if (!wasGrounded && prevVertVel < -3.2) {
+          const impact = Math.min(1.0, (Math.abs(prevVertVel) - 2.0) / 10.5);
+          this.squatVel += 1.45 * impact;
+          this.coatPitchVel += 3.2 * impact;
+          this.headLagVelY += 0.20 * impact;
         }
         this.verticalVelocity = 0;
         this.isGrounded = true;
+        this.airTime = 0;
         // Fire buffered jump immediately on touchdown!
         if (this.jumpBufferTimer > 0) {
           this.executeJump();
         }
       } else {
         this.isGrounded = false;
+        this.airTime += dt;
         // Mid-air auto-grab onto reachable car roof, short wall, or fence while holding movement!
         if (hasInput && this.verticalVelocity > -2.8 && this.parkourCooldown <= 0) {
           this.tryParkour(colliders, getGroundHeight, cars);
         }
       }
       this.position.y = nextY;
+      // Exponentially decay curb/bump visual glide offset (FPS-independent, zero bounce)
+      this.stepVisualOffset *= Math.exp(-18.0 * dt);
+      if (Math.abs(this.stepVisualOffset) < 0.0005) this.stepVisualOffset = 0;
 
       // Unconditionally stable analytical critically-damped spring-damper for vertical body suspension
       // (Zero ringing, overshoot, or explosion even at 10-20 FPS in High Graphics!)
@@ -2083,7 +2104,7 @@ export class PlayerCharacter {
         const targetSprint = (!this.isCrouching && isMoving && (this.keys.shift || speedRatio > 0.68))
           ? Math.min(1.0, Math.max(0, (speedRatio - 0.35) / 0.55))
           : 0;
-        const targetAir = this.isGrounded ? 0 : 1;
+        const targetAir = (!this.isGrounded && (this.verticalVelocity > 0.5 || this.airTime > 0.14)) ? 1 : 0;
         const targetCrouch = (this.isCrouching && this.isGrounded && !this.isRolling) ? 1 : 0;
         const targetBrake = (this.isGrounded && horizAccel < -5.5 && horizSpeed > 0.8)
           ? Math.min(1.0, (-horizAccel - 5.5) / 14.0)
@@ -2636,6 +2657,7 @@ export class PlayerCharacter {
     }
 
     this.group.position.copy(this.position);
+    this.group.position.y += this.stepVisualOffset;
 
     if (this.mixer) {
       this.mixer.update(delta);
