@@ -24,6 +24,21 @@ export class SoundEffects {
   private driftFilterB: BiquadFilterNode | null = null;
   private driftGain: GainNode | null = null;
 
+  // Continuous procedural helicopter turbine + main/tail rotor blade-slap nodes
+  private heliActive: boolean = false;
+  private heliRotorNoise: AudioBufferSourceNode | null = null;
+  private heliRotorFilter: BiquadFilterNode | null = null;
+  private heliRotorGate: GainNode | null = null;
+  private heliRotorLfo: OscillatorNode | null = null;
+  private heliRotorLfoGain: GainNode | null = null;
+  private heliSubOsc: OscillatorNode | null = null;
+  private heliSubGain: GainNode | null = null;
+  private heliTurbineOsc: OscillatorNode | null = null;
+  private heliTurbineGain: GainNode | null = null;
+  private heliTailOsc: OscillatorNode | null = null;
+  private heliTailGain: GainNode | null = null;
+  private heliMasterGain: GainNode | null = null;
+
   private init() {
     if (typeof window === 'undefined') return;
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
@@ -41,6 +56,7 @@ export class SoundEffects {
     if (muted) {
       this.stopEngineAudio();
       this.stopDriftAudio();
+      this.stopHeliAudio();
     }
   }
 
@@ -871,9 +887,183 @@ export class SoundEffects {
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.05);
       osc.connect(gain);
       gain.connect(this.ctx!.destination);
-      osc.start(start);
-      osc.stop(start + 0.055);
-    });
+        osc.start(start);
+        osc.stop(start + 0.055);
+      });
+  }
+
+  /**
+   * Starts a continuous procedural Bell-style helicopter audio synth:
+   *  - Main rotor "whop-whop" amplitude-modulated low-passed noise
+   *  - Sub-bass blade pass thump synced to rotor RPM
+   *  - Jet turbine whine & high-frequency tail rotor buzz
+   */
+  public startHeliAudio() {
+    this.stopHeliAudio();
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.001, t);
+    master.gain.exponentialRampToValueAtTime(0.11, t + 0.45);
+    master.connect(ctx.destination);
+
+    // 1. Main rotor blade-slap noise loop (2-blade warm brown-ish noise)
+    const bufLen = ctx.sampleRate * 2;
+    const noiseBuf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < bufLen; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.08 * white) / 1.08;
+      data[i] = last * 2.8;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuf;
+    noise.loop = true;
+
+    const rotorFilter = ctx.createBiquadFilter();
+    rotorFilter.type = 'lowpass';
+    rotorFilter.frequency.setValueAtTime(160, t);
+    rotorFilter.Q.setValueAtTime(1.6, t);
+
+    const rotorGate = ctx.createGain();
+    rotorGate.gain.setValueAtTime(0.45, t);
+
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(2.4, t);
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.setValueAtTime(0.40, t);
+    lfo.connect(lfoGain);
+    lfoGain.connect(rotorGate.gain);
+
+    noise.connect(rotorFilter);
+    rotorFilter.connect(rotorGate);
+    rotorGate.connect(master);
+
+    // 2. Sub-bass blade pass thump
+    const subOsc = ctx.createOscillator();
+    subOsc.type = 'triangle';
+    subOsc.frequency.setValueAtTime(22, t);
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.32, t);
+    subOsc.connect(subGain);
+    subGain.connect(master);
+
+    // 3. Turbine jet whine
+    const turbOsc = ctx.createOscillator();
+    turbOsc.type = 'sine';
+    turbOsc.frequency.setValueAtTime(185, t);
+    const turbGain = ctx.createGain();
+    turbGain.gain.setValueAtTime(0.06, t);
+    turbOsc.connect(turbGain);
+    turbGain.connect(master);
+
+    // 4. Tail rotor buzz
+    const tailOsc = ctx.createOscillator();
+    tailOsc.type = 'sawtooth';
+    tailOsc.frequency.setValueAtTime(64, t);
+    const tailFilter = ctx.createBiquadFilter();
+    tailFilter.type = 'bandpass';
+    tailFilter.frequency.setValueAtTime(185, t);
+    tailFilter.Q.setValueAtTime(2.4, t);
+    const tailGain = ctx.createGain();
+    tailGain.gain.setValueAtTime(0.035, t);
+    tailOsc.connect(tailFilter);
+    tailFilter.connect(tailGain);
+    tailGain.connect(master);
+
+    noise.start(t);
+    lfo.start(t);
+    subOsc.start(t);
+    turbOsc.start(t);
+    tailOsc.start(t);
+
+    this.heliActive = true;
+    this.heliRotorNoise = noise;
+    this.heliRotorFilter = rotorFilter;
+    this.heliRotorGate = rotorGate;
+    this.heliRotorLfo = lfo;
+    this.heliRotorLfoGain = lfoGain;
+    this.heliSubOsc = subOsc;
+    this.heliSubGain = subGain;
+    this.heliTurbineOsc = turbOsc;
+    this.heliTurbineGain = turbGain;
+    this.heliTailOsc = tailOsc;
+    this.heliTailGain = tailGain;
+    this.heliMasterGain = master;
+  }
+
+  public updateHeliAudio(rpm: number, collectiveLoad: number, speedKmh: number) {
+    if (this.muted) {
+      if (this.heliActive) this.stopHeliAudio();
+      return;
+    }
+    if (rpm < 0.02) {
+      if (this.heliActive) this.stopHeliAudio();
+      return;
+    }
+    if (!this.heliActive) {
+      this.startHeliAudio();
+    }
+    if (!this.ctx || !this.heliMasterGain) return;
+    const t = this.ctx.currentTime;
+    const u = Math.max(0, Math.min(1, rpm));
+    const load = Math.max(0, Math.min(1, collectiveLoad));
+    const spdU = Math.max(0, Math.min(1, speedKmh / 120));
+
+    // Classic 2-blade Bell "whop-whop": ~11 Hz at full flight RPM!
+    const bladeHz = 2.2 + u * 8.6 + load * 0.9;
+    this.heliRotorLfo?.frequency.setTargetAtTime(bladeHz, t, 0.08);
+    this.heliRotorLfoGain?.gain.setTargetAtTime(0.32 + load * 0.28 + spdU * 0.14, t, 0.08);
+    this.heliRotorFilter?.frequency.setTargetAtTime(140 + u * 280 + load * 190 + spdU * 90, t, 0.08);
+
+    this.heliSubOsc?.frequency.setTargetAtTime(18 + u * 36 + load * 6, t, 0.08);
+    this.heliSubGain?.gain.setTargetAtTime(0.18 + u * 0.24 + load * 0.16, t, 0.08);
+
+    this.heliTurbineOsc?.frequency.setTargetAtTime(165 + u * 360 + load * 48, t, 0.1);
+    this.heliTurbineGain?.gain.setTargetAtTime(0.02 + u * 0.065 + load * 0.025, t, 0.1);
+
+    this.heliTailOsc?.frequency.setTargetAtTime(52 + u * 118, t, 0.09);
+    this.heliTailGain?.gain.setTargetAtTime(0.015 + u * 0.038 + load * 0.018, t, 0.09);
+
+    this.heliMasterGain.gain.setTargetAtTime(0.025 + u * 0.085 + load * 0.035, t, 0.09);
+  }
+
+  public stopHeliAudio() {
+    if (!this.heliActive && !this.heliMasterGain) return;
+    this.heliActive = false;
+    const nodes = [this.heliRotorNoise, this.heliRotorLfo, this.heliSubOsc, this.heliTurbineOsc, this.heliTailOsc];
+    const gains = [this.heliMasterGain, this.heliRotorGate, this.heliRotorLfoGain, this.heliSubGain, this.heliTurbineGain, this.heliTailGain, this.heliRotorFilter];
+    this.heliRotorNoise = null;
+    this.heliRotorFilter = null;
+    this.heliRotorGate = null;
+    this.heliRotorLfo = null;
+    this.heliRotorLfoGain = null;
+    this.heliSubOsc = null;
+    this.heliSubGain = null;
+    this.heliTurbineOsc = null;
+    this.heliTurbineGain = null;
+    this.heliTailOsc = null;
+    this.heliTailGain = null;
+    this.heliMasterGain = null;
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    try {
+      const m = gains[0] as GainNode | null;
+      if (m) m.gain.setTargetAtTime(0.0001, t, 0.04);
+      const stopAt = t + 0.14;
+      for (const n of nodes) n?.stop(stopAt);
+      setTimeout(() => {
+        for (const n of [...nodes, ...gains]) {
+          try { n?.disconnect(); } catch { /* ignore */ }
+        }
+      }, 220);
+    } catch { /* ignore */ }
   }
 }
 

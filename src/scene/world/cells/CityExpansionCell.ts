@@ -36,8 +36,6 @@ export function createExpandedCityCells(
   ];
 
   const southPlots: ZonedEmptyPlot[] = [
-    { id: 'LOT_S1', label: 'LOT S1 • 16×10m', cx: -26.0, cz: -57.5, width: 16.0, depth: 10.0, accentHex: '#38BDF8' },
-    { id: 'LOT_S2', label: 'LOT S2 • 14×11m', cx: -44.0, cz: -58.5, width: 14.0, depth: 11.0, accentHex: '#F59E0B' },
     { id: 'LOT_S3', label: 'LOT S3 • 18×9m', cx: 26.5, cz: -51.5, width: 12.0, depth: 8.0, accentHex: '#4ADE80' }
   ];
 
@@ -67,7 +65,6 @@ export function createExpandedCityCells(
       plots: southPlots,
       crossings: southCrossings,
       trees: [
-        { x: -35.0, y: 0, z: -53.5, scale: 0.95 },
         { x: 43.0, y: 0, z: -61.0, scale: 1.0 },
         { x: 43.0, y: 0, z: -79.0, scale: 1.05 }
       ],

@@ -39,6 +39,9 @@ class App {
   private activeHouseSeat: HouseSeat | null = null;
   private isNearDealershipDesk: boolean = false;
   private isNearVendingMachine: boolean = false;
+  private nearTowerElevatorDir: 'to_roof' | 'to_lobby' | null = null;
+  private isNearHeli: boolean = false;
+  private nearHeliName: string = '';
   private currentTrainInfo: TrainBoardInfo | null = null;
   private isRidingTrain: boolean = false;
   private currentTrainPose: TrainRidePose | null = null;
@@ -345,6 +348,33 @@ class App {
       if (this.isNearVendingMachine === isNear) return;
       this.isNearVendingMachine = isNear;
       this.updateInteractionPrompt();
+    };
+
+    this.sceneManager.onNearTowerElevator = (dir) => {
+      if (this.nearTowerElevatorDir === dir) return;
+      this.nearTowerElevatorDir = dir;
+      this.updateInteractionPrompt();
+    };
+
+    this.sceneManager.onNearHelicopter = (isNear, heliName) => {
+      if (this.isNearHeli === isNear && this.nearHeliName === heliName) return;
+      this.isNearHeli = isNear;
+      this.nearHeliName = heliName;
+      this.updateInteractionPrompt();
+    };
+
+    this.sceneManager.onHeliUpdate = (heli) => {
+      if (heli) {
+        this.sound.updateHeliAudio(heli.rotorRpm, heli.collectiveLoad, heli.getSpeedKmh());
+        if (heli.isOccupied) {
+          this.ui.showPrompt(
+            true,
+            `🚁 <strong>${heli.name}</strong> • ${Math.round(heli.getSpeedKmh())} km/h • ALT ${Math.round(heli.altitudeAgl)}m • <span class="kbd">WASD</span> Move • <span class="kbd">Q/E</span> Turn • <span class="kbd">SPACE/SHIFT</span> Alt • <span class="kbd">H</span> Light • <span class="kbd">F</span> Exit`
+          );
+        }
+      } else {
+        this.sound.stopHeliAudio();
+      }
     };
 
     this.sceneManager.onNearTrain = (info, isAboard, pose) => {
@@ -675,8 +705,10 @@ class App {
   }
 
   private updateInteractionPrompt() {
-    if (this.ui.isAnyModalOpen() || this.sceneManager.activeCar) {
-      this.ui.showPrompt(false);
+    if (this.ui.isAnyModalOpen() || this.sceneManager.activeCar || this.sceneManager.activeHelicopter) {
+      if (!this.sceneManager.activeHelicopter) {
+        this.ui.showPrompt(false);
+      }
       return;
     }
 
@@ -728,6 +760,21 @@ class App {
       this.ui.showPrompt(
         true,
         `<span class="kbd">E</span> Board <strong>Silverpine Express</strong> (${Math.ceil(info.dwellRemaining)}s) • Next: <strong>${info.nextStationName}</strong>`
+      );
+    } else if (this.isNearHeli) {
+      this.ui.showPrompt(
+        true,
+        `<span class="kbd">F</span> Fly Helicopter: <strong>${this.nearHeliName}</strong>`
+      );
+    } else if (this.nearTowerElevatorDir === 'to_roof') {
+      this.ui.showPrompt(
+        true,
+        `<span class="kbd">E</span> Go to Roof (Helipad): <strong>Harbor Tower Elevator</strong>`
+      );
+    } else if (this.nearTowerElevatorDir === 'to_lobby') {
+      this.ui.showPrompt(
+        true,
+        `<span class="kbd">E</span> Go to Lobby: <strong>Harbor Tower Elevator</strong>`
       );
     } else if (this.isNearVendingMachine) {
       this.ui.showPrompt(
@@ -933,6 +980,17 @@ class App {
           } else if (res?.kind === 'moving') {
             this.ui.showToast(`🚆 Train is moving — wait for ${res.stationName} stop to exit.`);
           }
+        } else if (this.nearTowerElevatorDir) {
+          const dir = this.sceneManager.useTowerElevator();
+          if (dir === 'to_roof') {
+            this.sound.playPageFlip();
+            this.ui.showToast('🛗 Harbor Tower Roof — Helipad & Helicopter straight ahead! Press [F] to fly.');
+            this.updateInteractionPrompt();
+          } else if (dir === 'to_lobby') {
+            this.sound.playPageFlip();
+            this.ui.showToast('🛗 Returned to Harbor Tower ground lobby.');
+            this.updateInteractionPrompt();
+          }
         } else if (this.isNearVendingMachine) {
           const flavor = this.sceneManager.triggerVendingMachine((name) => {
             this.ui.showToast(`✨ Refreshed! Finished ${name}.`);
@@ -992,8 +1050,29 @@ class App {
         this.sceneManager.performMeleeAttack('kick');
       }
 
-      // 3b. Enter or Exit Vehicle (F)
+      // 3b. Enter or Exit Helicopter / Vehicle (F)
       else if (e.code === 'KeyF') {
+        const heliRes = this.sceneManager.toggleEnterExitHelicopter();
+        if (heliRes.action === 'entered') {
+          this.sceneManager.player.setPistolEquipped(false);
+          const ps = this.sceneManager.pistolSystem;
+          this.ui.setPistolHUD(false, ps.ammo, ps.magSize, ps.isReloading);
+          this.sound.stopEngineAudio();
+          this.sound.startHeliAudio();
+          this.ui.hideClueCard();
+          this.ui.showToast(`🚁 Piloting ${heliRes.name} — spooling rotors! [SPACE] Lift • [WASD] Fly • [Q/E] Yaw • [H] Light`);
+          this.updateInteractionPrompt();
+          return;
+        } else if (heliRes.action === 'airborne') {
+          this.ui.showToast('⚠️ Too high to exit! Descend closer to the ground or helipad first.');
+          return;
+        } else if (heliRes.action === 'exited') {
+          this.sound.playPageFlip();
+          this.ui.showToast(`🚶 Exited ${heliRes.name} — rotors spooling down.`);
+          this.updateInteractionPrompt();
+          return;
+        }
+
         const res = this.sceneManager.toggleEnterExitCar();
         if (res.action === 'entered' && res.car) {
           this.sceneManager.player.setPistolEquipped(false);

@@ -13,6 +13,8 @@ import { NpcScheduler } from './world/NpcScheduler';
 import { RailNetwork } from './world/RailNetwork';
 import { CommuterTrain } from './world/CommuterTrain';
 import { FoliageScatter } from './world/FoliageScatter';
+import { HarborTower } from './HarborTower';
+import { Helicopter } from './vehicles/Helicopter';
 
 /**
  * LAYER 2: STEP 3 & STEP 7 - TEXTURED BAKER'S INCIDENT DIORAMA
@@ -32,6 +34,8 @@ export class Environment {
   public readonly railNetwork: RailNetwork;
   public readonly train: CommuterTrain;
   public readonly foliage: FoliageScatter;
+  public readonly harborTower: HarborTower;
+  public readonly helicopter: Helicopter;
   public readonly cellManager: CellManager;
   public readonly colliderHash = new SpatialHash<BoundingBox2D>(8);
   public readonly npcScheduler = new NpcScheduler({ maxLiveAgents: 40 });
@@ -54,6 +58,17 @@ export class Environment {
     this.mountain.applyRailGradingAndTunnels(this.railNetwork);
     // Spatially-chunked GPU-instanced meadow grass, wildflowers, shrubs & fieldstones
     this.foliage = new FoliageScatter(this.scene, this.town, this.mountain, this.railNetwork);
+    // Harbor Tower (10-story Atlanta tower on combined LOT_S1 + LOT_S2) + Rooftop Bell-style Helicopter
+    this.harborTower = new HarborTower();
+    this.scene.add(this.harborTower.group);
+    this.colliders.push(this.harborTower.buildingCollider);
+    this.helicopter = new Helicopter({
+      id: 'harbor_heli_1',
+      name: 'Harbor Executive Bell-206',
+      position: this.harborTower.padCenter.clone(),
+      heading: Math.PI * 0.15
+    });
+    this.scene.add(this.helicopter.group);
     // Phase P2: Index all static/mutable world colliders in an 8 m SpatialHash for O(1) queries
     this.colliderHash.insertAll(this.colliders);
     this.cellManager = new CellManager(this.scene, {
@@ -177,6 +192,16 @@ export class Environment {
       return cafeH;
     }
 
+    // 3f. Harbor Tower Rooftop Helipad Deck (walkable when elevated near/above roof)
+    if (
+      this.harborTower &&
+      currentY !== undefined &&
+      currentY >= this.harborTower.roofY - 3.5 &&
+      this.harborTower.isPointOnRoofDeck(x, z)
+    ) {
+      return this.harborTower.roofY;
+    }
+
     // 4. Speed Bumps on Roadways (Smooth cylindrical arc profile for car suspension)
     if (this.town?.speedBumps) {
       for (const sb of this.town.speedBumps) {
@@ -240,6 +265,7 @@ export class Environment {
     this.town?.cafe?.update(elapsedSeconds, delta);
     this.train.update(delta);
     this.foliage.update(elapsedSeconds);
+    this.harborTower.update(delta);
 
     if (focusPos) {
       // Phase P1–P3: Centralised streaming state machine (hysteresis + look-ahead + lazy queue)

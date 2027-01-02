@@ -147,6 +147,7 @@ export class SceneManager {
     this.environment.getGroundHeight(x, z, currentY) + this.walkingNPCs.getDownedBodyBumpHeight(x, z);
   private readonly offroadFn = (x: number, z: number) => this.environment.isOffroadSurface(x, z);
   public activeCar: DrivableCar | null = null;
+  public activeHelicopter: import('./vehicles/Helicopter').Helicopter | null = null;
   private pickingUpBike: DrivableCar | null = null;
   private bikePickupTimer: number = 0;
   private readonly bikePickupStandPos = new THREE.Vector3();
@@ -173,6 +174,9 @@ export class SceneManager {
   public onNearHouseAction: ((target: HouseInteractTarget | null, activeSeat: HouseSeat | null) => void) | null = null;
   public onNearDealershipDesk: ((isNear: boolean) => void) | null = null;
   public onNearVendingMachine: ((isNear: boolean) => void) | null = null;
+  public onNearTowerElevator: ((dir: 'to_roof' | 'to_lobby' | null) => void) | null = null;
+  public onNearHelicopter: ((isNear: boolean, heliName: string) => void) | null = null;
+  public onHeliUpdate: ((heli: import('./vehicles/Helicopter').Helicopter | null) => void) | null = null;
   public onNearTrain: ((info: TrainBoardInfo | null, isAboard: boolean, pose: TrainRidePose | null) => void) | null = null;
   public isRidingTrain: boolean = false;
   private lastTrainHeading: number = 0;
@@ -1234,8 +1238,23 @@ export class SceneManager {
     }
     this.driftEffects.update(delta, cars);
 
-    // 2. Update Player Locomotion, Bike Pickup Sequence, OR Sync Position to Driven Car/Motorcycle
-    if (this.pickingUpBike) {
+    // 2. Update active helicopter (always spins down / blinks beacons even when parked)
+    const heli = this.environment.helicopter;
+    if (heli) {
+      heli.update(delta, this.groundHeightFn, [this.environment.harborTower.helipad]);
+      this.onHeliUpdate?.(heli.isOccupied || heli.rotorRpm > 0.02 ? heli : null);
+    }
+
+    // 2b. Update Player Locomotion, Helicopter Flight, Bike Pickup Sequence, OR Sync Position to Driven Car/Motorcycle
+    if (this.activeHelicopter) {
+      this.player.group.visible = false;
+      this.player.position.copy(this.activeHelicopter.position);
+      this.player.setPosition(this.activeHelicopter.position.x, this.activeHelicopter.position.y, this.activeHelicopter.position.z);
+      if (this.onNearCar) this.onNearCar(null);
+      this.onNearTrain?.(null, false, null);
+      this.onNearTowerElevator?.(null);
+      this.onNearHelicopter?.(false, '');
+    } else if (this.pickingUpBike) {
       this.bikePickupTimer += delta;
       const duration = 0.95;
       const progress = Math.min(1, this.bikePickupTimer / duration);
@@ -1439,12 +1458,15 @@ export class SceneManager {
     } else {
       // Reuse pre-allocated collider buffer filled via O(1) 8 m SpatialHash (Phase P2)
       this.combinedPlayerColliders.length = 0;
-      this.environment.appendNearbyColliders(
-        this.player.position.x,
-        this.player.position.z,
-        5.0,
-        this.combinedPlayerColliders
-      );
+      const onTowerRoof = this.player.position.y >= this.environment.harborTower.roofY - 3.5;
+      if (!onTowerRoof) {
+        this.environment.appendNearbyColliders(
+          this.player.position.x,
+          this.player.position.z,
+          5.0,
+          this.combinedPlayerColliders
+        );
+      }
       for (let i = 0; i < cars.length; i++) {
         const c = cars[i];
         const dx = c.position.x - this.player.position.x;
@@ -1472,11 +1494,31 @@ export class SceneManager {
         this.onNearTrain?.(null, false, null);
       } else {
         this.player.update(delta, this.camera, this.combinedPlayerColliders, true, this.groundHeightFn, cars);
+        if (this.player.position.y >= this.environment.harborTower.roofY - 3.5) {
+          this.environment.harborTower.clampPlayerToRoof(this.player.position);
+          this.player.group.position.x = this.player.position.x;
+          this.player.group.position.z = this.player.position.z;
+        }
         if (this.environment.train.pushOutPlayer(this.player.position)) {
           this.player.group.position.x = this.player.position.x;
           this.player.group.position.z = this.player.position.z;
         }
         if (this.onNearCar) this.onNearCar(this.findNearestCar());
+        if (this.onNearTowerElevator) {
+          const ht = this.environment.harborTower;
+          const elevDir = !this.activeHouseSeat && ht.isNearLobbyDoor(this.player.position)
+            ? 'to_roof'
+            : (!this.activeHouseSeat && ht.isNearRoofDoor(this.player.position) ? 'to_lobby' : null);
+          this.onNearTowerElevator(elevDir);
+        }
+        if (this.onNearHelicopter) {
+          const h = this.environment.helicopter;
+          const distH = h && !this.activeHouseSeat
+            ? Math.hypot(this.player.position.x - h.position.x, this.player.position.z - h.position.z)
+            : 999;
+          const nearH = Boolean(h && distH < 5.8 && Math.abs(this.player.position.y - h.position.y) < 3.5);
+          this.onNearHelicopter(nearH, nearH ? h.name : '');
+        }
         if (this.onNearTrain) {
           const info = this.environment.train.getBoardingInfo(this.player.position);
           this.onNearTrain(info, false, null);
@@ -1520,12 +1562,20 @@ export class SceneManager {
     if (this.activeCar && this.onNearTrain) {
       this.onNearTrain(null, false, null);
     }
+    if (this.activeCar && this.onNearTowerElevator) {
+      this.onNearTowerElevator(null);
+    }
+    if (this.activeCar && this.onNearHelicopter) {
+      this.onNearHelicopter(false, '');
+    }
 
     // 3. Dynamic Adaptive Camera & Spatial Chunk/Interior Streaming
     this.updateDynamicCamera(delta);
     this.updateCameraFrustum();
     this.occlusionCuller.beginFrame(this.camera.position);
-    const focusPos = this.activeCar ? this.activeCar.position : this.player.position;
+    const focusPos = this.activeHelicopter
+      ? this.activeHelicopter.position
+      : (this.activeCar ? this.activeCar.position : this.player.position);
     this.environment.update(now * 0.001, delta, focusPos, this._frustum);
     this.volumetricLighting.update(now * 0.001, focusPos, this.camera.position);
     this.lightPool?.update(delta, focusPos);
@@ -1759,6 +1809,83 @@ export class SceneManager {
     return flavor;
   }
 
+  /**
+   * Takes the Harbor Tower elevator between the ground lobby and the rooftop helipad deck.
+   */
+  public useTowerElevator(): 'to_roof' | 'to_lobby' | null {
+    if (this.activeCar || this.activeHelicopter || this.activeHouseSeat || this.isRidingTrain) return null;
+    const ht = this.environment.harborTower;
+    if (ht.isNearLobbyDoor(this.player.position)) {
+      const rp = ht.roofDoorPos;
+      this.player.setPosition(rp.x - 1.2, ht.roofY, rp.z);
+      this.player.group.rotation.y = -Math.PI * 0.5;
+      this.player.isGrounded = true;
+      this.player.verticalVelocity = 0;
+      if (!this.isFPP) {
+        this.orbitControls.target.set(rp.x - 3.5, ht.roofY + 1.4, rp.z);
+        this.camera.position.set(rp.x + 5.5, ht.roofY + 5.2, rp.z + 9.5);
+      }
+      return 'to_roof';
+    }
+    if (ht.isNearRoofDoor(this.player.position)) {
+      const lp = ht.lobbyDoorPos;
+      this.player.setPosition(lp.x, 0.14, lp.z + 1.4);
+      this.player.group.rotation.y = 0;
+      this.player.isGrounded = true;
+      this.player.verticalVelocity = 0;
+      if (!this.isFPP) {
+        this.orbitControls.target.set(lp.x, 1.3, lp.z + 1.4);
+        this.camera.position.set(lp.x, 4.4, lp.z + 9.0);
+      }
+      return 'to_lobby';
+    }
+    return null;
+  }
+
+  /**
+   * Boards or exits the Harbor Executive Bell-206 helicopter using [F].
+   */
+  public toggleEnterExitHelicopter(): { action: 'entered' | 'exited' | 'airborne' | 'none'; name: string } {
+    const h = this.environment.helicopter;
+    if (!h) return { action: 'none', name: '' };
+    if (this.activeHelicopter) {
+      if (!h.canExitSafely()) {
+        return { action: 'airborne', name: h.name };
+      }
+      const exitPos = h.getExitPosition();
+      const gy = this.environment.getGroundHeight(exitPos.x, exitPos.z, h.position.y);
+      exitPos.y = gy;
+      h.setOccupied(false);
+      this.activeHelicopter = null;
+      this.player.setPosition(exitPos.x, exitPos.y, exitPos.z);
+      this.player.group.visible = true;
+      this.player.isGrounded = true;
+      this.player.verticalVelocity = 0;
+      this.orbitControls.enabled = !this.isFPP;
+      this.player.setFirstPerson(this.isFPP);
+      if (!this.isFPP) {
+        this.orbitControls.target.set(exitPos.x, exitPos.y + 1.2, exitPos.z);
+        this.camera.position.set(exitPos.x + 6.5, exitPos.y + 3.8, exitPos.z + 7.5);
+      }
+      return { action: 'exited', name: h.name };
+    }
+    if (this.activeCar || this.activeHouseSeat || this.isRidingTrain) {
+      return { action: 'none', name: '' };
+    }
+    const dist = Math.hypot(this.player.position.x - h.position.x, this.player.position.z - h.position.z);
+    if (dist < 5.8 && Math.abs(this.player.position.y - h.position.y) < 3.5) {
+      h.setOccupied(true);
+      this.activeHelicopter = h;
+      this.player.setPistolEquipped(false);
+      this.player.group.visible = false;
+      this.isFPP = false;
+      this.player.setFirstPerson(false);
+      this.orbitControls.enabled = false;
+      return { action: 'entered', name: h.name };
+    }
+    return { action: 'none', name: '' };
+  }
+
   private findNearestSeatOrDoor(pos: THREE.Vector3): HouseInteractTarget | null {
     const hx = pos.x - (-11.3);
     const hz = pos.z - (-17.8);
@@ -1986,6 +2113,16 @@ export class SceneManager {
    * both on foot and inside vehicles. Never snaps back after user mouse-drag.
    */
   private updateDynamicCamera(delta: number) {
+    // Smooth trailing GTA-style chase camera while piloting the helicopter
+    if (this.activeHelicopter) {
+      const { camPos, target } = this.activeHelicopter.getChaseCameraPose();
+      const k = 1 - Math.exp(-5.8 * Math.min(delta, 0.05));
+      this.camera.position.lerp(camPos, k);
+      this.orbitControls.target.lerp(target, k * 1.25);
+      this.camera.lookAt(this.orbitControls.target);
+      return;
+    }
+
     const isInsideRoom =
       !this.activeCar &&
       this.player.position.z > 0.8 &&
