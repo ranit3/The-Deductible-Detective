@@ -1227,6 +1227,20 @@ class App {
 
 // Bootstrap
 window.addEventListener('DOMContentLoaded', () => {
-  (window as any).app = new App();
+  const app = new App();
+  (window as any).app = app;
+  if (new URLSearchParams(window.location.search).get('exportGodot') === '1') {
+    window.setTimeout(async () => {
+      try {
+        const mod = await import('./tools/exportWorldToGodot');
+        const res = await mod.exportWorldToGodot((app as any).sceneManager);
+        console.log('[GodotExport] DONE', res);
+        document.title = `EXPORTED:${res.worldMB}MB:${res.meshes}`;
+      } catch (err) {
+        console.error('[GodotExport] FAILED', err);
+        document.title = 'EXPORT_FAILED';
+      }
+    }, 3500);
+  }
 });
 

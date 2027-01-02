@@ -1,0 +1,168 @@
+{
+	"base": "res://scenes/chunks/world_base.scn",
+	"cell_size": 64.0,
+	"chunks": [
+		{
+			"cx": -2,
+			"cz": 0,
+			"file": "res://scenes/chunks/chunk_-2_0.scn",
+			"mesh_count": 91
+		},
+		{
+			"cx": -2,
+			"cz": -1,
+			"file": "res://scenes/chunks/chunk_-2_-1.scn",
+			"mesh_count": 253
+		},
+		{
+			"cx": 0,
+			"cz": -2,
+			"file": "res://scenes/chunks/chunk_0_-2.scn",
+			"mesh_count": 219
+		},
+		{
+			"cx": 0,
+			"cz": -1,
+			"file": "res://scenes/chunks/chunk_0_-1.scn",
+			"mesh_count": 588
+		},
+		{
+			"cx": 0,
+			"cz": 1,
+			"file": "res://scenes/chunks/chunk_0_1.scn",
+			"mesh_count": 220
+		},
+		{
+			"cx": 1,
+			"cz": -1,
+			"file": "res://scenes/chunks/chunk_1_-1.scn",
+			"mesh_count": 83
+		},
+		{
+			"cx": -1,
+			"cz": -2,
+			"file": "res://scenes/chunks/chunk_-1_-2.scn",
+			"mesh_count": 7
+		},
+		{
+			"cx": -2,
+			"cz": -2,
+			"file": "res://scenes/chunks/chunk_-2_-2.scn",
+			"mesh_count": 3
+		},
+		{
+			"cx": -2,
+			"cz": 1,
+			"file": "res://scenes/chunks/chunk_-2_1.scn",
+			"mesh_count": 3
+		},
+		{
+			"cx": -1,
+			"cz": 1,
+			"file": "res://scenes/chunks/chunk_-1_1.scn",
+			"mesh_count": 67
+		},
+		{
+			"cx": 0,
+			"cz": 0,
+			"file": "res://scenes/chunks/chunk_0_0.scn",
+			"mesh_count": 424
+		},
+		{
+			"cx": 2,
+			"cz": 0,
+			"file": "res://scenes/chunks/chunk_2_0.scn",
+			"mesh_count": 163
+		},
+		{
+			"cx": 2,
+			"cz": 1,
+			"file": "res://scenes/chunks/chunk_2_1.scn",
+			"mesh_count": 167
+		},
+		{
+			"cx": 3,
+			"cz": 1,
+			"file": "res://scenes/chunks/chunk_3_1.scn",
+			"mesh_count": 50
+		},
+		{
+			"cx": 3,
+			"cz": 0,
+			"file": "res://scenes/chunks/chunk_3_0.scn",
+			"mesh_count": 90
+		},
+		{
+			"cx": 1,
+			"cz": 0,
+			"file": "res://scenes/chunks/chunk_1_0.scn",
+			"mesh_count": 190
+		},
+		{
+			"cx": 1,
+			"cz": 1,
+			"file": "res://scenes/chunks/chunk_1_1.scn",
+			"mesh_count": 175
+		},
+		{
+			"cx": 2,
+			"cz": -1,
+			"file": "res://scenes/chunks/chunk_2_-1.scn",
+			"mesh_count": 107
+		},
+		{
+			"cx": 2,
+			"cz": -2,
+			"file": "res://scenes/chunks/chunk_2_-2.scn",
+			"mesh_count": 97
+		},
+		{
+			"cx": 3,
+			"cz": -2,
+			"file": "res://scenes/chunks/chunk_3_-2.scn",
+			"mesh_count": 63
+		},
+		{
+			"cx": 3,
+			"cz": -1,
+			"file": "res://scenes/chunks/chunk_3_-1.scn",
+			"mesh_count": 35
+		},
+		{
+			"cx": 1,
+			"cz": -2,
+			"file": "res://scenes/chunks/chunk_1_-2.scn",
+			"mesh_count": 81
+		},
+		{
+			"cx": 2,
+			"cz": 2,
+			"file": "res://scenes/chunks/chunk_2_2.scn",
+			"mesh_count": 3
+		},
+		{
+			"cx": 1,
+			"cz": 2,
+			"file": "res://scenes/chunks/chunk_1_2.scn",
+			"mesh_count": 3
+		},
+		{
+			"cx": 3,
+			"cz": 2,
+			"file": "res://scenes/chunks/chunk_3_2.scn",
+			"mesh_count": 2
+		},
+		{
+			"cx": -1,
+			"cz": 0,
+			"file": "res://scenes/chunks/chunk_-1_0.scn",
+			"mesh_count": 369
+		},
+		{
+			"cx": -1,
+			"cz": -1,
+			"file": "res://scenes/chunks/chunk_-1_-1.scn",
+			"mesh_count": 692
+		}
+	]
+}

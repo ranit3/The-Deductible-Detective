@@ -6,4 +6,6 @@ release/
 models/*.fbx
 models/*.glb
 models/*.zip
+godot/.godot/
+godot/exports/
 
