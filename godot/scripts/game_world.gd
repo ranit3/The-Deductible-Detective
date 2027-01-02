@@ -197,6 +197,7 @@ func _ready() -> void:
 	baker.rotation.y = -PI * 0.5 # Face West directly toward ordering counter & stools!
 	baker.player_ref = _player
 	baker.cam_ref = _cam
+	baker.cars_ref = _cars
 	add_child(baker)
 
 	_hud.show_toast("Welcome to Godot 4.8 + Jolt Physics! Press [F] to drive cars or fly the rooftop helicopter.", 4.2)
@@ -219,6 +220,7 @@ func _spawn_npc(path: String, speed: float, pts: Array) -> void:
 	w.walk_speed = speed
 	w.player_ref = _player
 	w.cam_ref = _cam
+	w.cars_ref = _cars
 	var typed_pts: Array[Vector3] = []
 	for p in pts:
 		typed_pts.append(p)

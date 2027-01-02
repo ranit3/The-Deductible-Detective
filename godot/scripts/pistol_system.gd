@@ -114,7 +114,7 @@ func try_fire(cam: Camera3D, muzzle_pos: Vector3, player_rid: RID) -> Dictionary
 	var origin := cam.global_position
 	var fwd := -cam.global_transform.basis.z
 	var dest := origin + fwd * 120.0
-	var q := PhysicsRayQueryParameters3D.create(origin, dest)
+	var q := PhysicsRayQueryParameters3D.create(origin, dest, 1 | 4) # world, cars & solid pedestrians!
 	q.exclude = [player_rid]
 	var hit := space.intersect_ray(q)
 
@@ -123,9 +123,15 @@ func try_fire(cam: Camera3D, muzzle_pos: Vector3, player_rid: RID) -> Dictionary
 	if not hit.is_empty():
 		hit_pt = hit.position
 		var collider: Object = hit.collider
-		if collider is CarController:
+		var spark_col := Color(0.95, 0.88, 0.72)
+		if collider is NPCWalker:
+			hit_kind = "npc"
+			(collider as NPCWalker).take_bullet_hit(34.0, fwd)
+			spark_col = Color(0.82, 0.08, 0.10)
+		elif collider is CarController:
 			hit_kind = "vehicle"
 			var car := collider as CarController
+			spark_col = Color(1.0, 0.85, 0.35)
 			if not car.is_display_locked:
 				car.damage = minf(100.0, car.damage + 6.0)
 				if car._smoke_particles:
@@ -133,7 +139,7 @@ func try_fire(cam: Camera3D, muzzle_pos: Vector3, player_rid: RID) -> Dictionary
 				car.apply_impulse(fwd * 420.0, hit_pt - car.global_position)
 		else:
 			hit_kind = "world"
-		_spawn_sparks(hit_pt, hit.normal, Color(1.0, 0.85, 0.35) if hit_kind == "vehicle" else Color(0.95, 0.88, 0.72))
+		_spawn_sparks(hit_pt, hit.normal, spark_col)
 
 	# Muzzle flash
 	_muzzle_mesh.global_position = muzzle_pos

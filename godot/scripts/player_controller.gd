@@ -61,7 +61,7 @@ const STEP_HEIGHT: float = 0.44 # Auto step-up over curbs, sidewalks, porch lips
 
 func _ready() -> void:
 	collision_layer = 2
-	collision_mask = 1
+	collision_mask = 1 | 4 # collide solidly with world AND pedestrians!
 	floor_snap_length = 0.36
 	floor_max_angle = deg_to_rad(50.0)
 	floor_constant_speed = true
